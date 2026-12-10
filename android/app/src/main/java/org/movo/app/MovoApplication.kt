@@ -9,37 +9,71 @@ import android.os.StrictMode
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowRgb565
 import coil3.request.crossfade
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+private const val IMAGE_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
+private const val IMAGE_REFERER = "https://hdrzk.org"
+private const val DISK_CACHE_BYTES = 128L * 1024L * 1024L
 
 /**
- * Configures the image loader every screen shares. Posters arrive from the provider's CDN at
- * unpredictable speed, so they fade in rather than snapping over the placeholder tile the cards
- * draw behind them.
- *
- * Not on a television: the fade blends a full poster per frame for as long as it runs, and a rail
- * brings six or seven of them into view at once on hardware that has no headroom for it. The
- * cards already show a placeholder tile, so without the fade the poster simply replaces it.
+ * Configures the shared Coil image loader with provider headers, bounded memory/disk caches
+ * (tighter on memory-constrained TV boxes) and RGB_565 decoding on TV.
  */
 class MovoApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
-        // The app claims the keystore cipher and DataStore reads never touch the main thread;
-        // logging-only StrictMode is what actually holds it to that, and it never ships in a
-        // release build, which has FLAG_DEBUGGABLE unset.
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build())
             StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().detectAll().penaltyLog().build())
         }
     }
 
-    override fun newImageLoader(context: PlatformContext): ImageLoader =
-        ImageLoader.Builder(context)
-            .crossfade(!isTelevision())
-            // Posters are opaque JPEGs; at two bytes a pixel a television keeps twice as many of
-            // them in memory and uploads half as much to a GPU that is short of everything.
-            .allowRgb565(isTelevision())
+    override fun newImageLoader(context: PlatformContext): ImageLoader {
+        val tv = isTelevision()
+        return ImageLoader.Builder(context)
+            .crossfade(!tv)
+            .allowRgb565(tv)
+            .components {
+                add(
+                    OkHttpNetworkFetcherFactory(
+                        callFactory = {
+                            OkHttpClient.Builder()
+                                .connectTimeout(15, TimeUnit.SECONDS)
+                                .readTimeout(20, TimeUnit.SECONDS)
+                                .addInterceptor { chain ->
+                                    val original = chain.request()
+                                    val req = original.newBuilder()
+                                        .header("User-Agent", IMAGE_USER_AGENT)
+                                        .header("Referer", IMAGE_REFERER)
+                                        .build()
+                                    chain.proceed(req)
+                                }
+                                .build()
+                        },
+                    ),
+                )
+            }
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizePercent(this, if (tv) 0.15 else 0.25)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("posters"))
+                    .maxSizeBytes(DISK_CACHE_BYTES)
+                    .build()
+            }
             .build()
+    }
 
     private fun isTelevision() =
         (getSystemService(Context.UI_MODE_SERVICE) as UiModeManager).currentModeType ==

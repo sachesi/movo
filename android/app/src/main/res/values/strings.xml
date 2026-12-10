@@ -160,6 +160,12 @@
     <string name="next_episode">Next episode</string>
     <string name="seek_preview">Seek preview</string>
     <string name="picture_in_picture">Picture in picture</string>
+    <string name="lock_controls">Lock controls</string>
+    <string name="unlock_controls">Unlock controls</string>
+    <string name="seek_backward">Rewind %1$d s</string>
+    <string name="seek_forward">Forward %1$d s</string>
+    <string name="brightness">Brightness</string>
+    <string name="volume">Volume</string>
 
     <!-- History actions -->
     <string name="mark_watched">Mark watched</string>

@@ -149,6 +149,12 @@
     <string name="next_episode">Наступна серія</string>
     <string name="seek_preview">Попередній перегляд перемотування</string>
     <string name="picture_in_picture">Картинка в картинці</string>
+    <string name="lock_controls">Заблокувати керування</string>
+    <string name="unlock_controls">Розблокувати керування</string>
+    <string name="seek_backward">Назад на %1$d с</string>
+    <string name="seek_forward">Вперед на %1$d с</string>
+    <string name="brightness">Яскравість</string>
+    <string name="volume">Гучність</string>
     <string name="mark_watched">Позначити переглянутим</string>
     <string name="mark_unwatched">Позначити непереглянутим</string>
     <string name="remove_history">Видалити з історії</string>

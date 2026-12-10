@@ -18,10 +18,12 @@ import org.movo.app.ui.TvFocusMemory
 import org.movo.app.player.PROGRESS_SAVE_INTERVAL_MS
 import org.movo.app.player.TV_TIMELINE_MAX_SEEK_SECONDS
 import org.movo.app.player.TV_TIMELINE_SEEK_SECONDS
+import org.movo.app.player.adjustLevel
 import org.movo.app.player.episodeMenuAnchorIndex
 import org.movo.app.player.file
 import org.movo.app.player.formatSeekDelta
 import org.movo.app.player.isHostFailure
+import org.movo.app.player.loadControlConfig
 import org.movo.app.player.nextLowerStream
 import org.movo.app.player.nextSource
 import org.movo.app.player.nextSeekTarget
@@ -30,9 +32,11 @@ import org.movo.app.player.playbackStartPosition
 import org.movo.app.player.remainingPlaybackTimeMs
 import org.movo.app.player.seekTarget
 import org.movo.app.player.selectStream
+import org.movo.app.player.shortQualityTag
 import org.movo.app.player.shouldAutoHideControls
 import org.movo.app.player.shouldShowControlsForPause
 import org.movo.app.player.storyboardSpriteSizes
+import org.movo.app.player.subtitleMimeType
 import org.movo.app.player.timelineSeekSeconds
 import org.movo.app.player.tvControlsVisibleAfterKey
 import org.movo.app.player.updateVideoTransform
@@ -290,6 +294,34 @@ class ModelsTest {
         val restored = TvFocusMemory.Saver.restore(saved!!)!!
         restored.destination = "Favorites"
         assertEquals("/films/b", restored.restoreKey())
+    }
+
+    @Test fun subtitleMimeTypeDetectsSrtAssAndVtt() {
+        assertEquals(androidx.media3.common.MimeTypes.APPLICATION_SUBRIP, subtitleMimeType("https://cdn.test/sub.srt?token=1"))
+        assertEquals(androidx.media3.common.MimeTypes.TEXT_SSA, subtitleMimeType("https://cdn.test/sub.ass"))
+        assertEquals(androidx.media3.common.MimeTypes.TEXT_VTT, subtitleMimeType("https://cdn.test/sub.vtt"))
+    }
+
+    @Test fun loadControlBoundsMemoryOnTvAndPhone() {
+        val (tvMin, tvMax, tvBytes) = loadControlConfig(180, isTv = true)
+        val (_, _, phoneBytes) = loadControlConfig(180, isTv = false)
+        assertEquals(90_000, tvMin)
+        assertEquals(180_000, tvMax)
+        assertEquals(32 * 1024 * 1024, tvBytes)
+        assertEquals(64 * 1024 * 1024, phoneBytes)
+    }
+
+    @Test fun playbackStartPositionKeepsResumeWhenInitialMirrorFailedBeforeReady() {
+        assertEquals(42_000L, playbackStartPosition(sameContent = true, currentPosition = 0L, resumePosition = 42_000L, everReady = false))
+        assertEquals(15_000L, playbackStartPosition(sameContent = true, currentPosition = 15_000L, resumePosition = 42_000L, everReady = true))
+    }
+
+    @Test fun gestureLevelAndQualityTagsStayBounded() {
+        assertEquals(1f, adjustLevel(0.9f, dragDeltaY = -500f, containerHeightPx = 1000f))
+        assertEquals(0f, adjustLevel(0.1f, dragDeltaY = 500f, containerHeightPx = 1000f))
+        assertEquals("4K", shortQualityTag("4K (2160p)"))
+        assertEquals("1080+", shortQualityTag("1080p Ultra"))
+        assertEquals("720p", shortQualityTag("720p"))
     }
 
 }

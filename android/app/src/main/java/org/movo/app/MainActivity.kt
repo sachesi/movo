@@ -381,14 +381,17 @@ private fun PlayerRoute(model: MovoViewModel, settings: AppSettings, isTv: Boole
     val adjacentEpisodes = remember(state.details, stream) {
         model.hasAdjacentEpisode(-1) to model.hasAdjacentEpisode(1)
     }
-    val resumePositionMs = remember(stream) { model.currentPlaybackPositionMs() }
+    val streamIdentity = remember(stream.id, stream.translatorId, stream.season, stream.episode) {
+        listOf(stream.id, stream.translatorId, stream.season, stream.episode)
+    }
+    val resumePositionMs = remember(streamIdentity) { model.currentPlaybackPositionMs() }
     val actions = remember(model, settings.saveQuality, settings.qualityMode, scope, context) {
         object : PlayerActions {
-            override fun saveProgress(positionMs: Long) = model.saveProgress(positionMs)
+            override fun saveProgress(positionMs: Long, durationMs: Long) = model.saveProgress(positionMs, durationMs)
             override fun playbackStarted(onResult: (Boolean) -> Unit) = model.playbackStarted(onResult)
             override fun playbackCompleted() = model.playbackCompleted()
-            override fun close(completed: Boolean, positionMs: Long) {
-                model.closePlayer(completed, positionMs)
+            override fun close(completed: Boolean, positionMs: Long, durationMs: Long) {
+                model.closePlayer(completed, positionMs, durationMs)
             }
 
             override fun previousEpisode(completed: Boolean) {
@@ -403,8 +406,8 @@ private fun PlayerRoute(model: MovoViewModel, settings: AppSettings, isTv: Boole
                 model.playEpisode(season, episode, completed, settings.qualityMode)
             }
 
-            override fun openRating(positionMs: Long) =
-                model.openPlayerAction(DetailAction.Rating, positionMs)
+            override fun openRating(positionMs: Long, durationMs: Long) =
+                model.openPlayerAction(DetailAction.Rating, positionMs, durationMs)
 
             override fun qualityChanged(quality: String, persist: Boolean) {
                 model.selectPlaybackQuality(quality, fallback = !persist)

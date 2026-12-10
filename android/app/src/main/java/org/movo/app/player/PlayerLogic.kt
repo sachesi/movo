@@ -1,16 +1,20 @@
 package org.movo.app.player
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.unit.IntSize
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import org.movo.app.core.StoryboardCue
 import org.movo.app.core.StreamBundle
 import org.movo.app.core.StreamEntry
 import org.movo.app.settings.QualityMode
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.unit.IntSize
-import androidx.media3.common.PlaybackException
 import kotlin.math.abs
 
 private const val MAX_VIDEO_ZOOM = 4f
+private const val MIN_BUFFER_AFTER_REBUFFER_MS = 5_000
+private const val TV_TARGET_BUFFER_BYTES = 32 * 1024 * 1024
+private const val PHONE_TARGET_BUFFER_BYTES = 64 * 1024 * 1024
 
 internal fun selectStream(
     bundle: StreamBundle,
@@ -36,22 +40,39 @@ internal fun nextLowerStream(bundle: StreamBundle, current: StreamEntry?): Strea
         .maxByOrNull { it.qualityScore() }
 }
 
-/**
- * The source to try after the one at [index] failed, or null once this quality has none left.
- * Every file is offered on several hosts, so the list holds each one several times over. A host
- * that could not be reached or read from is worth the same file on the next host; a file in
- * [brokenFiles], which the decoder or the parser gave up on, breaks the same way wherever it is
- * served from, and each try downloads its start again.
- */
 internal fun nextSource(urls: List<String>, index: Int, brokenFiles: Set<String>): Int? =
     (index + 1 until urls.size).firstOrNull { urls[it].file() !in brokenFiles }
 
-/** What a source serves, whichever host serves it: every host carries the same paths. */
 internal fun String.file() = substringAfter("://").substringAfter('/', "")
 
-/** Whether a playback error is the host's doing. Media3 numbers every input/output failure 2xxx. */
 internal fun isHostFailure(errorCode: Int) =
     errorCode / 1000 == PlaybackException.ERROR_CODE_IO_UNSPECIFIED / 1000
+
+internal fun subtitleMimeType(url: String): String {
+    val path = url.substringBefore('?').substringBefore('#').lowercase()
+    return when {
+        path.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
+        path.endsWith(".ass") || path.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+        else -> MimeTypes.TEXT_VTT
+    }
+}
+
+/**
+ * Returns safe `(minBufferMs, maxBufferMs, targetBufferBytes)` for a user-chosen buffer window,
+ * bounding memory on low-RAM TV devices.
+ */
+internal fun loadControlConfig(bufferSeconds: Int, isTv: Boolean): Triple<Int, Int, Int> {
+    val maxMs = (bufferSeconds.coerceAtLeast(5)) * 1_000
+    val minMs = (maxMs / 2).coerceAtLeast(MIN_BUFFER_AFTER_REBUFFER_MS)
+    val maxBytes = if (isTv) TV_TARGET_BUFFER_BYTES else PHONE_TARGET_BUFFER_BYTES
+    return Triple(minMs, maxMs, maxBytes)
+}
+
+internal fun adjustLevel(current: Float, dragDeltaY: Float, containerHeightPx: Float): Float {
+    if (containerHeightPx <= 0f) return current.coerceIn(0f, 1f)
+    val delta = -dragDeltaY / (containerHeightPx * 0.65f)
+    return (current + delta).coerceIn(0f, 1f)
+}
 
 internal fun updateVideoTransform(
     scale: Float,
@@ -75,8 +96,12 @@ internal fun updateVideoTransform(
     )
 }
 
-internal fun playbackStartPosition(sameContent: Boolean, currentPosition: Long, resumePosition: Long) =
-    if (sameContent) currentPosition.coerceAtLeast(0L) else resumePosition
+internal fun playbackStartPosition(
+    sameContent: Boolean,
+    currentPosition: Long,
+    resumePosition: Long,
+    everReady: Boolean = true,
+): Long = if (sameContent && (everReady || currentPosition > 0L)) currentPosition.coerceAtLeast(0L) else resumePosition
 
 internal fun storyboardSpriteSizes(cues: List<StoryboardCue>) = cues
     .groupBy { it.imageUrl }
@@ -128,6 +153,17 @@ internal fun remainingPlaybackTimeMs(durationMs: Long, positionMs: Long, speed: 
 
 internal fun tvControlsVisibleAfterKey(visible: Boolean, key: Key) =
     if (key == Key.DirectionUp) !visible else visible
+
+/** Short resolution pill label for the quality button, e.g. "1080p", "4K", "720p". */
+internal fun shortQualityTag(quality: String?): String? {
+    val raw = quality?.takeIf { it.isNotBlank() } ?: return null
+    return when {
+        raw.contains("2160", ignoreCase = true) || raw.contains("4K", ignoreCase = true) -> "4K"
+        raw.contains("1440", ignoreCase = true) || raw.contains("2K", ignoreCase = true) -> "2K"
+        raw.contains("Ultra", ignoreCase = true) -> "1080+"
+        else -> Regex("""\d{3,4}p""", RegexOption.IGNORE_CASE).find(raw)?.value ?: raw.take(6)
+    }
+}
 
 private fun StreamEntry.qualityScore() = quality.qualityScore()
 

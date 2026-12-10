@@ -42,7 +42,7 @@ internal fun wantsPictureInPicture(playWhenReady: Boolean, completed: Boolean, f
     playWhenReady && !completed && !failed
 
 /** One button on the picture-in-picture window. */
-internal class PipControl(val control: Int, @DrawableRes val icon: Int, val title: String)
+internal class PipControl(val control: Int, @param:DrawableRes val icon: Int, val title: String)
 
 /** The activity's picture-in-picture support, or null where the platform or device has none. */
 internal fun pictureInPicture(activity: Activity): PictureInPicture? {
@@ -52,39 +52,51 @@ internal fun pictureInPicture(activity: Activity): PictureInPicture? {
 }
 
 /**
- * Picture-in-picture for the phone layout. Playback moves into a floating window when the user
- * leaves the app or taps the button in the controls; the window carries play/pause and episode
- * buttons, and the player closes when the window is dismissed.
+ * Picture-in-picture for phone and tablet touch layouts. Caches the latest [PictureInPictureParams]
+ * built in [update] so manual [enter] keeps the aspect ratio, remote controls, source rectangle
+ * and title instead of replacing them with empty params.
  */
 internal class PictureInPicture(private val activity: Activity) {
+    private var latestParams: PictureInPictureParams? = null
+
     val active: Boolean get() = Build.VERSION.SDK_INT >= 26 && activity.isInPictureInPictureMode
 
-    /**
-     * Keeps the activity's parameters current, so an automatic entry on Android 12 and later
-     * already has the right shape, buttons and source rectangle.
-     */
     fun update(autoEnter: Boolean, aspect: Pair<Int, Int>, sourceRect: Rect?, title: String, controls: List<PipControl>) {
         if (Build.VERSION.SDK_INT < 26) return
-        val params = PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(aspect.first, aspect.second))
-            .setActions(controls.take(activity.maxNumPictureInPictureActions).map(::action))
-        if (sourceRect != null) params.setSourceRectHint(sourceRect)
-        if (Build.VERSION.SDK_INT >= 31) params.setAutoEnterEnabled(autoEnter)
-        if (Build.VERSION.SDK_INT >= 33) params.setTitle(title)
-        activity.setPictureInPictureParams(params.build())
+        val params = buildParams(autoEnter, aspect, sourceRect, title, controls)
+        latestParams = params
+        activity.setPictureInPictureParams(params)
     }
 
     fun enter(): Boolean {
         if (Build.VERSION.SDK_INT < 26) return false
-        return runCatching { activity.enterPictureInPictureMode(PictureInPictureParams.Builder().build()) }
-            .getOrDefault(false)
+        val params = latestParams ?: PictureInPictureParams.Builder().build()
+        return runCatching { activity.enterPictureInPictureMode(params) }.getOrDefault(false)
     }
 
-    /** The parameters outlive the player, so the automatic entry is switched off with it. */
+    /** The parameters outlive the player, so automatic entry is switched off with it. */
     fun disarm() {
+        latestParams = null
         if (Build.VERSION.SDK_INT >= 31) {
             activity.setPictureInPictureParams(PictureInPictureParams.Builder().setAutoEnterEnabled(false).build())
         }
+    }
+
+    @RequiresApi(26)
+    internal fun buildParams(
+        autoEnter: Boolean,
+        aspect: Pair<Int, Int>,
+        sourceRect: Rect?,
+        title: String,
+        controls: List<PipControl>,
+    ): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(aspect.first, aspect.second))
+            .setActions(controls.take(activity.maxNumPictureInPictureActions).map(::action))
+        if (sourceRect != null) builder.setSourceRectHint(sourceRect)
+        if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(autoEnter)
+        if (Build.VERSION.SDK_INT >= 33) builder.setTitle(title)
+        return builder.build()
     }
 
     @RequiresApi(26)
