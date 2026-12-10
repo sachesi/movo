@@ -147,10 +147,11 @@ class ProviderFlowTest {
                 buildJsonObject { put("url", pageOf("/films/fiction/4-title-1994.html")) },
             )
         }
+        val initialState = model.state.value.copy(details = details)
         compose.setContent {
             MaterialTheme {
                 DetailsScreen(
-                    state = model.state.value.copy(details = details),
+                    state = initialState,
                     isTv = false,
                     wideContent = false,
                     settings = AppSettings(),

@@ -203,4 +203,91 @@ class MovoViewModelTest {
         assertEquals("/films/dune", model.state.value.details?.url)
         assertEquals(null, model.state.value.collectionPath)
     }
+
+    @Test
+    fun failedFavoriteToggleRollsBackOptimisticState() = runTest {
+        val failing = FakeCore(
+            mapOf(
+                "details" to DETAILS_REPLY,
+                "favorite_categories" to FAVORITE_GROUPS_REPLY,
+                "set_favorite" to """{"error":"server error","code":"provider","rejected":false}""",
+            ),
+        )
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        NativeBridge.transport = failing
+        NativeBridge.dispatcher = dispatcher
+        val model = MovoViewModel(ApplicationProvider.getApplicationContext())
+        model.openDetails("/films/dune")
+        advanceUntilIdle()
+        assertEquals(emptyList<Long>(), model.state.value.details?.favoriteCategoryIds)
+
+        model.toggleFavorite(1, favorite = true)
+        advanceUntilIdle()
+
+        assertEquals(emptyList<Long>(), model.state.value.details?.favoriteCategoryIds)
+    }
+
+    @Test
+    fun midSessionRejectionSignsOutTheUser() = runTest {
+        val model = model(testScheduler)
+        advanceUntilIdle()
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val field = MovoViewModel::class.java.getDeclaredField("_state").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val state = field.get(model) as kotlinx.coroutines.flow.MutableStateFlow<org.movo.app.core.AppState>
+        state.value = state.value.copy(
+            restoring = false,
+            user = json.decodeFromString("""{"user_id":"42","username":"Tester","is_logged_in":true,"is_vip":false}"""),
+        )
+        NativeBridge.transport = CoreTransport {
+            """{"error":"Authenticated session was rejected","code":"session","rejected":true}"""
+        }
+
+        model.loadHistory()
+        advanceUntilIdle()
+
+        assertEquals(null, model.state.value.user)
+    }
+
+    @Test
+    fun recreatedViewModelRestoresTabAndLoadsAfterProcessDeath() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        NativeBridge.transport = core
+        NativeBridge.dispatcher = dispatcher
+
+        val savedState = androidx.lifecycle.SavedStateHandle(mapOf("nav.tab" to Tab.Catalog.name))
+        val restored = MovoViewModel(ApplicationProvider.getApplicationContext(), savedState)
+        restored.ensureHomeLoaded(Tab.Catalog, isTv = false)
+        advanceUntilIdle()
+
+        assertEquals(listOf("Dune"), restored.state.value.items.map { it.title })
+    }
+
+    @Test
+    fun closingDetailsBackStackUsesCachedDetailsWithoutRefetching() = runTest {
+        val twoTitles = FakeCore(
+            mapOf(
+                "details" to DETAILS_REPLY,
+                "favorite_categories" to FAVORITE_GROUPS_REPLY,
+            ),
+        )
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        NativeBridge.transport = twoTitles
+        NativeBridge.dispatcher = dispatcher
+        val model = MovoViewModel(ApplicationProvider.getApplicationContext())
+        model.openDetails("/films/dune")
+        advanceUntilIdle()
+        model.openDetails("/films/dune-two")
+        advanceUntilIdle()
+        val fetchesBeforeBack = twoTitles.requested.count { it == "details" }
+
+        model.closeDetails()
+        advanceUntilIdle()
+
+        assertEquals("/films/dune", model.state.value.details?.url)
+        assertEquals(fetchesBeforeBack, twoTitles.requested.count { it == "details" })
+    }
 }

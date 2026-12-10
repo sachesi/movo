@@ -24,6 +24,7 @@
 
     <!-- The dependency versions come from a pinned catalog reviewed on its own schedule, not
          from whatever lint thinks is newest today. -->
+    <issue id="AndroidGradlePluginVersion" severity="informational" />
     <issue id="GradleDependency" severity="informational" />
     <issue id="NewerVersionAvailable" severity="informational" />
 

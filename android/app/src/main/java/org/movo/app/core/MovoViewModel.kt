@@ -1,42 +1,53 @@
 package org.movo.app.core
 
-import org.movo.app.R
-import org.movo.app.settings.QualityMode
-import org.movo.app.settings.settings
-import org.movo.app.player.selectStream
 import android.app.Application
+import androidx.annotation.VisibleForTesting
+import androidx.datastore.preferences.core.Preferences
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.serialization.encodeToString
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
+import org.movo.app.R
+import org.movo.app.player.selectStream
+import org.movo.app.settings.QualityMode
+import org.movo.app.settings.save
+import org.movo.app.settings.settings
+
+/** Whether the Catalog tab displays curated home rails or the filterable catalog grid. */
+enum class CatalogView { Home, Browse }
 
 data class AppState(
     val restoring: Boolean = true,
     val user: UserProfile? = null,
     val loading: Boolean = false,
+    val playbackLoading: Boolean = false,
     val error: String? = null,
     val tab: Tab = Tab.Catalog,
+    val catalogView: CatalogView = CatalogView.Browse,
     val items: List<MediaItem> = emptyList(),
+    val hasMoreItems: Boolean = true,
     val homeSections: List<HomeSection> = emptyList(),
     val category: CatalogCategory = CatalogCategory.All,
     val sort: String = "popular",
@@ -46,15 +57,19 @@ data class AppState(
     val searchHistory: List<String> = emptyList(),
     val searchFilters: List<SearchFilter> = emptyList(),
     val collections: List<CollectionItem> = emptyList(),
+    val hasMoreCollections: Boolean = true,
     val collectionPath: String? = null,
     val collectionTitle: String? = null,
     val favoriteGroups: List<FavoriteGroup> = emptyList(),
     val favoriteGroup: Long? = null,
     val history: List<HistoryEntry> = emptyList(),
+    val historyProgress: Map<Long, ProgressSnapshot> = emptyMap(),
     val notifications: List<NotificationGroup> = emptyList(),
+    val unreadNotificationKeys: Set<String> = emptySet(),
     val notificationCount: Int = 0,
     val premiumDays: Int? = null,
     val details: MediaDetails? = null,
+    val mediaProgress: Map<Pair<Long, Long>, ProgressSnapshot> = emptyMap(),
     val actor: ActorDetails? = null,
     val comments: CommentsPage? = null,
     val trailerUrl: String? = null,
@@ -82,17 +97,36 @@ sealed interface AppEffect {
     data class Message(val text: String) : AppEffect
 }
 
-/** How long typing has to settle before suggestions are fetched. */
 private const val SUGGEST_DEBOUNCE_MS = 300L
+private const val HOME_RAIL_COUNT = 5
+private const val RESTORE_TIMEOUT_MS = 10_000L
+private const val HIDDEN_COUNTRIES_SETTLE_MS = 600L
+private const val HISTORY_RECONCILE_PROTECT_MS = 5 * 60 * 1_000L
+
+private const val KEY_TAB = "nav.tab"
+private const val KEY_CATALOG_VIEW = "nav.catalogView"
+private const val KEY_CATEGORY = "nav.category"
+private const val KEY_SORT = "nav.sort"
+private const val KEY_QUERY = "nav.query"
+private const val KEY_COLLECTION_PATH = "nav.collectionPath"
+private const val KEY_COLLECTION_TITLE = "nav.collectionTitle"
+private const val KEY_DETAILS_URL = "nav.detailsUrl"
+private const val KEY_DETAILS_STACK = "nav.detailsStack"
 
 enum class Tab { Catalog, Search, Collections, Favorites, History, Notifications, Account }
 enum class Screen { Restoring, Login, Player, Trailer, Details, Home }
 enum class DetailAction { Favorites, Comments, Rating }
 
 @OptIn(FlowPreview::class)
-class MovoViewModel(application: Application) : AndroidViewModel(application) {
+class MovoViewModel(
+    application: Application,
+    private val savedState: SavedStateHandle,
+) : AndroidViewModel(application) {
+    @VisibleForTesting
+    constructor(application: Application) : this(application, SavedStateHandle())
+
     private val store = SessionStore(application)
-    private val _state = MutableStateFlow(AppState())
+    private val _state = MutableStateFlow(restoredInitialState(savedState))
     val state = _state.asStateFlow()
     val screen = state.map {
         when {
@@ -104,10 +138,14 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
             else -> Screen.Home
         }
     }.distinctUntilChanged()
-    // Buffered rather than a SharedFlow: a message raised while the app is backgrounded waits
-    // there and is shown on resume instead of being dropped.
+
     private val _effects = Channel<AppEffect>(Channel.BUFFERED)
     val effects = _effects.receiveAsFlow()
+
+    // Kept out of AppState so 5-second periodic saves during playback never recompose routes.
+    private val _playbackPositionMs = MutableStateFlow(0L)
+    fun currentPlaybackPositionMs(): Long = _playbackPositionMs.value
+
     private var activeOperations = 0
     private var contentJob: Job? = null
     private var suggestJob: Job? = null
@@ -115,67 +153,109 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
     private var detailsJob: Job? = null
     private var episodesJob: Job? = null
     private var playbackJob: Job? = null
+    private var storyboardJob: Job? = null
     private var progressJob: Job? = null
     private var syncJob: Job? = null
     private var completionJob: Job? = null
-    private val detailsBackStack = ArrayDeque<String>()
-    private var pendingDetailsUrl: String? = null
-    private var detailsBackLoading = false
-
-    /** The title a genre or collection listing was opened from, reopened when the listing closes. */
-    private var discoveryReturnUrl: String? = null
-    private var pathReturnFocus: String? = null
-
-    /**
-     * Each tab's listing as the user left it. Shown again on return rather than fetched again, so
-     * the pages already loaded and the place in them survive a visit to another tab; pull-to-refresh,
-     * Retry and an action that changed the listing fetch it afresh.
-     */
-    private val listings = HashMap<Tab, Listing>()
     private var loginJob: Job? = null
-
-    /** A restore that outlived its wait at startup, applied when its reply arrives. */
     private var lateRestore: Job? = null
 
-    /**
-     * Whether [AppState.favoriteGroups] still matches the account. The folders only change when a
-     * favourite does, and fetching them beside every title spent half of each page's share of the
-     * provider's request limit on a list that had not moved.
-     */
+    private val detailsBackStack = ArrayDeque<String>(
+        savedState.get<ArrayList<String>>(KEY_DETAILS_STACK).orEmpty(),
+    )
+    private val detailsCache = DetailsCache()
+    private val pendingHistoryToggles = HashSet<String>()
+    private var pendingDetailsUrl: String? = null
+    private var detailsBackLoading = false
+    private var discoveryReturnUrl: String? = null
+    private var pathReturnFocus: String? = null
+    private val listings = HashMap<Tab, Listing>()
     private var favoriteGroupsCurrent = false
-
-    /** What the core currently filters by, so only a real change reloads the listings. */
     private var appliedHiddenCountries: String? = null
+    private var homeBootstrapped = false
 
     init {
         restore()
         viewModelScope.launch {
-            getApplication<Application>().settings.map { it.hiddenCountries }.distinctUntilChanged().debounce(HIDDEN_COUNTRIES_SETTLE_MS).collect { hidden ->
-                if (hidden == appliedHiddenCountries) return@collect
-                applyHiddenCountries(hidden)
-                // Every kept listing was filtered by the old names.
-                listings.clear()
-                reloadListings()
-            }
+            getApplication<Application>().settings
+                .map { it.hiddenCountries }
+                .distinctUntilChanged()
+                .debounce(HIDDEN_COUNTRIES_SETTLE_MS)
+                .collect { hidden ->
+                    if (hidden == appliedHiddenCountries) return@collect
+                    val previous = appliedHiddenCountries
+                    applyHiddenCountries(hidden)
+                    if (previous != null || hidden.isNotBlank()) {
+                        listings.clear()
+                        detailsCache.clear()
+                        reloadListings()
+                    }
+                }
         }
     }
 
+    /** Writes a preference on [viewModelScope] so leaving Settings immediately cannot cancel it. */
+    fun <T> saveSetting(key: Preferences.Key<T>, value: T) {
+        viewModelScope.launch { getApplication<Application>().save(key, value) }
+    }
+
+    /**
+     * Ensures the home screen (or the details route active before process death) loads once per
+     * ViewModel lifecycle, replacing the Activity-scoped `rememberSaveable` flag that stayed true
+     * across process death and left the UI blank.
+     */
+    fun ensureHomeLoaded(initialTab: Tab, isTv: Boolean) {
+        if (homeBootstrapped) return
+        homeBootstrapped = true
+        val savedDetailsUrl = savedState.get<String>(KEY_DETAILS_URL)
+        val savedTabName = savedState.get<String>(KEY_TAB)
+        val savedView = savedState.get<String>(KEY_CATALOG_VIEW)
+            ?.let { runCatching { CatalogView.valueOf(it) }.getOrNull() }
+            ?: if (isTv) CatalogView.Home else CatalogView.Browse
+        _state.update { it.copy(catalogView = savedView) }
+        val savedPath = savedState.get<String>(KEY_COLLECTION_PATH)
+        val savedTitle = savedState.get<String>(KEY_COLLECTION_TITLE)
+        val targetTab = savedTabName
+            ?.let { runCatching { Tab.valueOf(it) }.getOrNull() }
+            ?: initialTab
+        if (savedPath != null && savedTabName != null) {
+            _state.update {
+                it.copy(tab = targetTab, collectionPath = savedPath, collectionTitle = savedTitle)
+            }
+            loadPath(savedPath)
+        } else {
+            selectTab(targetTab, isTv)
+        }
+        if (savedDetailsUrl != null) {
+            openDetails(savedDetailsUrl)
+        }
+    }
+
+    private fun persistNavigation() {
+        val current = state.value
+        savedState[KEY_TAB] = current.tab.name
+        savedState[KEY_CATALOG_VIEW] = current.catalogView.name
+        savedState[KEY_CATEGORY] = current.category.name
+        savedState[KEY_SORT] = current.sort
+        savedState[KEY_QUERY] = current.query
+        savedState[KEY_COLLECTION_PATH] = current.collectionPath
+        savedState[KEY_COLLECTION_TITLE] = current.collectionTitle
+        savedState[KEY_DETAILS_URL] = current.details?.url
+        savedState[KEY_DETAILS_STACK] = ArrayList(detailsBackStack)
+    }
+
     private suspend fun applyHiddenCountries(hidden: String) {
-        // Nothing to hide and nothing hidden yet: the core starts out that way.
         if (hidden.isNotBlank() || appliedHiddenCountries != null) {
-            // Best-effort: a filter that did not reach the core costs a few extra rows, not the
-            // sign-in or the listing behind it.
             attempt { NativeBridge.call("set_hidden_countries", buildJsonObject { put("countries", hidden) }) }
         }
         appliedHiddenCountries = hidden
     }
 
-    /** Fetch again whatever listing is on screen, now that the filter differs. */
     private fun reloadListings() {
         val current = state.value
         when {
             current.details != null || current.stream != null -> return
-            current.tab == Tab.Catalog && current.homeSections.isNotEmpty() -> {
+            current.tab == Tab.Catalog && current.catalogView == CatalogView.Home -> {
                 _state.update { it.copy(homeSections = emptyList()) }
                 loadHome()
             }
@@ -184,31 +264,65 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * For writes the user did not ask for and cannot act on: no progress bar over the video, and
-     * an error on screen stays there instead of being cleared by a sync it has nothing to do with.
-     */
     private fun behindPlayback(block: suspend () -> Unit) = viewModelScope.launch { attempt { block() } }
 
-    private fun run(block: suspend () -> Unit) = viewModelScope.launch {
+    private fun run(
+        isPlayback: Boolean = false,
+        block: suspend () -> Unit,
+    ) = viewModelScope.launch {
         activeOperations++
-        _state.update { it.copy(loading = true, error = null) }
+        _state.update {
+            it.copy(
+                loading = true,
+                playbackLoading = it.playbackLoading || isPlayback,
+                error = null,
+            )
+        }
         try {
             block()
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (error: BridgeException) {
+            if (error.sessionRejected) {
+                handleSessionExpired(describe(error))
+            } else {
+                _state.update { it.copy(error = describe(error)) }
+            }
         } catch (error: Exception) {
             _state.update { it.copy(error = describe(error)) }
         } finally {
-            activeOperations--
-            _state.update { it.copy(
-                loading = activeOperations > 0,
-                restoring = false,
-            ) }
+            activeOperations = (activeOperations - 1).coerceAtLeast(0)
+            _state.update {
+                it.copy(
+                    loading = activeOperations > 0,
+                    playbackLoading = if (isPlayback) false else it.playbackLoading,
+                    restoring = false,
+                )
+            }
         }
     }
 
-    /** What the banner says: the kind of failure in the user's words, or the message when it has no kind. */
+    private suspend fun handleSessionExpired(message: String) = withContext(NonCancellable) {
+        lateRestore?.cancel()
+        cancelRequests()
+        listings.clear()
+        detailsCache.clear()
+        detailsBackStack.clear()
+        favoriteGroupsCurrent = false
+        homeBootstrapped = false
+        clearSavedNavigation()
+        _state.value = AppState(restoring = false, error = message)
+        store.saveSecret(null)
+    }
+
+    private fun clearSavedNavigation() {
+        savedState.remove<String>(KEY_TAB)
+        savedState.remove<String>(KEY_COLLECTION_PATH)
+        savedState.remove<String>(KEY_COLLECTION_TITLE)
+        savedState.remove<String>(KEY_DETAILS_URL)
+        savedState.remove<ArrayList<String>>(KEY_DETAILS_STACK)
+    }
+
     private fun describe(error: Exception): String {
         val code = (error as? BridgeException)?.code
         val id = when (code) {
@@ -224,47 +338,53 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun restore() = run {
         warmUpNativeBridge()
-        // Before the first listing, so nothing hidden is shown on the way in.
         applyHiddenCountries(getApplication<Application>().settings.first().hiddenCountries)
-        try {
-            val secret = store.secret() ?: return@run
-            // Not a child of this job: the wait below may give up on it, and the reply is still
-            // wanted when it arrives.
-            val restoring = viewModelScope.async {
-                NativeBridge.decode<UserProfile>("restore", buildJsonObject { put("secret", secret) })
+        val secret = store.secret() ?: return@run
+        val known = store.profile()
+        val restoring = viewModelScope.async {
+            NativeBridge.decode<UserProfile>("restore", buildJsonObject { put("secret", secret) })
+        }
+        val user = try {
+            if (known == null) restoring.await()
+            else withTimeoutOrNull(RESTORE_TIMEOUT_MS) { restoring.await() }
+        } catch (error: BridgeException) {
+            if (error.sessionRejected) {
+                store.saveSecret(null)
+                throw error
             }
-            // The provider may be slow or away; a bounded wait, then the app opens on the account
-            // as last seen with a banner, rather than a splash for as long as the network takes.
-            // With no account seen yet there is nothing to open on, so the wait goes on.
-            val known = store.profile()
-            val user = if (known == null) restoring.await() else withTimeoutOrNull(RESTORE_TIMEOUT_MS) { restoring.await() }
-            if (user == null) {
-                _state.update { it.copy(user = known, error = text(R.string.error_timeout)) }
-                lateRestore = viewModelScope.launch { finishRestore(restoring) }
+            // Offline or unreachable provider: open on the last known profile with a banner
+            // rather than kicking a signed-in user back to the login screen.
+            if (known != null && (error.code == "network" || error.code == "timeout")) {
+                _state.update { it.copy(user = known, error = describe(error)) }
                 return@run
             }
-            restored(user)
-        } catch (error: BridgeException) {
-            // Only forget the session the provider actually turned down. Clearing it on any
-            // failure signed the account out whenever restore happened to hit a dead network.
-            if (error.sessionRejected) store.saveSecret(null)
             throw error
         }
+        if (user == null) {
+            _state.update { it.copy(user = known, error = text(R.string.error_timeout)) }
+            lateRestore = viewModelScope.launch { finishRestore(restoring) }
+            return@run
+        }
+        restored(user)
     }
 
     private suspend fun restored(user: UserProfile) {
         store.saveProfile(user)
         _state.update { it.copy(user = user) }
-        // Notifications and premium days are decoration: they load beside the restored
-        // session, not ahead of it, so the splash does not wait on them.
-        viewModelScope.launch { attempt { refreshAccountData(false) } }
+        viewModelScope.launch {
+            attempt { refreshAccountData(false) }
+            attempt { preloadHistoryForHome(user.userId) }
+        }
     }
 
-    /**
-     * Takes the reply to a restore that outlived its wait, while the app shows the account as last
-     * seen. A session the provider turned down signs the user out after all; one that merely did
-     * not get through stays as it is, with the banner already saying why.
-     */
+    private suspend fun preloadHistoryForHome(userId: String) {
+        if (state.value.history.isNotEmpty()) return
+        val result = NativeBridge.decode<HistoryResult>("history")
+        if (state.value.user?.userId != userId) return
+        val progress = store.latestProgressByMedia(userId)
+        _state.update { it.copy(history = result.entries, historyProgress = progress) }
+    }
+
     private suspend fun finishRestore(restoring: Deferred<UserProfile>) {
         val user = try {
             restoring.await()
@@ -272,11 +392,7 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
             throw cancelled
         } catch (error: BridgeException) {
             if (!error.sessionRejected) return
-            store.saveSecret(null)
-            cancelRequests()
-            listings.clear()
-            favoriteGroupsCurrent = false
-            _state.value = AppState(restoring = false, error = describe(error))
+            handleSessionExpired(describe(error))
             return
         } catch (_: Exception) {
             return
@@ -286,26 +402,35 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun login(login: String, password: String) {
-        // One at a time: the keyboard's Done submits as well as the button, and a repeat while
-        // the first is pending queued another round trip behind it.
         if (loginJob?.isActive == true) return
         loginJob = run {
             require(login.isNotBlank() && password.isNotBlank()) { text(R.string.enter_credentials) }
-            val result = NativeBridge.decode<LoginResult>("login", buildJsonObject { put("login", login.trim()); put("password", password) })
+            val result = NativeBridge.decode<LoginResult>(
+                "login",
+                buildJsonObject { put("login", login.trim()); put("password", password) },
+            )
             store.saveSecret(result.secret)
             store.saveProfile(result.user)
+            homeBootstrapped = false
             _state.update { it.copy(user = result.user) }
             attempt { refreshAccountData(false) }
+            attempt { preloadHistoryForHome(result.user.userId) }
         }
     }
 
     fun logout() = run {
         lateRestore?.cancel()
         cancelRequests()
-        try { NativeBridge.call("logout") } finally {
+        try {
+            NativeBridge.call("logout")
+        } finally {
             store.saveSecret(null)
             listings.clear()
+            detailsCache.clear()
+            detailsBackStack.clear()
             favoriteGroupsCurrent = false
+            homeBootstrapped = false
+            clearSavedNavigation()
             _state.value = AppState(restoring = false)
         }
     }
@@ -315,25 +440,36 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         detailsBackStack.clear()
         discoveryReturnUrl = null
         val leaving = state.value
-        listings[leaving.tab] = Listing(leaving.items, leaving.page, leaving.collectionPath, leaving.collectionTitle, pathReturnFocus)
+        listings[leaving.tab] = Listing(
+            leaving.items,
+            leaving.page,
+            leaving.hasMoreItems,
+            leaving.collectionPath,
+            leaving.collectionTitle,
+            pathReturnFocus,
+        )
         val kept = listings[tab]?.takeIf { it.items.isNotEmpty() }
         pathReturnFocus = kept?.returnFocus
-        // Items are one slot shared by every grid, so without its own kept listing the previous
-        // tab's posters would sit under the new tab's chips until its own page arrives.
-        _state.update { it.copy(
-            tab = tab,
-            details = null,
-            collectionPath = kept?.collectionPath,
-            collectionTitle = kept?.collectionTitle,
-            items = kept?.items.orEmpty(),
-            page = kept?.page ?: 1,
-            focusedUrl = null,
-            error = null,
-        ) }
+        _state.update {
+            it.copy(
+                tab = tab,
+                details = null,
+                collectionPath = kept?.collectionPath,
+                collectionTitle = kept?.collectionTitle,
+                items = kept?.items.orEmpty(),
+                page = kept?.page ?: 1,
+                hasMoreItems = kept?.hasMore ?: true,
+                focusedUrl = null,
+                error = null,
+            )
+        }
+        persistNavigation()
         when (tab) {
-            Tab.Catalog -> if (isTv) loadHome() else if (kept == null) loadCatalog()
+            Tab.Catalog -> loadActiveCatalog(isTv, kept != null)
             Tab.Search -> {
-                state.value.user?.userId?.let { userId -> viewModelScope.launch { _state.update { it.copy(searchHistory = store.searchHistory(userId)) } } }
+                state.value.user?.userId?.let { userId ->
+                    viewModelScope.launch { _state.update { it.copy(searchHistory = store.searchHistory(userId)) } }
+                }
                 if (kept == null) state.value.query.takeIf { it.isNotBlank() }?.let(::search)
             }
             Tab.Collections -> if (kept == null && state.value.collections.isEmpty()) loadCollections()
@@ -344,53 +480,87 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** The Catalog tab is the home rails on a television and the flat grid elsewhere; a layout change swaps the source. */
+    private fun loadActiveCatalog(isTv: Boolean, hasKeptItems: Boolean) {
+        val view = state.value.catalogView
+        if (isTv && view == CatalogView.Home) {
+            loadHome()
+        } else if (view == CatalogView.Home && state.value.homeSections.size < HOME_RAIL_COUNT) {
+            loadHome()
+        } else if (view == CatalogView.Browse && !hasKeptItems) {
+            loadCatalog()
+        }
+    }
+
+    fun setCatalogView(view: CatalogView) {
+        if (state.value.catalogView == view) return
+        _state.update { it.copy(catalogView = view, focusedUrl = null, error = null) }
+        persistNavigation()
+        if (view == CatalogView.Home) {
+            if (state.value.homeSections.size < HOME_RAIL_COUNT) loadHome()
+        } else if (state.value.items.isEmpty()) {
+            loadCatalog()
+        }
+    }
+
+    /** Preserves layout switches while keeping the user's chosen Catalog view intact. */
     fun layoutChanged(isTv: Boolean) {
         if (state.value.tab != Tab.Catalog) return
-        if (isTv) loadHome() else if (state.value.items.isEmpty()) loadCatalog()
+        if (isTv && state.value.catalogView == CatalogView.Home) {
+            loadHome()
+        } else if (!isTv && state.value.catalogView == CatalogView.Browse && state.value.items.isEmpty()) {
+            loadCatalog()
+        }
     }
 
     fun setCatalog(category: CatalogCategory = state.value.category, sort: String = state.value.sort) {
-        _state.update { it.copy(category = category, sort = sort, focusedUrl = null) }
+        _state.update {
+            it.copy(
+                catalogView = CatalogView.Browse,
+                category = category,
+                sort = sort,
+                hasMoreItems = true,
+                focusedUrl = null,
+            )
+        }
+        persistNavigation()
         loadCatalog()
     }
 
-    fun loadHome() {
-        // Only a complete home is final: one that came back with a rail missing is fetched again
-        // on the next visit rather than kept for the life of the session.
-        if (state.value.homeSections.size >= HOME_RAIL_COUNT) return
+    fun loadHome(force: Boolean = false) {
+        if (!force && state.value.homeSections.size >= HOME_RAIL_COUNT) return
         contentJob?.cancel()
         contentJob = run {
             val sections = NativeBridge.decode<List<HomeSection>>("home")
                 .map { section -> section.copy(items = section.items.distinctBy { it.url }) }
                 .filter { it.items.isNotEmpty() }
-            // An empty home would otherwise leave the skeleton up for good: no rows, no error,
-            // and nothing to retry from.
             if (sections.isEmpty()) error(text(R.string.home_failed))
             if (state.value.tab == Tab.Catalog) _state.update { it.copy(homeSections = sections) }
         }
     }
 
     fun loadCatalog(append: Boolean = false) {
+        if (append && !state.value.hasMoreItems) return
         contentJob?.cancel()
         contentJob = run {
             val category = state.value.category
             val sort = state.value.sort
             val page = if (append) state.value.page + 1 else 1
-            val items = NativeBridge.decode<List<MediaItem>>("catalog", buildJsonObject {
-                put("category", category.name); put("filter", sort); put("page", page)
-            })
+            val items = NativeBridge.decode<List<MediaItem>>(
+                "catalog",
+                buildJsonObject {
+                    put("category", category.name)
+                    put("filter", sort)
+                    put("page", page)
+                },
+            )
             if (state.value.tab == Tab.Catalog && state.value.category == category && state.value.sort == sort) {
-                _state.update { it.copy(items = merged(state.value.items, items, append), page = page) }
+                val combined = merged(state.value.items, items, append)
+                val more = items.isNotEmpty() && (!append || combined.size > state.value.items.size)
+                _state.update { it.copy(items = combined, page = page, hasMoreItems = more) }
             }
         }
     }
 
-    /**
-     * The next page of a listing, on top of what is already shown. De-duplicated because the
-     * grids key their rows by URL and the provider repeats a title across pages whenever its
-     * ordering shifts between two requests; a repeated key is a crash, not a duplicate row.
-     */
     private fun <T> merged(current: List<T>, page: List<T>, append: Boolean, key: (T) -> String): List<T> =
         (if (append) current + page else page).distinctBy(key)
 
@@ -398,28 +568,49 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         merged(current, page, append) { it.url }
 
     fun search(query: String, append: Boolean = false) {
+        if (append && !state.value.hasMoreItems) return
         contentJob?.cancel()
         suggestJob?.cancel()
         if (query.isBlank()) {
-            _state.update { it.copy(query = "", items = emptyList()) }
+            _state.update { it.copy(query = "", items = emptyList(), hasMoreItems = true) }
+            persistNavigation()
             return
         }
         val normalized = query.trim()
         if (!append) {
-            _state.update { it.copy(
-                query = normalized,
-                suggestions = emptyList(),
-                items = emptyList(),
-                page = 1,
-                focusedUrl = null,
-            ) }
+            _state.update {
+                it.copy(
+                    query = normalized,
+                    suggestions = emptyList(),
+                    items = emptyList(),
+                    page = 1,
+                    hasMoreItems = true,
+                    focusedUrl = null,
+                )
+            }
+            persistNavigation()
         }
         contentJob = run {
             val page = if (append) state.value.page + 1 else 1
-            val items = NativeBridge.decode<List<MediaItem>>("search", buildJsonObject { put("query", normalized); put("page", page) })
+            val items = NativeBridge.decode<List<MediaItem>>(
+                "search",
+                buildJsonObject { put("query", normalized); put("page", page) },
+            )
             if (state.value.tab == Tab.Search && state.value.query == normalized) {
-                val history = if (append) state.value.searchHistory else store.saveSearch(state.value.user?.userId ?: return@run, normalized)
-                _state.update { it.copy(query = normalized, searchHistory = history, suggestions = emptyList(), items = merged(state.value.items, items, append), page = page) }
+                val history = if (append) state.value.searchHistory
+                else store.saveSearch(state.value.user?.userId ?: return@run, normalized)
+                val combined = merged(state.value.items, items, append)
+                val more = items.isNotEmpty() && (!append || combined.size > state.value.items.size)
+                _state.update {
+                    it.copy(
+                        query = normalized,
+                        searchHistory = history,
+                        suggestions = emptyList(),
+                        items = combined,
+                        page = page,
+                        hasMoreItems = more,
+                    )
+                }
             }
         }
     }
@@ -429,13 +620,6 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(searchHistory = emptyList()) }
     }
 
-    /**
-     * Suggestions for what the user is typing. Deliberately not on [contentJob] and not routed
-     * through [run]: sharing the content job made every keystroke cancel the search whose results
-     * were on screen, and a suggestion lookup has no business raising the global spinner or
-     * banner. Cancelling the previous job also cancels its pending delay, which is what keeps
-     * this to one request per pause rather than one per character.
-     */
     fun suggest(query: String) {
         suggestJob?.cancel()
         if (query.length < 2) {
@@ -469,12 +653,15 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadCollections(append: Boolean = false) {
+        if (append && !state.value.hasMoreCollections) return
         contentJob?.cancel()
         contentJob = run {
             val page = if (append) state.value.page + 1 else 1
             val values = NativeBridge.decode<List<CollectionItem>>("collections", buildJsonObject { put("page", page) })
             if (state.value.tab == Tab.Collections && state.value.collectionPath == null) {
-                _state.update { it.copy(collections = merged(state.value.collections, values, append) { c -> c.url }, page = page) }
+                val combined = merged(state.value.collections, values, append) { c -> c.url }
+                val more = values.isNotEmpty() && (!append || combined.size > state.value.collections.size)
+                _state.update { it.copy(collections = combined, page = page, hasMoreCollections = more) }
             }
         }
     }
@@ -487,16 +674,49 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         contentJob?.cancel()
         pathReturnFocus = returnFocus
         discoveryReturnUrl = null
-        _state.update { it.copy(collectionPath = path, collectionTitle = title, items = emptyList(), page = 1, focusedUrl = null) }
+        _state.update {
+            it.copy(
+                collectionPath = path,
+                collectionTitle = title,
+                items = emptyList(),
+                page = 1,
+                hasMoreItems = true,
+                focusedUrl = null,
+            )
+        }
+        persistNavigation()
         loadPath(path)
     }
 
     fun openDiscoveryPath(tab: Tab, title: String, path: String) {
-        // The listing replaces the title, so closing it reopens the title rather than the tab.
+        val leavingTab = state.value.tab
+        if (leavingTab != tab) {
+            val leaving = state.value
+            listings[leavingTab] = Listing(
+                leaving.items,
+                leaving.page,
+                leaving.hasMoreItems,
+                leaving.collectionPath,
+                leaving.collectionTitle,
+                pathReturnFocus,
+            )
+        }
+        // Keep the current title and its back stack intact so closing the listing returns cleanly.
         discoveryReturnUrl = state.value.details?.url
-        discardDetails()
+        clearTransientDetails(clearBackStack = false)
         pathReturnFocus = null
-        _state.update { it.copy(tab = tab, collectionPath = path, collectionTitle = title, items = emptyList(), page = 1, focusedUrl = null) }
+        _state.update {
+            it.copy(
+                tab = tab,
+                collectionPath = path,
+                collectionTitle = title,
+                items = emptyList(),
+                page = 1,
+                hasMoreItems = true,
+                focusedUrl = null,
+            )
+        }
+        persistNavigation()
         loadPath(path)
     }
 
@@ -504,31 +724,45 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         contentJob?.cancel()
         val returnFocus = pathReturnFocus
         pathReturnFocus = null
-        _state.update { it.copy(
-            collectionPath = null,
-            collectionTitle = null,
-            items = emptyList(),
-            page = 1,
-            focusedUrl = returnFocus,
-        ) }
+        val returnUrl = discoveryReturnUrl
+        discoveryReturnUrl = null
+        _state.update {
+            it.copy(
+                collectionPath = null,
+                collectionTitle = null,
+                items = emptyList(),
+                page = 1,
+                hasMoreItems = true,
+                focusedUrl = returnFocus,
+            )
+        }
+        persistNavigation()
+        if (returnUrl != null) {
+            openDetails(returnUrl)
+            return
+        }
         when (state.value.tab) {
-            Tab.Collections -> loadCollections()
+            Tab.Collections -> if (state.value.collections.isEmpty()) loadCollections()
             Tab.Search -> state.value.query.takeIf { it.isNotBlank() }?.let(::search)
             else -> Unit
-        }
-        discoveryReturnUrl?.let { url ->
-            discoveryReturnUrl = null
-            openDetails(url)
         }
     }
 
     fun loadPath(path: String? = state.value.collectionPath, append: Boolean = false) {
         val selectedPath = path ?: return
+        if (append && !state.value.hasMoreItems) return
         contentJob?.cancel()
         contentJob = run {
             val page = if (append) state.value.page + 1 else 1
-            val values = NativeBridge.decode<List<MediaItem>>("path", buildJsonObject { put("path", selectedPath); put("page", page) })
-            if (state.value.collectionPath == selectedPath) _state.update { it.copy(items = merged(state.value.items, values, append), page = page) }
+            val values = NativeBridge.decode<List<MediaItem>>(
+                "path",
+                buildJsonObject { put("path", selectedPath); put("page", page) },
+            )
+            if (state.value.collectionPath == selectedPath) {
+                val combined = merged(state.value.items, values, append)
+                val more = values.isNotEmpty() && (!append || combined.size > state.value.items.size)
+                _state.update { it.copy(items = combined, page = page, hasMoreItems = more) }
+            }
         }
     }
 
@@ -545,24 +779,43 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         if (state.value.user?.userId != userId) return
         val keys = data.notifications.flatMap { group -> group.items.map { "${it.url}|${it.info}" } }.toSet()
         val seen = store.seenNotifications(userId)
+        val unread = keys.filterTo(HashSet()) { it !in seen }
         if (markRead) store.markNotificationsSeen(userId, keys)
-        _state.update { it.copy(
-            notifications = data.notifications,
-            premiumDays = data.premiumDays,
-            notificationCount = if (markRead) 0 else keys.count { it !in seen },
-        ) }
+        _state.update {
+            it.copy(
+                notifications = data.notifications,
+                unreadNotificationKeys = if (markRead) unread else it.unreadNotificationKeys.ifEmpty { unread },
+                premiumDays = data.premiumDays,
+                notificationCount = if (markRead) 0 else unread.size,
+            )
+        }
     }
 
     fun loadFavorites(group: Long? = state.value.favoriteGroup, append: Boolean = false) {
+        if (append && !state.value.hasMoreItems) return
         contentJob?.cancel()
         contentJob = run {
-            val groups = if (append) state.value.favoriteGroups else NativeBridge.decode<List<FavoriteGroup>>("favorite_categories")
+            val groups = if (append) state.value.favoriteGroups
+            else NativeBridge.decode<List<FavoriteGroup>>("favorite_categories")
             val selected = group ?: groups.firstOrNull()?.id
             val page = if (append) state.value.page + 1 else 1
-            val items = NativeBridge.decode<List<MediaItem>>("favorites", buildJsonObject { selected?.let { put("category_id", it) }; put("page", page) })
+            val items = NativeBridge.decode<List<MediaItem>>(
+                "favorites",
+                buildJsonObject { selected?.let { put("category_id", it) }; put("page", page) },
+            )
             if (state.value.tab == Tab.Favorites) {
                 if (!append) favoriteGroupsCurrent = true
-                _state.update { it.copy(favoriteGroups = groups, favoriteGroup = selected, items = merged(state.value.items, items, append), page = page) }
+                val combined = merged(state.value.items, items, append)
+                val more = items.isNotEmpty() && (!append || combined.size > state.value.items.size)
+                _state.update {
+                    it.copy(
+                        favoriteGroups = groups,
+                        favoriteGroup = selected,
+                        items = combined,
+                        page = page,
+                        hasMoreItems = more,
+                    )
+                }
             }
         }
     }
@@ -573,23 +826,34 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         contentJob = run {
             val history = NativeBridge.decode<HistoryResult>("history")
             if (state.value.user?.userId != userId) return@run
+            val progress = if (userId != null) {
+                val activeIds = history.entries.mapNotNull { extractMediaId(it.url) }.toSet()
+                store.reconcileMedia(userId, activeIds, System.currentTimeMillis() - HISTORY_RECONCILE_PROTECT_MS)
+                store.latestProgressByMedia(userId)
+            } else {
+                emptyMap()
+            }
             if (state.value.tab == Tab.History) {
-                _state.update { it.copy(history = history.entries) }
+                _state.update { it.copy(history = history.entries, historyProgress = progress) }
             }
         }
     }
 
-    fun openDetails(url: String, returnFocus: String? = null) {
-        // A second press on the same card while its page loads restarted the load.
-        if (state.value.openingUrl == url) return
-        // The content job is left running: every load checks its tab is still current before it
-        // applies, and cancelling it here left a deep link that arrived mid-load with a home
-        // that never finished and nothing to retry.
+    fun openDetails(url: String, returnFocus: String? = null, forceRefresh: Boolean = false) {
+        if (!forceRefresh && state.value.openingUrl == url) return
         detailsJob?.cancel()
         val previousUrl = state.value.details?.url
         if (previousUrl == null) {
-            detailsBackStack.clear()
+            if (discoveryReturnUrl == null) detailsBackStack.clear()
             _state.update { it.copy(focusedUrl = returnFocus) }
+        }
+        val cached = if (!forceRefresh) detailsCache[url] else null
+        if (cached != null) {
+            if (previousUrl != null && previousUrl != url) detailsBackStack.addLast(previousUrl)
+            detailsJob = viewModelScope.launch {
+                applyLoadedDetails(cached, fetchedGroups = null)
+            }
+            return
         }
         _state.update { it.copy(openingUrl = url) }
         pendingDetailsUrl = url.takeIf { previousUrl != null && previousUrl != url }
@@ -597,6 +861,7 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 loadDetails(url)
                 if (previousUrl != null && previousUrl != url) detailsBackStack.addLast(previousUrl)
+                persistNavigation()
             } finally {
                 if (pendingDetailsUrl == url) pendingDetailsUrl = null
                 _state.update { if (it.openingUrl == url) it.copy(openingUrl = null) else it }
@@ -605,23 +870,32 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun loadDetails(url: String) = coroutineScope {
-        // Fetched beside the title, and optional: a slow or failed folder list must not hold the
-        // page back or turn a title that loaded into an error.
         val groups = if (favoriteGroupsCurrent) null else async {
             attempt { NativeBridge.decode<List<FavoriteGroup>>("favorite_categories") }
         }
         val details = NativeBridge.decode<MediaDetails>("details", buildJsonObject { put("url", url) })
-        val resume = state.value.user?.userId?.let { store.lastWatchedEpisode(it, details.id) }
+        detailsCache[url] = details
         val fetchedGroups = groups?.await()
         if (fetchedGroups != null) favoriteGroupsCurrent = true
-        _state.update { it.copy(
-            details = details,
-            favoriteGroups = fetchedGroups ?: it.favoriteGroups,
-            resumeSeasonId = resume?.first,
-            resumeEpisodeId = resume?.second,
-            resumeTranslatorId = resume?.third,
-            episodesTranslatorId = details.translators.firstOrNull()?.id,
-        ) }
+        applyLoadedDetails(details, fetchedGroups)
+    }
+
+    private suspend fun applyLoadedDetails(details: MediaDetails, fetchedGroups: List<FavoriteGroup>?) {
+        val userId = state.value.user?.userId
+        val resume = userId?.let { store.lastWatchedEpisode(it, details.id) }
+        val progress = userId?.let { store.mediaProgress(it, details.id) }.orEmpty()
+        _state.update {
+            it.copy(
+                details = details,
+                mediaProgress = progress,
+                favoriteGroups = fetchedGroups ?: it.favoriteGroups,
+                resumeSeasonId = resume?.first,
+                resumeEpisodeId = resume?.second,
+                resumeTranslatorId = resume?.third,
+                episodesTranslatorId = details.translators.firstOrNull()?.id,
+            )
+        }
+        persistNavigation()
     }
 
     fun closeDetails() {
@@ -636,17 +910,25 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
             detailsJob?.cancel()
             episodesJob?.cancel()
             playbackJob?.cancel()
+            storyboardJob?.cancel()
             progressJob?.cancel()
             syncJob?.cancel()
-            _state.update { it.copy(
-                actor = null,
-                comments = null,
-                trailerUrl = null,
-                detailAction = null,
-                preparedStream = null,
-                stream = null,
-                playbackQuality = null,
-            ) }
+            _state.update {
+                it.copy(
+                    actor = null,
+                    comments = null,
+                    trailerUrl = null,
+                    detailAction = null,
+                    preparedStream = null,
+                    stream = null,
+                    playbackQuality = null,
+                )
+            }
+            val cached = detailsCache[previousUrl]
+            if (cached != null) {
+                detailsJob = viewModelScope.launch { applyLoadedDetails(cached, fetchedGroups = null) }
+                return
+            }
             detailsBackLoading = true
             detailsJob = run {
                 try {
@@ -662,37 +944,42 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        discardDetails()
+        clearTransientDetails(clearBackStack = true)
     }
 
-    private fun discardDetails() {
+    private fun clearTransientDetails(clearBackStack: Boolean) {
         pendingDetailsUrl = null
         detailsBackLoading = false
-        detailsBackStack.clear()
+        if (clearBackStack) detailsBackStack.clear()
         detailsJob?.cancel()
         episodesJob?.cancel()
         playbackJob?.cancel()
+        storyboardJob?.cancel()
         progressJob?.cancel()
         syncJob?.cancel()
-        _state.update { it.copy(
-            details = null,
-            error = null,
-            actor = null,
-            comments = null,
-            trailerUrl = null,
-            detailAction = null,
-            resumeSeasonId = null,
-            resumeEpisodeId = null,
-            resumeTranslatorId = null,
-            episodesTranslatorId = null,
-            preparedStream = null,
-            stream = null,
-            playbackQuality = null,
-        ) }
+        _state.update {
+            it.copy(
+                details = null,
+                mediaProgress = emptyMap(),
+                error = null,
+                actor = null,
+                comments = null,
+                trailerUrl = null,
+                detailAction = null,
+                resumeSeasonId = null,
+                resumeEpisodeId = null,
+                resumeTranslatorId = null,
+                episodesTranslatorId = null,
+                preparedStream = null,
+                stream = null,
+                playbackQuality = null,
+            )
+        }
+        persistNavigation()
     }
 
-    fun openPlayerAction(action: DetailAction, positionMs: Long) {
-        saveProgress(positionMs)
+    fun openPlayerAction(action: DetailAction, positionMs: Long, durationMs: Long = 0L) {
+        saveProgress(positionMs, durationMs)
         _state.update { it.copy(stream = null, playbackQuality = null, detailAction = action) }
     }
 
@@ -712,29 +999,52 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         val details = state.value.details ?: return
         detailsJob?.cancel()
         detailsJob = run {
-            val comments = NativeBridge.decode<CommentsPage>("comments", buildJsonObject { put("post_id", details.id); put("page", page) })
+            val comments = NativeBridge.decode<CommentsPage>(
+                "comments",
+                buildJsonObject { put("post_id", details.id); put("page", page) },
+            )
             if (state.value.details?.id == details.id) _state.update { it.copy(comments = comments) }
         }
     }
 
     fun closeComments() {
-        // The page still on its way would otherwise reopen the dialog just dismissed.
         detailsJob?.cancel()
         _state.update { it.copy(comments = null) }
     }
 
     fun likeComment(id: String) {
         val details = state.value.details ?: return
-        val page = state.value.comments?.page ?: return
+        val currentPage = state.value.comments ?: return
         detailsJob?.cancel()
+        // Optimistically toggle like state, rolling back on failure.
+        val previous = currentPage.items
+        _state.update { current ->
+            current.copy(
+                comments = current.comments?.copy(
+                    items = current.comments.items.map { item ->
+                        if (item.id == id) item.copy(
+                            liked = !item.liked,
+                            likes = (item.likes + if (item.liked) -1 else 1).coerceAtLeast(0),
+                        ) else item
+                    },
+                ),
+            )
+        }
         detailsJob = run {
-            NativeBridge.call("like_comment", buildJsonObject { put("id", id) })
-            val comments = NativeBridge.decode<CommentsPage>("comments", buildJsonObject {
-                put("post_id", details.id)
-                put("page", page)
-            })
-            if (state.value.details?.url == details.url && state.value.comments != null) {
-                _state.update { it.copy(comments = comments) }
+            try {
+                NativeBridge.call("like_comment", buildJsonObject { put("id", id) })
+                val comments = NativeBridge.decode<CommentsPage>(
+                    "comments",
+                    buildJsonObject { put("post_id", details.id); put("page", currentPage.page) },
+                )
+                if (state.value.details?.url == details.url && state.value.comments != null) {
+                    _state.update { it.copy(comments = comments) }
+                }
+            } catch (error: Exception) {
+                _state.update { current ->
+                    current.copy(comments = current.comments?.copy(items = previous))
+                }
+                throw error
             }
         }
     }
@@ -744,6 +1054,7 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         detailsJob?.cancel()
         detailsJob = run {
             NativeBridge.call("rate", buildJsonObject { put("post_id", details.id); put("rating", rating) })
+            detailsCache.remove(details.url)
             loadDetails(details.url)
         }
     }
@@ -753,6 +1064,7 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         detailsJob?.cancel()
         detailsJob = run {
             val url = NativeBridge.decode<String?>("trailer", buildJsonObject { put("post_id", details.id) })
+            if (url == null) notify(text(R.string.no_streams))
             _state.update { it.copy(trailerUrl = url) }
         }
     }
@@ -766,6 +1078,7 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         detailsJob?.cancel()
         detailsJob = run {
             NativeBridge.call("toggle_schedule_watched", buildJsonObject { put("id", item.id) })
+            detailsCache.remove(details.url)
             if (state.value.user?.userId == userId) loadDetails(details.url)
         }
     }
@@ -775,39 +1088,73 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         val details = state.value.details ?: return
         episodesJob?.cancel()
         episodesJob = run {
-            val seasons = NativeBridge.decode<List<Season>>("episodes", buildJsonObject {
-                put("post_id", details.id)
-                put("translator_id", translator.id)
-                // The watched state of the episodes lives on the title's schedule.
-                put("schedules", NativeBridge.json.encodeToJsonElement(details.schedules))
-            })
+            val seasons = NativeBridge.decode<List<Season>>(
+                "episodes",
+                buildJsonObject {
+                    put("post_id", details.id)
+                    put("translator_id", translator.id)
+                    put("schedules", NativeBridge.json.encodeToJsonElement(details.schedules))
+                },
+            )
             if (state.value.user?.userId == userId && state.value.details?.url == details.url) {
-                _state.update { it.copy(
-                    details = state.value.details?.copy(seasons = seasons),
-                    episodesTranslatorId = translator.id,
-                ) }
+                val updated = state.value.details?.copy(seasons = seasons)
+                if (updated != null) detailsCache[details.url] = updated
+                _state.update { it.copy(details = updated, episodesTranslatorId = translator.id) }
             }
         }
     }
 
     fun toggleFavorite(groupId: Long, favorite: Boolean) {
         val details = state.value.details ?: return
+        val previousIds = details.favoriteCategoryIds
         detailsJob?.cancel()
-        // Ticked at once; the reload below confirms it or puts it back.
-        _state.update { state ->
-            state.copy(details = state.details?.let { current ->
-                current.copy(favoriteCategoryIds = if (favorite) current.favoriteCategoryIds + groupId else current.favoriteCategoryIds - groupId)
-            })
+        _state.update { current ->
+            current.copy(
+                details = current.details?.let { active ->
+                    val nextIds = if (favorite) (active.favoriteCategoryIds + groupId).distinct()
+                    else active.favoriteCategoryIds - groupId
+                    active.copy(favoriteCategoryIds = nextIds)
+                },
+            )
         }
         detailsJob = run {
-            NativeBridge.call("set_favorite", buildJsonObject { put("url", details.url); put("post_id", details.id); put("category_id", groupId); put("favorite", favorite) })
-            // Each folder's count moved.
-            favoriteGroupsCurrent = false
-            // The favourites listing no longer matches: fetched again on the next visit, or now
-            // if it is the page under this one.
-            listings.remove(Tab.Favorites)
-            if (state.value.tab == Tab.Favorites) loadFavorites()
-            if (state.value.details?.url == details.url) loadDetails(details.url)
+            try {
+                val confirmed = NativeBridge.decode<MediaDetails?>(
+                    "set_favorite",
+                    buildJsonObject {
+                        put("url", details.url)
+                        put("post_id", details.id)
+                        put("category_id", groupId)
+                        put("favorite", favorite)
+                    },
+                )
+                favoriteGroupsCurrent = false
+                listings.remove(Tab.Favorites)
+                if (state.value.tab == Tab.Favorites) loadFavorites()
+                if (confirmed != null) {
+                    detailsCache[details.url] = confirmed
+                    val groups = attempt { NativeBridge.decode<List<FavoriteGroup>>("favorite_categories") }
+                    if (groups != null) favoriteGroupsCurrent = true
+                    if (state.value.details?.url == details.url) {
+                        _state.update {
+                            it.copy(
+                                details = confirmed,
+                                favoriteGroups = groups ?: it.favoriteGroups,
+                            )
+                        }
+                    }
+                } else if (state.value.details?.url == details.url) {
+                    detailsCache.remove(details.url)
+                    loadDetails(details.url)
+                }
+            } catch (error: Exception) {
+                if (state.value.details?.url == details.url) {
+                    _state.update { current ->
+                        current.copy(details = current.details?.copy(favoriteCategoryIds = previousIds))
+                    }
+                }
+                throw error
+            }
         }
     }
 
@@ -816,9 +1163,11 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         translator: Translator,
         season: Long?,
         episode: Long?,
+        includeStoryboard: Boolean = false,
     ): StreamBundle {
         val fields = buildJsonObject {
             put("post_id", details.id)
+            put("include_storyboard", includeStoryboard)
             if (season == null || episode == null) {
                 put("translator", NativeBridge.json.encodeToJsonElement(Translator.serializer(), translator))
             } else {
@@ -831,13 +1180,33 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         return NativeBridge.decode(type, fields)
     }
 
+    /** Lazily loads seek preview thumbnails after playback has already started. */
+    private fun loadStoryboardInBackground(bundle: StreamBundle) {
+        storyboardJob?.cancel()
+        val url = bundle.storyboardUrl?.takeIf { it.isNotBlank() && bundle.storyboard.isEmpty() } ?: return
+        storyboardJob = viewModelScope.launch {
+            val cues = attempt {
+                NativeBridge.decode<List<StoryboardCue>>("storyboard", buildJsonObject { put("url", url) })
+            }.orEmpty()
+            if (cues.isEmpty()) return@launch
+            _state.update { current ->
+                val active = current.stream ?: return@update current
+                if (active.id == bundle.id && active.season == bundle.season && active.episode == bundle.episode) {
+                    current.copy(stream = active.copy(storyboard = cues))
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
     fun preparePlayback(translator: Translator, season: Long? = null, episode: Long? = null) {
         val userId = state.value.user?.userId ?: return
         playbackJob?.cancel()
         _state.update { it.copy(preparedStream = null, playbackQuality = null) }
-        playbackJob = run {
+        playbackJob = run(isPlayback = true) {
             val details = state.value.details ?: return@run
-            val stream = fetchStream(details, translator, season, episode)
+            val stream = fetchStream(details, translator, season, episode, includeStoryboard = false)
             if (state.value.user?.userId == userId && state.value.details?.url == details.url) {
                 _state.update { it.copy(preparedStream = stream) }
             }
@@ -846,19 +1215,19 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startPlayback(
         translator: Translator,
-        preferredQuality: String,
+        preferredQuality: String?,
         qualityMode: QualityMode,
         season: Long? = null,
         episode: Long? = null,
     ) {
         val userId = state.value.user?.userId ?: return
         playbackJob?.cancel()
-        playbackJob = run {
+        playbackJob = run(isPlayback = true) {
             val details = state.value.details ?: return@run
             val prepared = state.value.preparedStream?.takeIf {
                 it.translatorId == translator.id && it.season == season && it.episode == episode
             }
-            val stream = prepared ?: fetchStream(details, translator, season, episode)
+            val stream = prepared ?: fetchStream(details, translator, season, episode, includeStoryboard = false)
             val selected = selectStream(stream, qualityMode, preferredQuality)
             if (selected == null) {
                 notify(text(R.string.quality_unavailable))
@@ -866,12 +1235,16 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (state.value.user?.userId == userId && state.value.details?.url == details.url) {
                 val positionMs = store.progress(progressKey(userId, details.id, stream))
-                _state.update { it.copy(
-                    preparedStream = null,
-                    stream = stream,
-                    playbackQuality = selected.quality,
-                    playbackPositionMs = positionMs,
-                ) }
+                _playbackPositionMs.value = positionMs
+                _state.update {
+                    it.copy(
+                        preparedStream = null,
+                        stream = stream,
+                        playbackQuality = selected.quality,
+                        playbackPositionMs = positionMs,
+                    )
+                }
+                loadStoryboardInBackground(stream)
             }
         }
     }
@@ -889,34 +1262,32 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         syncJob = behindPlayback {
             try {
                 rememberLastPlayed(userId, details.id, stream.season, stream.episode, stream.translatorId)
-                NativeBridge.call("save_watch", buildJsonObject {
-                    put("post_id", details.id)
-                    put("translator_id", stream.translatorId)
-                    stream.season?.let { put("season", it) }
-                    stream.episode?.let { put("episode", it) }
-                })
+                NativeBridge.call(
+                    "save_watch",
+                    buildJsonObject {
+                        put("post_id", details.id)
+                        put("translator_id", stream.translatorId)
+                        stream.season?.let { put("season", it) }
+                        stream.episode?.let { put("episode", it) }
+                    },
+                )
                 if (state.value.user?.userId == userId) onResult(true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (error: Exception) {
-                // Retried when playback resumes. Banner-ing it on every resume would
-                // say nothing the user can act on while the title is already playing.
+            } catch (_: Exception) {
                 onResult(false)
             }
         }
     }
 
-    fun saveProgress(positionMs: Long) {
+    fun saveProgress(positionMs: Long, durationMs: Long = 0L) {
         val userId = state.value.user?.userId ?: return
         val details = state.value.details ?: return
         val stream = state.value.stream ?: return
         val key = progressKey(userId, details.id, stream)
-        // Kept on the state as well as on disk: the player screen is rebuilt from scratch on a
-        // configuration change while this view model survives it, so a stale value here is what
-        // the rebuilt screen resumes from.
-        _state.update { it.copy(playbackPositionMs = positionMs) }
+        _playbackPositionMs.value = positionMs
         progressJob?.cancel()
-        progressJob = viewModelScope.launch { store.saveProgress(key, positionMs) }
+        progressJob = viewModelScope.launch { store.saveProgress(key, positionMs, durationMs) }
     }
 
     fun playbackCompleted() {
@@ -931,15 +1302,25 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Keep what the details page reopens on, in the store and on the state it is already showing. */
-    private suspend fun rememberLastPlayed(userId: String, postId: Long, season: Long?, episode: Long?, translatorId: Long) {
+    private suspend fun rememberLastPlayed(
+        userId: String,
+        postId: Long,
+        season: Long?,
+        episode: Long?,
+        translatorId: Long,
+    ) {
         store.saveLastEpisode(userId, postId, season, episode, translatorId)
         if (state.value.details?.id == postId) {
-            _state.update { it.copy(resumeSeasonId = season, resumeEpisodeId = episode, resumeTranslatorId = translatorId) }
+            _state.update {
+                it.copy(
+                    resumeSeasonId = season,
+                    resumeEpisodeId = episode,
+                    resumeTranslatorId = translatorId,
+                )
+            }
         }
     }
 
-    /** The (season, episode) `offset` steps from the playing one across all seasons, if any. */
     private fun adjacentEpisode(details: MediaDetails, stream: StreamBundle, offset: Int): Pair<Long, Long>? {
         val episodes = details.seasons.flatMap { season -> season.episodes.map { season.id to it.id } }
         val index = episodes.indexOfFirst { (seasonId, episode) -> seasonId == stream.season && episode == stream.episode }
@@ -952,93 +1333,90 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         return adjacentEpisode(details, stream, offset) != null
     }
 
-    fun previousEpisode(completed: Boolean) = playAdjacentEpisode(-1, completed)
-    fun nextEpisode(completed: Boolean) = playAdjacentEpisode(1, completed)
+    fun previousEpisode(completed: Boolean, qualityMode: QualityMode = QualityMode.Max) =
+        playAdjacentEpisode(-1, completed, qualityMode)
 
-    /** [fallback] is set when the player dropped to [quality] on its own after a failure. */
+    fun nextEpisode(completed: Boolean, qualityMode: QualityMode = QualityMode.Max) =
+        playAdjacentEpisode(1, completed, qualityMode)
+
     fun selectPlaybackQuality(quality: String, fallback: Boolean = false) {
         _state.update { it.copy(playbackQuality = quality) }
         if (fallback) notify(getApplication<Application>().getString(R.string.quality_fallback, quality))
     }
 
-    fun playEpisode(season: Long, episode: Long, completed: Boolean = false) {
-        val userId = state.value.user?.userId ?: return
-        val details = state.value.details ?: return
-        val current = state.value.stream ?: return
-        val translator = details.translators.firstOrNull { it.id == current.translatorId } ?: return
-        playbackJob?.cancel()
-        playbackJob = run {
-            if (completed) {
-                store.clearProgress(progressKey(userId, details.id, current))
-            }
-            val next = fetchStream(details, translator, season, episode)
-            if (state.value.user?.userId != userId || state.value.details?.url != details.url || state.value.stream != current) return@run
-            val selected = selectStream(next, QualityMode.Max, state.value.playbackQuality)
-            if (selected == null) {
-                notify(text(R.string.quality_unavailable))
-            } else {
-                val positionMs = store.progress(progressKey(userId, details.id, next))
-                _state.update { it.copy(stream = next, playbackQuality = selected.quality, playbackPositionMs = positionMs) }
-            }
-        }
+    fun playEpisode(
+        season: Long,
+        episode: Long,
+        completed: Boolean = false,
+        qualityMode: QualityMode = QualityMode.Max,
+    ) {
+        switchEpisode(season, episode, completed, qualityMode)
     }
 
-    private fun playAdjacentEpisode(offset: Int, completed: Boolean) {
-        val userId = state.value.user?.userId ?: return
+    private fun playAdjacentEpisode(offset: Int, completed: Boolean, qualityMode: QualityMode) {
         val details = state.value.details ?: return
         val current = state.value.stream ?: return
         val (season, episode) = adjacentEpisode(details, current, offset) ?: return
+        switchEpisode(season, episode, completed, qualityMode)
+    }
+
+    private fun switchEpisode(season: Long, episode: Long, completed: Boolean, qualityMode: QualityMode) {
+        val userId = state.value.user?.userId ?: return
+        val details = state.value.details ?: return
+        val current = state.value.stream ?: return
         val translator = details.translators.firstOrNull { it.id == current.translatorId } ?: return
         playbackJob?.cancel()
-        playbackJob = run {
-            if (completed) {
-                store.clearProgress(progressKey(userId, details.id, current))
+        playbackJob = run(isPlayback = true) {
+            if (completed) store.clearProgress(progressKey(userId, details.id, current))
+            val next = fetchStream(details, translator, season, episode, includeStoryboard = false)
+            if (state.value.user?.userId != userId || state.value.details?.url != details.url || state.value.stream != current) {
+                return@run
             }
-            val next = fetchStream(details, translator, season, episode)
-            if (state.value.user?.userId != userId || state.value.details?.url != details.url || state.value.stream != current) return@run
-            val selected = selectStream(next, QualityMode.Max, state.value.playbackQuality)
+            val selected = selectStream(next, qualityMode, state.value.playbackQuality)
             if (selected == null) {
                 notify(text(R.string.quality_unavailable))
             } else {
                 val positionMs = store.progress(progressKey(userId, details.id, next))
-                _state.update { it.copy(
-                    stream = next,
-                    playbackQuality = selected.quality,
-                    playbackPositionMs = positionMs,
-                ) }
+                _playbackPositionMs.value = positionMs
+                _state.update {
+                    it.copy(
+                        stream = next,
+                        playbackQuality = selected.quality,
+                        playbackPositionMs = positionMs,
+                    )
+                }
+                loadStoryboardInBackground(next)
             }
         }
     }
 
-    fun closePlayer(completed: Boolean, positionMs: Long) {
+    fun closePlayer(completed: Boolean, positionMs: Long, durationMs: Long = 0L) {
         playbackJob?.cancel()
+        storyboardJob?.cancel()
         val details = state.value.details
         val stream = state.value.stream
         val userId = state.value.user?.userId
         progressJob?.cancel()
-        // The error slot is shared by every operation, so a playback message left in it would be
-        // banner-ed over whatever screen the user lands on next.
         _state.update { it.copy(stream = null, playbackQuality = null, error = null) }
         if (details == null || stream == null || userId == null) return
         behindPlayback {
             if (state.value.user?.userId != userId) return@behindPlayback
             if (completed) {
                 store.clearProgress(progressKey(userId, details.id, stream))
-                // A finished episode is not the one to reopen on; offer the next one instead.
                 adjacentEpisode(details, stream, 1)?.let { (season, episode) ->
                     rememberLastPlayed(userId, details.id, season, episode, stream.translatorId)
                 }
             } else {
-                store.saveProgress(progressKey(userId, details.id, stream), positionMs)
+                store.saveProgress(progressKey(userId, details.id, stream), positionMs, durationMs)
             }
-            // The account's history moved either way, finished or not: the entry carries where
-            // the title was left. Reflected in an open History list without the global spinner.
-            if (state.value.tab == Tab.History) refreshHistory()
+            val updatedProgress = store.mediaProgress(userId, details.id)
+            if (state.value.details?.id == details.id) {
+                _state.update { it.copy(mediaProgress = updatedProgress) }
+            }
+            if (state.value.tab == Tab.History || state.value.catalogView == CatalogView.Home) refreshHistory()
         }
     }
 
-    /** Quiet re-fetch of history (no loading/error mutation) so a title just played
-     *  shows its synced state immediately when the History tab is already in view. */
     private fun refreshHistory() {
         contentJob?.cancel()
         contentJob = viewModelScope.launch {
@@ -1046,14 +1424,16 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
                 val userId = state.value.user?.userId ?: return@launch
                 val result = NativeBridge.decode<HistoryResult>("history")
                 if (state.value.user?.userId != userId) return@launch
-                if (state.value.tab == Tab.History) {
-                    _state.update { it.copy(history = result.entries) }
-                }
+                val activeIds = result.entries.mapNotNull { extractMediaId(it.url) }.toSet()
+                store.reconcileMedia(userId, activeIds, System.currentTimeMillis() - HISTORY_RECONCILE_PROTECT_MS)
+                val progress = store.latestProgressByMedia(userId)
+                _state.update { it.copy(history = result.entries, historyProgress = progress) }
             }
         }
     }
 
-    private fun progressKey(userId: String, mediaId: Long, stream: StreamBundle) = "$userId:$mediaId:${stream.season ?: 0}:${stream.episode ?: 0}"
+    private fun progressKey(userId: String, mediaId: Long, stream: StreamBundle) =
+        "$userId:$mediaId:${stream.season ?: 0}:${stream.episode ?: 0}"
 
     private fun cancelRequests() {
         contentJob?.cancel()
@@ -1062,6 +1442,7 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
         detailsJob?.cancel()
         episodesJob?.cancel()
         playbackJob?.cancel()
+        storyboardJob?.cancel()
         progressJob?.cancel()
         syncJob?.cancel()
         completionJob?.cancel()
@@ -1069,35 +1450,42 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleHistory(entry: HistoryEntry) {
         val userId = state.value.user?.userId ?: return
+        if (!pendingHistoryToggles.add(entry.id)) return
         val watched = !entry.watched
-        // Its own job, not the shared content one: ticking a second row used to cancel the first,
-        // which was harmless only because the list was read back afterwards. With the row flipped
-        // where it stands, a cancelled tick would leave it showing a state the account no longer
-        // holds until the next reload.
         run {
-            NativeBridge.call("set_history_watched", buildJsonObject { put("id", entry.id); put("watched", watched) })
-            // The row is flipped where it stands. Re-reading the list would reorder it: the
-            // account sorts watched rows last, so the title just ticked would jump off the
-            // screen under the finger that ticked it.
-            if (state.value.user?.userId == userId) {
-                _state.update { state ->
-                    state.copy(history = state.history.map { if (it.id == entry.id) it.copy(watched = watched) else it })
+            try {
+                NativeBridge.call("set_history_watched", buildJsonObject { put("id", entry.id); put("watched", watched) })
+                if (state.value.user?.userId == userId) {
+                    _state.update { current ->
+                        current.copy(history = current.history.map { if (it.id == entry.id) it.copy(watched = watched) else it })
+                    }
                 }
+            } finally {
+                pendingHistoryToggles.remove(entry.id)
             }
         }
     }
 
     fun removeHistory(entry: HistoryEntry) {
         val userId = state.value.user?.userId ?: return
-        // Its own job, as with the tick: a second removal used to cancel the first, and the list
-        // is no longer read back afterwards to cover for it.
+        val knownMediaId = extractMediaId(entry.url)
         run {
-            val removed = NativeBridge.decode<RemovedHistory>("remove_history", buildJsonObject { put("id", entry.id) })
+            val removed = NativeBridge.decode<RemovedHistory>(
+                "remove_history",
+                buildJsonObject {
+                    put("id", entry.id)
+                    knownMediaId?.let { put("media_id", it) }
+                },
+            )
             if (state.value.user?.userId != userId) return@run
             store.clearProgressForMedia(userId, removed.mediaId)
-            // Only the deleted row goes. Re-reading the list would order it afresh, carrying
-            // every row ticked since the last load off to the bottom.
-            _state.update { state -> state.copy(history = state.history.filterNot { it.id == entry.id }) }
+            val progress = store.latestProgressByMedia(userId)
+            _state.update { current ->
+                current.copy(
+                    history = current.history.filterNot { it.id == entry.id },
+                    historyProgress = progress,
+                )
+            }
         }
     }
 
@@ -1109,7 +1497,6 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearError() { _state.update { it.copy(error = null) } }
 
-    /** Re-runs the load for whatever tab is currently visible — used by the error banner's Retry. */
     fun retry(isTv: Boolean) {
         clearError()
         state.value.collectionPath?.let {
@@ -1117,7 +1504,7 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         when (state.value.tab) {
-            Tab.Catalog -> if (isTv) loadHome() else loadCatalog()
+            Tab.Catalog -> if (state.value.catalogView == CatalogView.Home) loadHome(force = true) else loadCatalog()
             Tab.Collections -> loadCollections()
             Tab.Favorites -> loadFavorites()
             Tab.History -> loadHistory()
@@ -1130,11 +1517,27 @@ class MovoViewModel(application: Application) : AndroidViewModel(application) {
     }
 }
 
-/**
- * Runs a best-effort suspend call, returning null on failure. `runCatching` around a suspend
- * body would also catch [CancellationException], which a coroutine's own cancellation relies on
- * propagating rather than being swallowed as an ordinary failure.
- */
+private fun restoredInitialState(savedState: SavedStateHandle): AppState {
+    val tab = savedState.get<String>(KEY_TAB)
+        ?.let { runCatching { Tab.valueOf(it) }.getOrNull() }
+        ?: Tab.Catalog
+    val catalogView = savedState.get<String>(KEY_CATALOG_VIEW)
+        ?.let { runCatching { CatalogView.valueOf(it) }.getOrNull() }
+        ?: CatalogView.Browse
+    val category = savedState.get<String>(KEY_CATEGORY)
+        ?.let { runCatching { CatalogCategory.valueOf(it) }.getOrNull() }
+        ?: CatalogCategory.All
+    return AppState(
+        tab = tab,
+        catalogView = catalogView,
+        category = category,
+        sort = savedState.get<String>(KEY_SORT) ?: "popular",
+        query = savedState.get<String>(KEY_QUERY) ?: "",
+        collectionPath = savedState.get<String>(KEY_COLLECTION_PATH),
+        collectionTitle = savedState.get<String>(KEY_COLLECTION_TITLE),
+    )
+}
+
 private suspend inline fun <T> attempt(block: () -> T): T? = try {
     block()
 } catch (cancelled: CancellationException) {
@@ -1143,17 +1546,10 @@ private suspend inline fun <T> attempt(block: () -> T): T? = try {
     null
 }
 
-/** Rails the core assembles for the home page; fewer means one of them failed. */
-private const val HOME_RAIL_COUNT = 5
-private const val RESTORE_TIMEOUT_MS = 10_000L
-
-/** Pause after the last keystroke in the hidden-countries field before the filter is applied. */
-private const val HIDDEN_COUNTRIES_SETTLE_MS = 600L
-
-/** A tab's listing as the user left it: its items, the page they reach, and an open collection. */
 private class Listing(
     val items: List<MediaItem>,
     val page: Int,
+    val hasMore: Boolean,
     val collectionPath: String?,
     val collectionTitle: String?,
     val returnFocus: String?,

@@ -62,4 +62,36 @@ class SessionStoreTest {
         assertEquals(0L, store.progress("u1:7:1:2"))
         assertEquals(84_000L, store.progress("u1:8:1:2"))
     }
+
+    @Test
+    fun removingAHistoryTitleAlsoClearsItsLastWatchedEpisode() = runTest {
+        val store = SessionStore(context, store("account-remove-lastep-test"))
+        store.saveLastEpisode("u1", 7, 1, 2, 56)
+        store.saveLastEpisode("u1", 8, 1, 1, 56)
+
+        store.clearProgressForMedia("u1", 7)
+
+        assertEquals(null, store.lastWatchedEpisode("u1", 7))
+        assertEquals(Triple(1L, 1L, 56L), store.lastWatchedEpisode("u1", 8))
+    }
+
+    @Test
+    fun reconcilingRemoteHistoryPrunesRemovedTitlesAndKeepsRecentOnes() = runTest {
+        val store = SessionStore(context, store("account-reconcile-test"))
+        store.saveProgress("u1:7:1:2", 42_000L, 100_000L)
+        store.saveLastEpisode("u1", 7, 1, 2, 56)
+        store.saveProgress("u1:8:0:0", 12_000L, 60_000L)
+        store.saveLastEpisode("u1", 8, null, null, 56)
+
+        // Protect window in the future drops old entries not in remote set; active ID 8 stays.
+        store.reconcileMedia("u1", activeMediaIds = setOf(8L), protectSinceMs = Long.MAX_VALUE)
+
+        assertEquals(0L, store.progress("u1:7:1:2"))
+        assertEquals(null, store.lastWatchedEpisode("u1", 7))
+        assertEquals(12_000L, store.progress("u1:8:0:0"))
+        assertEquals(Triple(null, null, 56L), store.lastWatchedEpisode("u1", 8))
+        val mediaProgress = store.mediaProgress("u1", 8L)
+        assertEquals(12_000L, mediaProgress[0L to 0L]?.positionMs)
+        assertEquals(60_000L, mediaProgress[0L to 0L]?.durationMs)
+    }
 }

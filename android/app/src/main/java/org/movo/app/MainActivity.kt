@@ -224,7 +224,6 @@ private fun MovoApp(
 
     val isDark = resolveDarkTheme(settings.theme, isSystemInDarkTheme())
     val dynamic = settings.useDynamicColor && Build.VERSION.SDK_INT >= 31
-    var initialTabApplied by rememberSaveable { mutableStateOf(false) }
     val colorScheme = when {
         dynamic && isDark -> dynamicDarkColorScheme(context)
         dynamic -> dynamicLightColorScheme(context)
@@ -278,11 +277,7 @@ private fun MovoApp(
                         if (screen == Screen.Home) detailsState.removeState("details")
                     }
                     LaunchedEffect(screen, settings.initialTab, isTv) {
-                        if (screen == Screen.Login) initialTabApplied = false
-                        if (screen == Screen.Home && !initialTabApplied) {
-                            initialTabApplied = true
-                            model.selectTab(settings.initialTab, isTv)
-                        }
+                        if (screen == Screen.Home) model.ensureHomeLoaded(settings.initialTab, isTv)
                     }
                     // A layout change after that swaps what the Catalog tab shows; the initial tab
                     // is not applied again, so the new surface has to be asked for here.
@@ -386,11 +381,8 @@ private fun PlayerRoute(model: MovoViewModel, settings: AppSettings, isTv: Boole
     val adjacentEpisodes = remember(state.details, stream) {
         model.hasAdjacentEpisode(-1) to model.hasAdjacentEpisode(1)
     }
-    // Read once per stream rather than passed straight through: the position is written back on
-    // every periodic save, and threading that into the player would recompose all of it every
-    // five seconds for a value only its first composition reads.
-    val resumePositionMs = remember(stream) { model.state.value.playbackPositionMs }
-    val actions = remember(model, settings.saveQuality, scope, context) {
+    val resumePositionMs = remember(stream) { model.currentPlaybackPositionMs() }
+    val actions = remember(model, settings.saveQuality, settings.qualityMode, scope, context) {
         object : PlayerActions {
             override fun saveProgress(positionMs: Long) = model.saveProgress(positionMs)
             override fun playbackStarted(onResult: (Boolean) -> Unit) = model.playbackStarted(onResult)
@@ -400,15 +392,15 @@ private fun PlayerRoute(model: MovoViewModel, settings: AppSettings, isTv: Boole
             }
 
             override fun previousEpisode(completed: Boolean) {
-                model.previousEpisode(completed)
+                model.previousEpisode(completed, settings.qualityMode)
             }
 
             override fun nextEpisode(completed: Boolean) {
-                model.nextEpisode(completed)
+                model.nextEpisode(completed, settings.qualityMode)
             }
 
             override fun playEpisode(season: Long, episode: Long, completed: Boolean) {
-                model.playEpisode(season, episode, completed)
+                model.playEpisode(season, episode, completed, settings.qualityMode)
             }
 
             override fun openRating(positionMs: Long) =

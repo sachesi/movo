@@ -32,6 +32,15 @@ import kotlinx.serialization.Serializable
 @Serializable data class StreamBundle(val id: Long, @SerialName("translator_id") val translatorId: Long, val season: Long? = null, val episode: Long? = null, val streams: List<StreamEntry>, val subtitles: List<SubtitleTrack>, @SerialName("storyboard_url") val storyboardUrl: String? = null, val storyboard: List<StoryboardCue> = emptyList(), @SerialName("user_agent") val userAgent: String = "", val referer: String = "")
 @Serializable data class FavoriteGroup(val id: Long? = null, val name: String, val url: String, val count: Int)
 @Serializable data class HistoryEntry(val id: String, val title: String, val url: String, @SerialName("poster_url") val posterUrl: String? = null, val info: String? = null, @SerialName("additional_info") val additionalInfo: String? = null, val date: String? = null, @SerialName("is_watched") val watched: Boolean)
+
+/** Extracts the positive numeric provider media ID from a title or history entry URL. */
+internal fun extractMediaId(url: String): Long? =
+    url.trimEnd('/')
+        .substringAfterLast('/')
+        .removeSuffix(".html")
+        .substringBefore('-')
+        .toLongOrNull()
+        ?.takeIf { it > 0L }
 @Serializable data class UserProfile(@SerialName("user_id") val userId: String, val username: String, @SerialName("is_logged_in") val loggedIn: Boolean, @SerialName("is_vip") val vip: Boolean, val email: String? = null, @SerialName("avatar_url") val avatarUrl: String? = null, @SerialName("premium_days") val premiumDays: Int? = null, @SerialName("session_persistent") val sessionPersistent: Boolean = false)
 /** A country a listing can be from, named in each app language; [aliases] are every name it answers to, lower-cased. */
 @Serializable data class Country(val code: String, val name: CountryName, val aliases: List<String>)
