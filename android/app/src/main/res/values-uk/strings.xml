@@ -10,6 +10,8 @@
     <string name="password_disclaimer">Пароль використовується лише для входу й ніколи не зберігається.</string>
     <string name="enter_credentials">Введіть логін і пароль</string>
     <string name="nav_catalog">Головна</string>
+    <string name="nav_home">Головна</string>
+    <string name="nav_browse">Каталог</string>
     <string name="nav_search">Пошук</string>
     <string name="nav_collections">Добірки</string>
     <string name="nav_favorites">Закладки</string>
@@ -30,6 +32,7 @@
     <string name="sort_last">Нещодавно додано</string>
     <string name="home_hot">Гарячі новинки</string>
     <string name="home_awaiting">Очікувані</string>
+    <string name="home_continue">Продовжити перегляд</string>
     <string name="search_hint">Пошук</string>
     <string name="search">Шукати</string>
     <string name="voice_search">Голосовий пошук</string>
@@ -87,8 +90,8 @@
     <string name="settings_title">Налаштування</string>
     <string name="layout_mode">Режим інтерфейсу</string>
     <string name="layout_auto">Авто</string>
-    <string name="layout_phone">Телефон</string>
-    <string name="layout_tv">ТБ / планшет</string>
+    <string name="layout_phone">Телефон / планшет</string>
+    <string name="layout_tv">ТБ</string>
     <string name="theme">Тема</string>
     <string name="theme_system">Системна</string>
     <string name="theme_light">Світла</string>
@@ -98,6 +101,24 @@
     <string name="sort_voices">Сортувати озвучення за рейтингом</string>
     <string name="hidden_countries">Приховані країни</string>
     <string name="hidden_countries_hint">Фільми й серіали цих країн не показуються у списках.</string>
+    <string name="hidden_countries_none">Нічого не вибрано</string>
+    <plurals name="hidden_countries_count">
+        <item quantity="one">Приховано %1$d країну</item>
+        <item quantity="few">Приховано %1$d країни</item>
+        <item quantity="many">Приховано %1$d країн</item>
+        <item quantity="other">Приховано %1$d країни</item>
+    </plurals>
+    <string name="filter_countries">Пошук країни</string>
+    <string name="done">Готово</string>
+    <string name="confirm">Підтвердити</string>
+    <string name="clear_search">Очистити пошук</string>
+    <string name="watched">Переглянуто</string>
+    <string name="resume_at">З %1$s</string>
+    <string name="comments_empty">Коментарів ще немає</string>
+    <string name="favorite_folders_empty">Немає доступних папок закладок</string>
+    <string name="ask_quality_hint">Відкривати вибір озвучення й якості перед запуском</string>
+    <string name="save_quality_hint">Використовувати останню вибрану вручну якість</string>
+    <string name="buffer_window_hint">Більший буфер допомагає за нестабільної мережі; Авто керує пам’яттю</string>
     <string name="quality_mode">Якість за замовчуванням</string>
     <string name="quality_max">Найвища доступна</string>
     <string name="quality_480">480p</string>

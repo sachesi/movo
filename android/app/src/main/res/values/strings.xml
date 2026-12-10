@@ -14,6 +14,8 @@
 
     <!-- Navigation tabs -->
     <string name="nav_catalog">Catalog</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_browse">Browse</string>
     <string name="nav_search">Search</string>
     <string name="nav_collections">Collections</string>
     <string name="nav_favorites">Favorites</string>
@@ -38,6 +40,7 @@
     <string name="sort_last">Recently added</string>
     <string name="home_hot">Hot new releases</string>
     <string name="home_awaiting">Awaiting release</string>
+    <string name="home_continue">Continue watching</string>
 
     <string name="search_hint">Search</string>
     <string name="search">Search</string>
@@ -96,8 +99,8 @@
     <string name="settings_title">Settings</string>
     <string name="layout_mode">Layout mode</string>
     <string name="layout_auto">Auto</string>
-    <string name="layout_phone">Phone</string>
-    <string name="layout_tv">TV / tablet</string>
+    <string name="layout_phone">Phone / tablet</string>
+    <string name="layout_tv">TV</string>
     <string name="theme">Theme</string>
     <string name="theme_system">System</string>
     <string name="theme_light">Light</string>
@@ -107,6 +110,22 @@
     <string name="sort_voices">Sort translations by rating</string>
     <string name="hidden_countries">Hidden countries</string>
     <string name="hidden_countries_hint">Titles from these countries are left out of listings.</string>
+    <string name="hidden_countries_none">None selected</string>
+    <plurals name="hidden_countries_count">
+        <item quantity="one">%1$d country hidden</item>
+        <item quantity="other">%1$d countries hidden</item>
+    </plurals>
+    <string name="filter_countries">Filter countries</string>
+    <string name="done">Done</string>
+    <string name="confirm">Confirm</string>
+    <string name="clear_search">Clear search</string>
+    <string name="watched">Watched</string>
+    <string name="resume_at">Resume %1$s</string>
+    <string name="comments_empty">No comments yet</string>
+    <string name="favorite_folders_empty">No favorite folders available</string>
+    <string name="ask_quality_hint">Open the playback picker instead of starting right away</string>
+    <string name="save_quality_hint">Reuse the last manually selected resolution</string>
+    <string name="buffer_window_hint">Larger buffers help on unstable connections; Auto manages memory automatically</string>
     <string name="quality_mode">Default stream quality</string>
     <string name="quality_max">Highest available</string>
     <string name="quality_480">480p</string>

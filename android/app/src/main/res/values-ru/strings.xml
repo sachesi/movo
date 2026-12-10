@@ -10,6 +10,8 @@
     <string name="password_disclaimer">Пароль используется только для входа и никогда не сохраняется.</string>
     <string name="enter_credentials">Введите логин и пароль</string>
     <string name="nav_catalog">Главная</string>
+    <string name="nav_home">Главная</string>
+    <string name="nav_browse">Каталог</string>
     <string name="nav_search">Поиск</string>
     <string name="nav_collections">Подборки</string>
     <string name="nav_favorites">Закладки</string>
@@ -30,6 +32,7 @@
     <string name="sort_last">Недавно добавлено</string>
     <string name="home_hot">Горячие новинки</string>
     <string name="home_awaiting">Ожидаемые</string>
+    <string name="home_continue">Продолжить просмотр</string>
     <string name="search_hint">Поиск</string>
     <string name="search">Искать</string>
     <string name="voice_search">Голосовой поиск</string>
@@ -87,8 +90,8 @@
     <string name="settings_title">Настройки</string>
     <string name="layout_mode">Режим интерфейса</string>
     <string name="layout_auto">Авто</string>
-    <string name="layout_phone">Телефон</string>
-    <string name="layout_tv">ТВ / планшет</string>
+    <string name="layout_phone">Телефон / планшет</string>
+    <string name="layout_tv">ТВ</string>
     <string name="theme">Тема</string>
     <string name="theme_system">Системная</string>
     <string name="theme_light">Светлая</string>
@@ -98,6 +101,24 @@
     <string name="sort_voices">Сортировать озвучки по рейтингу</string>
     <string name="hidden_countries">Скрытые страны</string>
     <string name="hidden_countries_hint">Фильмы и сериалы этих стран не показываются в списках.</string>
+    <string name="hidden_countries_none">Ничего не выбрано</string>
+    <plurals name="hidden_countries_count">
+        <item quantity="one">Скрыта %1$d страна</item>
+        <item quantity="few">Скрыто %1$d страны</item>
+        <item quantity="many">Скрыто %1$d стран</item>
+        <item quantity="other">Скрыто %1$d страны</item>
+    </plurals>
+    <string name="filter_countries">Поиск страны</string>
+    <string name="done">Готово</string>
+    <string name="confirm">Подтвердить</string>
+    <string name="clear_search">Очистить поиск</string>
+    <string name="watched">Просмотрено</string>
+    <string name="resume_at">С %1$s</string>
+    <string name="comments_empty">Комментариев пока нет</string>
+    <string name="favorite_folders_empty">Нет доступных папок закладок</string>
+    <string name="ask_quality_hint">Открывать выбор озвучки и качества перед запуском</string>
+    <string name="save_quality_hint">Использовать последнее выбранное вручную качество</string>
+    <string name="buffer_window_hint">Больший буфер помогает при нестабильной сети; Авто подбирает объём памяти</string>
     <string name="quality_mode">Качество по умолчанию</string>
     <string name="quality_max">Максимальное доступное</string>
     <string name="quality_480">480p</string>

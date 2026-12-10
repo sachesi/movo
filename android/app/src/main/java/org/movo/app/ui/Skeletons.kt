@@ -149,16 +149,14 @@ internal fun MediaGridSkeleton(isTv: Boolean) {
         read
     }
     LazyVerticalGrid(
-        // Same geometry as the grid it stands in for, so the content does not jump columns
-        // the moment it arrives.
-        columns = GridCells.Adaptive(140.dp),
+        columns = GridCells.Adaptive(if (isTv) 156.dp else 112.dp),
         contentPadding = if (isTv) {
             PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL)
         } else {
             PaddingValues(12.dp)
         },
-        horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 12.dp),
-        verticalArrangement = Arrangement.spacedBy(if (isTv) 20.dp else 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isTv) 20.dp else 14.dp),
         modifier = Modifier.fillMaxSize(),
         userScrollEnabled = false,
     ) {
@@ -169,6 +167,93 @@ internal fun MediaGridSkeleton(isTv: Boolean) {
                 SkeletonBlock(alpha, Modifier.fillMaxWidth(0.8f).height(14.dp), 7.dp)
                 Spacer(Modifier.height(4.dp))
                 SkeletonBlock(alpha, Modifier.fillMaxWidth(0.5f).height(11.dp), 6.dp)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CollectionGridSkeleton(isTv: Boolean) {
+    val alpha: () -> Float = if (isTv) {
+        { 0.65f }
+    } else {
+        val transition = rememberInfiniteTransition(label = "collection skeleton")
+        val pulse = transition.animateFloat(
+            initialValue = 0.4f,
+            targetValue = 0.9f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(700, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "collection skeleton alpha",
+        )
+        val read = { pulse.value }
+        read
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(220.dp),
+        contentPadding = if (isTv) {
+            PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL)
+        } else {
+            PaddingValues(12.dp)
+        },
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxSize(),
+        userScrollEnabled = false,
+    ) {
+        items(8) {
+            Column {
+                SkeletonBlock(alpha, Modifier.fillMaxWidth().aspectRatio(16f / 9f), 14.dp)
+                Spacer(Modifier.height(8.dp))
+                SkeletonBlock(alpha, Modifier.fillMaxWidth(0.75f).height(16.dp), 7.dp)
+                Spacer(Modifier.height(4.dp))
+                SkeletonBlock(alpha, Modifier.fillMaxWidth(0.4f).height(12.dp), 6.dp)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ListSkeleton(isTv: Boolean, count: Int = 8) {
+    val alpha: () -> Float = if (isTv) {
+        { 0.65f }
+    } else {
+        val transition = rememberInfiniteTransition(label = "list skeleton")
+        val pulse = transition.animateFloat(
+            initialValue = 0.4f,
+            targetValue = 0.9f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(700, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "list skeleton alpha",
+        )
+        val read = { pulse.value }
+        read
+    }
+    LazyColumn(
+        contentPadding = if (isTv) {
+            PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL)
+        } else {
+            PaddingValues(12.dp)
+        },
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize(),
+        userScrollEnabled = false,
+    ) {
+        items(count) {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SkeletonBlock(alpha, Modifier.size(64.dp, 92.dp), 10.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SkeletonBlock(alpha, Modifier.fillMaxWidth(0.75f).height(16.dp), 7.dp)
+                    SkeletonBlock(alpha, Modifier.fillMaxWidth(0.55f).height(12.dp), 6.dp)
+                    SkeletonBlock(alpha, Modifier.fillMaxWidth(0.4f).height(6.dp), 3.dp)
+                }
             }
         }
     }

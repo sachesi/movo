@@ -8,20 +8,6 @@
 
 package org.movo.app.search
 
-import org.movo.app.ui.sectionHeading
-import org.movo.app.ui.TV_OVERSCAN_HORIZONTAL
-import org.movo.app.ui.TV_OVERSCAN_VERTICAL
-import org.movo.app.catalog.MediaGrid
-import org.movo.app.catalog.PathHeader
-import org.movo.app.ui.ChoiceRow
-import org.movo.app.ui.searchEmptyHint
-import org.movo.app.ui.searchEmptyIcon
-import org.movo.app.ui.searchEmptyTitle
-import org.movo.app.ui.tvFocusMemory
-import org.movo.app.R
-import org.movo.app.core.AppState
-import org.movo.app.core.MovoViewModel
-import org.movo.app.core.SearchFilter
 import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
@@ -29,25 +15,45 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -67,11 +73,28 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
-import org.movo.app.ui.TvButton
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.SelectableChipScale
+import org.movo.app.R
+import org.movo.app.catalog.MediaGrid
+import org.movo.app.catalog.PathHeader
+import org.movo.app.core.AppState
+import org.movo.app.core.MovoViewModel
+import org.movo.app.core.SearchFilter
+import org.movo.app.ui.AdaptiveModal
+import org.movo.app.ui.ChoiceRow
+import org.movo.app.ui.MovoChoiceChip
+import org.movo.app.ui.TV_OVERSCAN_HORIZONTAL
+import org.movo.app.ui.TV_OVERSCAN_VERTICAL
 import org.movo.app.ui.TvAssistChip
+import org.movo.app.ui.TvButton
+import org.movo.app.ui.TvFilterChip
 import org.movo.app.ui.TvIconButton
+import org.movo.app.ui.searchEmptyHint
+import org.movo.app.ui.searchEmptyIcon
+import org.movo.app.ui.searchEmptyTitle
+import org.movo.app.ui.sectionHeading
+import org.movo.app.ui.tvFocusMemory
 import androidx.tv.material3.Icon as TvIcon
 import androidx.tv.material3.Text as TvText
 
@@ -86,30 +109,40 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
     }
     val voiceAvailable = remember(context) { voiceIntent.resolveActivity(context.packageManager) != null }
     val keyboard = LocalSoftwareKeyboardController.current
-    // Hides the keyboard on submit: left up, it covered the results it had just produced.
+
     fun search(value: String) {
         query = value
         keyboard?.hide()
         model.search(value)
     }
+
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let(::search)
     }
-    LaunchedEffect(state.query) { query = state.query }
-    LaunchedEffect(Unit) { model.loadSearchFilters() }
+    LaunchedEffect(state.query) {
+        if (state.query.isNotEmpty()) query = state.query
+    }
+
+    val openFilters = {
+        showFilters = true
+        if (state.searchFilters.isEmpty()) model.loadSearchFilters()
+    }
+
     if (state.collectionPath != null) {
         Column(Modifier.fillMaxSize()) {
             PathHeader(state.collectionTitle.orEmpty(), isTv, model::closeCollection)
             key(state.collectionPath) {
                 MediaGrid(
-                    state.items,
-                    isTv,
-                    state.loading,
-                    state.focusedUrl,
-                    { url -> model.openDetails(url, url) },
+                    items = state.items,
+                    isTv = isTv,
+                    loading = state.loading,
+                    hasMore = state.hasMoreItems,
+                    focusedUrl = state.focusedUrl,
+                    open = { url -> model.openDetails(url, url) },
                     emptyTitle = stringResource(R.string.collection_empty),
                     emptyIcon = Icons.Default.CollectionsBookmark,
-                ) { model.loadPath(append = true) }
+                    loadMore = { model.loadPath(append = true) },
+                )
             }
         }
         BackHandler { model.closeCollection() }
@@ -125,22 +158,30 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
             search = { search(query) },
             chooseHistory = ::search,
             clearHistory = model::clearSearchHistory,
-            openFilters = { showFilters = true },
+            openFilters = openFilters,
             open = { url -> model.openDetails(url, url) },
-            // The committed query, not the draft: an edit not yet submitted must not change the
-            // page being fetched or clear the results on screen.
             loadMore = { model.search(state.query, true) },
         )
-        if (showFilters) SearchFiltersDialog(state.searchFilters, true, { showFilters = false }) { title, path ->
-            showFilters = false
-            model.openPath(title, path)
+        if (showFilters) {
+            SearchFiltersModal(
+                filters = state.searchFilters,
+                loading = state.loading,
+                isTv = true,
+                dismiss = { showFilters = false },
+            ) { title, path ->
+                showFilters = false
+                model.openPath(title, path)
+            }
         }
         return
     }
     Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
         OutlinedTextField(
             value = query,
-            onValueChange = { query = it; model.suggest(it) },
+            onValueChange = { value ->
+                query = value
+                if (value.isBlank()) model.search("") else model.suggest(value)
+            },
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxWidth()
@@ -148,9 +189,16 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
                 .padding(horizontal = 12.dp),
             label = { Text(stringResource(R.string.search_hint)) },
             trailingIcon = {
-                Row {
-                    IconButton({ voice.launch(voiceIntent) }, enabled = voiceAvailable) {
-                        Icon(Icons.Default.Mic, stringResource(R.string.voice_search))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (query.isNotEmpty()) {
+                        IconButton({ query = ""; model.search("") }) {
+                            Icon(Icons.Default.Clear, stringResource(R.string.clear_search))
+                        }
+                    }
+                    if (voiceAvailable) {
+                        IconButton({ voice.launch(voiceIntent) }) {
+                            Icon(Icons.Default.Mic, stringResource(R.string.voice_search))
+                        }
                     }
                     IconButton({ search(query) }, enabled = query.isNotBlank()) {
                         Icon(Icons.Default.Search, stringResource(R.string.search))
@@ -162,7 +210,10 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
             keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) search(query) }),
         )
         if (state.suggestions.isNotEmpty()) {
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 items(state.suggestions, key = { it }) { suggestion ->
                     SuggestionChip(onClick = { search(suggestion) }, label = { Text(suggestion) })
                 }
@@ -179,28 +230,38 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
                 }
             }
         }
-        if (state.searchFilters.isNotEmpty()) {
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { FilledTonalButton({ showFilters = true }) { Icon(Icons.Default.Tune, null); Text(stringResource(R.string.advanced_search)) } }
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            FilledTonalButton(openFilters) {
+                Icon(Icons.Default.Tune, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.advanced_search))
             }
         }
-        Spacer(Modifier.height(8.dp))
         key(state.query) {
             MediaGrid(
-                state.items,
-                false,
-                state.loading,
-                state.focusedUrl,
-                { url -> model.openDetails(url, url) },
+                items = state.items,
+                isTv = false,
+                loading = state.loading,
+                hasMore = state.hasMoreItems,
+                focusedUrl = state.focusedUrl,
+                open = { url -> model.openDetails(url, url) },
                 emptyTitle = searchEmptyTitle(state.query),
                 emptyHint = searchEmptyHint(state.query),
                 emptyIcon = searchEmptyIcon(state.query),
-            ) { model.search(state.query, true) }
+                loadMore = { model.search(state.query, true) },
+            )
         }
     }
-    if (showFilters) SearchFiltersDialog(state.searchFilters, false, { showFilters = false }) { title, path ->
-        showFilters = false
-        model.openPath(title, path)
+    if (showFilters) {
+        SearchFiltersModal(
+            filters = state.searchFilters,
+            loading = state.loading,
+            isTv = false,
+            dismiss = { showFilters = false },
+        ) { title, path ->
+            showFilters = false
+            model.openPath(title, path)
+        }
     }
 }
 
@@ -247,16 +308,12 @@ internal fun TvSearchContent(
                 onClick = launchVoice,
                 modifier = Modifier.tvFocusMemory("search:voice").testTag("tv-search-voice"),
                 enabled = voiceAvailable,
-            ) {
-                TvIcon(Icons.Default.Mic, stringResource(R.string.voice_search))
-            }
+            ) { TvIcon(Icons.Default.Mic, stringResource(R.string.voice_search)) }
             TvIconButton(
                 onClick = search,
                 modifier = Modifier.tvFocusMemory("search:submit").testTag("tv-search-submit"),
                 enabled = query.isNotBlank(),
-            ) {
-                TvIcon(Icons.Default.Search, stringResource(R.string.search))
-            }
+            ) { TvIcon(Icons.Default.Search, stringResource(R.string.search)) }
         }
         if (state.suggestions.isNotEmpty()) {
             LazyRow(
@@ -268,9 +325,7 @@ internal fun TvSearchContent(
                     TvAssistChip(
                         onClick = { chooseHistory(suggestion) },
                         modifier = Modifier.tvFocusMemory("search:suggestion:$suggestion"),
-                    ) {
-                        TvText(suggestion)
-                    }
+                    ) { TvText(suggestion) }
                 }
             }
         }
@@ -299,35 +354,35 @@ internal fun TvSearchContent(
                         onClick = { chooseHistory(value) },
                         modifier = Modifier.tvFocusMemory("search:history:$value"),
                         leadingIcon = { TvIcon(Icons.Default.History, null) },
-                    ) {
-                        TvText(value)
-                    }
+                    ) { TvText(value) }
                 }
             }
         }
-        if (state.searchFilters.isNotEmpty()) {
-            Box(Modifier.padding(horizontal = TV_OVERSCAN_HORIZONTAL)) {
-                TvButton(
-                    onClick = openFilters,
-                    modifier = Modifier.tvFocusMemory("search:filters").testTag("tv-search-filter-row"),
-                ) {
-                    TvIcon(Icons.Default.Tune, contentDescription = null)
-                    TvText(stringResource(R.string.advanced_search))
-                }
+        Box(Modifier.padding(horizontal = TV_OVERSCAN_HORIZONTAL)) {
+            TvButton(
+                onClick = openFilters,
+                modifier = Modifier.tvFocusMemory("search:filters").testTag("tv-search-filter-row"),
+            ) {
+                TvIcon(Icons.Default.Tune, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                TvText(stringResource(R.string.advanced_search))
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            MediaGrid(
-                state.items,
-                true,
-                state.loading,
-                state.focusedUrl,
-                open,
-                emptyTitle = searchEmptyTitle(state.query),
-                emptyHint = searchEmptyHint(state.query),
-                emptyIcon = searchEmptyIcon(state.query),
-                loadMore = loadMore,
-            )
+            key(state.query) {
+                MediaGrid(
+                    items = state.items,
+                    isTv = true,
+                    loading = state.loading,
+                    hasMore = state.hasMoreItems,
+                    focusedUrl = state.focusedUrl,
+                    open = open,
+                    emptyTitle = searchEmptyTitle(state.query),
+                    emptyHint = searchEmptyHint(state.query),
+                    emptyIcon = searchEmptyIcon(state.query),
+                    loadMore = loadMore,
+                )
+            }
         }
     }
 }
@@ -339,39 +394,100 @@ internal fun searchFilterPath(genre: String, year: String) = when (year) {
 }
 
 @Composable
-private fun SearchFiltersDialog(filters: List<SearchFilter>, isTv: Boolean, dismiss: () -> Unit, apply: (String, String) -> Unit) {
+private fun SearchFiltersModal(
+    filters: List<SearchFilter>,
+    loading: Boolean,
+    isTv: Boolean,
+    dismiss: () -> Unit,
+    apply: (String, String) -> Unit,
+) {
     val recentLabel = stringResource(R.string.recent)
-    var filter by remember(filters) { mutableStateOf(filters.first()) }
-    var genre by remember(filter) { mutableStateOf(filter.genres.firstOrNull()) }
-    var year by remember(filter) { mutableStateOf(filter.years.firstOrNull()) }
-    AlertDialog(
-        onDismissRequest = dismiss,
-        title = { Text(stringResource(R.string.advanced_search)) },
-        text = {
-            Column(
-                Modifier.then(if (isTv) Modifier.focusRestorer().focusGroup() else Modifier),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                ChoiceRow(stringResource(R.string.category), filters, filter, { it.name }, { it.name }, {
-                    filter = it; genre = it.genres.firstOrNull(); year = it.years.firstOrNull()
-                }, isTv = isTv)
-                ChoiceRow(stringResource(R.string.genre), filter.genres, genre, { if (it.url == "-1") recentLabel else it.name }, { it.url }, { genre = it }, isTv = isTv)
-                ChoiceRow(stringResource(R.string.year), filter.years, year, { if (it.url == "-1") recentLabel else it.name }, { it.url }, { year = it }, isTv = isTv)
+    AdaptiveModal(isTv, dismiss) {
+        if (filters.isEmpty()) {
+            Box(Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {
+                if (loading) CircularProgressIndicator()
+                else Text(stringResource(R.string.operation_failed))
             }
-        },
-        confirmButton = {
-            if (isTv) {
-                TvButton(
-                    onClick = { genre?.let { apply(filter.name, searchFilterPath(it.url, year?.url.orEmpty())) } },
-                    enabled = genre != null,
-                ) { TvText(stringResource(R.string.search)) }
-            } else {
-                TextButton(onClick = { genre?.let { apply(filter.name, searchFilterPath(it.url, year?.url.orEmpty())) } }, enabled = genre != null) { Text(stringResource(R.string.search)) }
+            return@AdaptiveModal
+        }
+        var filter by remember(filters) { mutableStateOf(filters.first()) }
+        var genre by remember(filter) { mutableStateOf(filter.genres.firstOrNull()) }
+        var year by remember(filter) { mutableStateOf(filter.years.firstOrNull()) }
+        Column(
+            Modifier.fillMaxHeight(if (isTv) 1f else 0.85f).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(stringResource(R.string.advanced_search), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.sectionHeading())
+            ChoiceRow(
+                title = stringResource(R.string.category),
+                values = filters,
+                selected = filter,
+                label = { it.name },
+                itemKey = { it.name },
+                choose = { filter = it; genre = it.genres.firstOrNull(); year = it.years.firstOrNull() },
+                isTv = isTv,
+            )
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item("genres") {
+                    Text(stringResource(R.string.genre), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 6.dp).sectionHeading())
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = if (isTv) Modifier.focusRestorer().focusGroup() else Modifier,
+                    ) {
+                        filter.genres.forEach { item ->
+                            val label = if (item.url == "-1") recentLabel else item.name
+                            if (isTv) {
+                                TvFilterChip(
+                                    selected = genre == item,
+                                    onClick = { genre = item },
+                                    scale = SelectableChipScale.None,
+                                ) { TvText(label) }
+                            } else {
+                                MovoChoiceChip(selected = genre == item, onClick = { genre = item }, label = { Text(label) })
+                            }
+                        }
+                    }
+                }
+                item("years") {
+                    Text(stringResource(R.string.year), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 6.dp).sectionHeading())
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = if (isTv) Modifier.focusRestorer().focusGroup() else Modifier,
+                    ) {
+                        filter.years.forEach { item ->
+                            val label = if (item.url == "-1") recentLabel else item.name
+                            if (isTv) {
+                                TvFilterChip(
+                                    selected = year == item,
+                                    onClick = { year = item },
+                                    scale = SelectableChipScale.None,
+                                ) { TvText(label) }
+                            } else {
+                                MovoChoiceChip(selected = year == item, onClick = { year = item }, label = { Text(label) })
+                            }
+                        }
+                    }
+                }
             }
-        },
-        dismissButton = {
-            if (isTv) TvButton(onClick = dismiss) { TvText(stringResource(R.string.cancel)) }
-            else TextButton(dismiss) { Text(stringResource(R.string.cancel)) }
-        },
-    )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (isTv) {
+                    TvButton(onClick = dismiss) { TvText(stringResource(R.string.cancel)) }
+                    Spacer(Modifier.width(12.dp))
+                    TvButton(
+                        onClick = { genre?.let { apply(filter.name, searchFilterPath(it.url, year?.url.orEmpty())) } },
+                        enabled = genre != null,
+                    ) { TvText(stringResource(R.string.search)) }
+                } else {
+                    TextButton(dismiss) { Text(stringResource(R.string.cancel)) }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { genre?.let { apply(filter.name, searchFilterPath(it.url, year?.url.orEmpty())) } },
+                        enabled = genre != null,
+                    ) { Text(stringResource(R.string.search)) }
+                }
+            }
+        }
+    }
 }

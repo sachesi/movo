@@ -200,7 +200,8 @@ private fun MovoApp(
 
     val settings = loadedSettings
     if (settings == null) {
-        MaterialTheme {
+        val systemDark = isSystemInDarkTheme()
+        MaterialTheme(colorScheme = movoStaticColorScheme(systemDark), shapes = MOVO_SHAPES) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Splash { Loading(stringResource(R.string.restoring_session)) }
             }
@@ -208,11 +209,12 @@ private fun MovoApp(
         return
     }
 
-    // A tablet gets the television layout by default: the rail, the rows and the five-column
-    // grid are the big-screen layout, and every control in it answers a touch.
+    // Tablets and unfolded foldables use the adaptive Material 3 touch layout (NavigationRail,
+    // ripples, pull-to-refresh, PiP, share); TV mode is reserved for real Android TV devices
+    // unless the user picks it explicitly in Settings.
     val isBigScreen = configuration.smallestScreenWidthDp >= TABLET_MIN_WIDTH_DP
     val isTv = when (settings.layoutMode) {
-        LayoutMode.Auto -> isSystemTv || isBigScreen
+        LayoutMode.Auto -> isSystemTv
         LayoutMode.Phone -> false
         LayoutMode.Tv -> true
     }
@@ -227,17 +229,7 @@ private fun MovoApp(
     val colorScheme = when {
         dynamic && isDark -> dynamicDarkColorScheme(context)
         dynamic -> dynamicLightColorScheme(context)
-        isDark -> darkColorScheme(
-            primary = MovoBlue,
-            secondary = MovoBlue,
-            tertiary = Color(0xFFB9E5FF),
-            surface = Color(0xFF101114),
-        )
-        else -> lightColorScheme(
-            primary = Color(0xFF0061A4),
-            secondary = Color(0xFF2D70D4),
-            tertiary = Color(0xFF003B6B),
-        )
+        else -> movoStaticColorScheme(isDark)
     }
 
     val systemUi = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -342,6 +334,23 @@ private fun MovoApp(
     }
 }
 
+private fun movoStaticColorScheme(isDark: Boolean): ColorScheme = if (isDark) {
+    darkColorScheme(
+        primary = MovoBlue,
+        secondary = MovoBlue,
+        tertiary = Color(0xFFB9E5FF),
+        background = Color(0xFF0E1014),
+        surface = Color(0xFF101114),
+        surfaceVariant = Color(0xFF1E222B),
+    )
+} else {
+    lightColorScheme(
+        primary = Color(0xFF0061A4),
+        secondary = Color(0xFF2D70D4),
+        tertiary = Color(0xFF003B6B),
+    )
+}
+
 private val MOVO_SHAPES = Shapes(
     medium = RoundedCornerShape(14.dp),
     large = RoundedCornerShape(16.dp),
@@ -360,15 +369,13 @@ internal fun resolveDarkTheme(theme: ThemePref, systemDark: Boolean) = when (the
 @Composable
 private fun LoginRoute(model: MovoViewModel, isTv: Boolean) {
     val state by model.state.collectAsStateWithLifecycle()
-    Splash {
-        LoginScreen(
-            loading = state.loading,
-            error = state.error,
-            isTv = isTv,
-            login = model::login,
-            clearError = model::clearError,
-        )
-    }
+    LoginScreen(
+        loading = state.loading,
+        error = state.error,
+        isTv = isTv,
+        login = model::login,
+        clearError = model::clearError,
+    )
 }
 
 @Composable

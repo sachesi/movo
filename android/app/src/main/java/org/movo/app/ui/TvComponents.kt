@@ -4,10 +4,14 @@ package org.movo.app.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -159,15 +163,28 @@ internal fun TvCard(
 @Composable
 private fun Modifier.tapToClick(enabled: Boolean, onClick: () -> Unit): Modifier {
     val focusRequester = remember { FocusRequester() }
+    val interactionSource = remember { MutableInteractionSource() }
     val latestEnabled by rememberUpdatedState(enabled)
     val latestOnClick by rememberUpdatedState(onClick)
     return this
         .focusRequester(focusRequester)
-        .pointerInput(Unit) {
-            detectTapGestures {
-                if (!latestEnabled) return@detectTapGestures
-                runCatching { focusRequester.requestFocus() }
-                latestOnClick()
-            }
+        .indication(interactionSource, ripple())
+        .pointerInput(interactionSource) {
+            detectTapGestures(
+                onPress = { offset ->
+                    if (!latestEnabled) return@detectTapGestures
+                    val press = PressInteraction.Press(offset)
+                    interactionSource.emit(press)
+                    val released = tryAwaitRelease()
+                    interactionSource.emit(
+                        if (released) PressInteraction.Release(press) else PressInteraction.Cancel(press),
+                    )
+                },
+                onTap = {
+                    if (!latestEnabled) return@detectTapGestures
+                    runCatching { focusRequester.requestFocus() }
+                    latestOnClick()
+                },
+            )
         }
 }

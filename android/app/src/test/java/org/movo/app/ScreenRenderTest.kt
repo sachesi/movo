@@ -5,9 +5,15 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import org.movo.app.core.AppState
+import org.movo.app.core.CatalogView
 import org.movo.app.core.CoreTransport
+import org.movo.app.core.Episode
+import org.movo.app.core.HomeSection
 import org.movo.app.core.MediaItem
+import org.movo.app.core.ProgressSnapshot
+import org.movo.app.core.Season
 import org.movo.app.core.Tab
+import org.movo.app.core.Translator
 import org.movo.app.core.MovoViewModel
 import org.movo.app.core.NativeBridge
 import org.movo.app.core.UserProfile
@@ -120,6 +126,46 @@ class ScreenRenderTest {
                         override fun <T> save(key: Preferences.Key<T>, value: T) = Unit
                     },
                 )
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun theTabletShellAndPhoneHomeRailsRender() {
+        val m = model()
+        val homeState = state.copy(
+            catalogView = CatalogView.Home,
+            homeSections = listOf(HomeSection("hot", listOf(MediaItem(id = 1, title = "Dune", url = "/films/dune", year = 2021, rating = 8.4f)))),
+        )
+        compose.setContent {
+            MaterialTheme {
+                HomeFlow(homeState, isTv = false, useRail = true, compactHeight = false, model = m, settings = AppSettings())
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun seriesDetailsRenderInlineEpisodesWithProgress() {
+        val m = model()
+        val seriesDetails = details.copy(
+            mediaType = "TVSeries",
+            translators = listOf(Translator(1, "Original", premium = false)),
+            seasons = listOf(
+                Season(1, "Season 1", listOf(Episode(1, 1, "Episode 1", watched = true), Episode(2, 1, "Episode 2"))),
+            ),
+        )
+        val seriesState = state.copy(
+            details = seriesDetails,
+            episodesTranslatorId = 1L,
+            resumeSeasonId = 1L,
+            resumeEpisodeId = 2L,
+            mediaProgress = mapOf((1L to 2L) to ProgressSnapshot(positionMs = 120_000L, durationMs = 2_400_000L)),
+        )
+        compose.setContent {
+            MaterialTheme {
+                DetailsScreen(seriesState, isTv = false, wideContent = false, settings = AppSettings(), model = m)
             }
         }
         compose.waitForIdle()

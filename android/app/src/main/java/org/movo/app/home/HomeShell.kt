@@ -150,7 +150,7 @@ internal fun HomeFlow(
         modifier = if (section == Section.Home) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier,
         topBar = {
             if (section == Section.Home) {
-                HomeTopAppBar(state, model, scrollBehavior) { section = Section.Settings }
+                HomeTopAppBar(state, useRail, model, scrollBehavior) { section = Section.Settings }
             } else {
                 CenterAlignedTopAppBar(
                     title = { Text(stringResource(R.string.settings_title)) },
@@ -541,12 +541,10 @@ private fun TvDrawerItem(
 @Composable
 private fun SettingsDestination(settings: AppSettings, isTv: Boolean, countries: List<Country>, model: MovoViewModel) {
     LaunchedEffect(model) { model.loadCountries() }
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val actions = remember(context, scope) {
+    val actions = remember(model) {
         object : SettingsActions {
             override fun <T> save(key: Preferences.Key<T>, value: T) {
-                scope.launch { context.save(key, value) }
+                model.saveSetting(key, value)
             }
         }
     }
@@ -556,32 +554,42 @@ private fun SettingsDestination(settings: AppSettings, isTv: Boolean, countries:
 @Composable
 private fun HomeTopAppBar(
     state: AppState,
+    useRail: Boolean,
     model: MovoViewModel,
     scrollBehavior: TopAppBarScrollBehavior,
     onOpenSettings: () -> Unit,
 ) {
+    val titleRes = if (state.tab == Tab.Catalog) R.string.app_name else state.tab.label
     TopAppBar(
-        title = { Text(stringResource(R.string.app_name)) },
+        title = { Text(stringResource(titleRes), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         scrollBehavior = scrollBehavior,
         actions = {
-            // The name is the way to the account page, which also holds sign-out.
-            state.user?.let {
-                TextButton(
-                    onClick = { if (state.tab != Tab.Account) model.selectTab(Tab.Account, false) },
-                    modifier = Modifier.widthIn(max = 200.dp),
-                ) {
-                    Icon(Icons.Default.AccountCircle, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = it.username,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            // When the navigation rail is shown, Account and Settings live on the rail itself
+            // rather than being duplicated in the top app bar.
+            if (!useRail) {
+                state.user?.let {
+                    val accountSelected = state.tab == Tab.Account
+                    TextButton(
+                        onClick = { if (!accountSelected) model.selectTab(Tab.Account, false) },
+                        modifier = Modifier.widthIn(max = 180.dp),
+                        colors = ButtonDefaults.textButtonColors(
+                            containerColor = if (accountSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                            contentColor = if (accountSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                        ),
+                    ) {
+                        Icon(Icons.Default.AccountCircle, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = it.username,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-            }
-            IconButton(onClick = onOpenSettings) {
-                Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings_title))
+                IconButton(onClick = onOpenSettings) {
+                    Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings_title))
+                }
             }
         },
     )

@@ -8,52 +8,75 @@
 
 package org.movo.app.account
 
-import org.movo.app.ui.tvInitialFocus
-import org.movo.app.ui.TV_OVERSCAN_HORIZONTAL
-import org.movo.app.ui.TV_OVERSCAN_VERTICAL
-import org.movo.app.ui.TvFocusPivot
-import org.movo.app.catalog.MediaGrid
-import org.movo.app.home.ConfirmLogoutDialog
-import org.movo.app.ui.Empty
-import org.movo.app.ui.Loading
-import org.movo.app.ui.MovoChoiceChip
-import org.movo.app.ui.placeholderTile
-import org.movo.app.ui.sectionHeading
-import org.movo.app.ui.tvFocusMemory
-import org.movo.app.R
-import org.movo.app.core.AppState
-import org.movo.app.core.FavoriteGroup
-import org.movo.app.core.HistoryEntry
-import org.movo.app.core.MovoViewModel
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -66,37 +89,56 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.semantics.contentType
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.shape.RoundedCornerShape
-import coil3.compose.AsyncImage
-import org.movo.app.ui.TvButton
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.ListItemScale
+import androidx.tv.material3.SelectableChipScale
+import coil3.compose.AsyncImage
+import org.movo.app.R
+import org.movo.app.catalog.MediaGrid
+import org.movo.app.core.AppState
+import org.movo.app.core.FavoriteGroup
+import org.movo.app.core.HistoryEntry
+import org.movo.app.core.MovoViewModel
+import org.movo.app.core.ProgressSnapshot
+import org.movo.app.core.extractMediaId
+import org.movo.app.home.ConfirmLogoutDialog
+import org.movo.app.player.formatTime
+import org.movo.app.ui.Empty
+import org.movo.app.ui.ListSkeleton
+import org.movo.app.ui.MovoChoiceChip
+import org.movo.app.ui.TV_OVERSCAN_HORIZONTAL
+import org.movo.app.ui.TV_OVERSCAN_VERTICAL
+import org.movo.app.ui.TvButton
 import org.movo.app.ui.TvFilterChip
+import org.movo.app.ui.TvFocusPivot
 import org.movo.app.ui.TvIconButton
 import org.movo.app.ui.TvListItem
-import androidx.tv.material3.ListItemScale
+import org.movo.app.ui.placeholderTile
+import org.movo.app.ui.sectionHeading
+import org.movo.app.ui.tvFocusMemory
+import org.movo.app.ui.tvInitialFocus
 import androidx.tv.material3.ButtonDefaults as TvButtonDefaults
-import androidx.tv.material3.MaterialTheme as TvMaterialTheme
-import androidx.tv.material3.SelectableChipScale
-import androidx.tv.material3.Surface as TvSurface
 import androidx.tv.material3.Icon as TvIcon
+import androidx.tv.material3.MaterialTheme as TvMaterialTheme
+import androidx.tv.material3.Surface as TvSurface
 import androidx.tv.material3.Text as TvText
 
 @Composable
@@ -110,81 +152,107 @@ internal fun LoginScreen(
     var name by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    // App branding scrolls with the form so landscape screens and soft keyboards never crush the card.
     Box(
         Modifier
             .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.displayCutout)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .imePadding()
             .verticalScroll(rememberScrollState()),
         contentAlignment = Alignment.Center,
     ) {
-        Card(Modifier.widthIn(max = 420.dp).padding(24.dp)) {
-            Column(
-                Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Text(stringResource(R.string.sign_in_account))
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it; clearError() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentType = ContentType.Username }
-                        .tvInitialFocus(isTv),
-                    label = { Text(stringResource(R.string.login_hint)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Email,
-                        imeAction = ImeAction.Next,
-                    ),
-                )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it; clearError() },
-                    modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
-                    label = { Text(stringResource(R.string.password_hint)) },
-                    singleLine = true,
-                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        val eye = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility
-                        val eyeLabel = stringResource(if (passwordVisible) R.string.hide_password else R.string.show_password)
-                        if (isTv) {
-                            TvIconButton({ passwordVisible = !passwordVisible }) { TvIcon(eye, eyeLabel) }
-                        } else {
-                            IconButton({ passwordVisible = !passwordVisible }) { Icon(eye, eyeLabel) }
-                        }
-                    },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = { if (name.isNotBlank() && password.isNotBlank()) login(name, password) },
-                    ),
-                )
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                val submitLabel = stringResource(if (loading) R.string.signing_in else R.string.sign_in)
-                val canSubmit = !loading && name.isNotBlank() && password.isNotBlank()
-                if (isTv) {
-                    TvButton(
-                        onClick = { login(name, password) },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = canSubmit,
-                        colors = TvButtonDefaults.colors(
-                            containerColor = TvMaterialTheme.colorScheme.primary,
-                            contentColor = TvMaterialTheme.colorScheme.onPrimary,
-                        ),
-                    ) { TvText(submitLabel) }
-                } else {
-                    Button(
-                        onClick = { login(name, password) },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = canSubmit,
-                    ) { Text(submitLabel) }
-                }
+        Column(
+            Modifier.widthIn(max = 440.dp).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    stringResource(R.string.password_disclaimer),
-                    style = MaterialTheme.typography.bodySmall,
+                    stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.primary,
                 )
+                Text(
+                    stringResource(R.string.splash_tagline),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            ) {
+                Column(
+                    Modifier.padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(stringResource(R.string.sign_in_account), style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it; clearError() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentType = ContentType.Username }
+                            .tvInitialFocus(isTv),
+                        label = { Text(stringResource(R.string.login_hint)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            imeAction = ImeAction.Next,
+                        ),
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; clearError() },
+                        modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
+                        label = { Text(stringResource(R.string.password_hint)) },
+                        singleLine = true,
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            val eye = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility
+                            val eyeLabel = stringResource(if (passwordVisible) R.string.hide_password else R.string.show_password)
+                            if (isTv) {
+                                TvIconButton({ passwordVisible = !passwordVisible }) { TvIcon(eye, eyeLabel) }
+                            } else {
+                                IconButton({ passwordVisible = !passwordVisible }) { Icon(eye, eyeLabel) }
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { if (name.isNotBlank() && password.isNotBlank()) login(name, password) },
+                        ),
+                    )
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                    val submitLabel = stringResource(if (loading) R.string.signing_in else R.string.sign_in)
+                    val canSubmit = !loading && name.isNotBlank() && password.isNotBlank()
+                    if (isTv) {
+                        TvButton(
+                            onClick = { login(name, password) },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = canSubmit,
+                            colors = TvButtonDefaults.colors(
+                                containerColor = TvMaterialTheme.colorScheme.primary,
+                                contentColor = TvMaterialTheme.colorScheme.onPrimary,
+                            ),
+                        ) { TvText(submitLabel) }
+                    } else {
+                        Button(
+                            onClick = { login(name, password) },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = canSubmit,
+                        ) { Text(submitLabel) }
+                    }
+                    Text(
+                        stringResource(R.string.password_disclaimer),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -193,7 +261,7 @@ internal fun LoginScreen(
 @Composable
 internal fun NotificationsScreen(state: AppState, isTv: Boolean, model: MovoViewModel) {
     if (state.notifications.isEmpty()) {
-        if (state.loading) Loading(stringResource(R.string.loading_content))
+        if (state.loading) ListSkeleton(isTv, count = 6)
         else Empty(stringResource(R.string.notifications_empty), icon = Icons.Default.NotificationsNone)
         return
     }
@@ -204,53 +272,75 @@ internal fun NotificationsScreen(state: AppState, isTv: Boolean, model: MovoView
             .coerceAtLeast(0)
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = focusedIndex)
-    // The focused row was parked flush against the bottom edge, inside the overscan band.
-    TvFocusPivot { LazyColumn(
-        state = listState,
-        contentPadding = if (isTv) PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL) else PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = if (isTv) Modifier.focusRestorer().focusGroup() else Modifier.focusGroup(),
-    ) {
-        state.notifications.forEach { group ->
-            item(group.date) {
-                Text(
-                    group.date,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 4.dp, top = 8.dp).sectionHeading(),
-                )
-            }
-            items(group.items, key = { "${group.date}:${it.url}:${it.info}" }) { item ->
-                val focusKey = "${group.date}:${item.url}:${item.info}"
-                val modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (isTv) Modifier.tvFocusMemory(focusKey) else Modifier)
-                if (isTv) {
-                    TvListItem(
-                        selected = false,
-                        onClick = { model.openDetails(item.url, focusKey) },
-                        headlineContent = { TvText(item.title) },
-                        supportingContent = { TvText(item.info) },
-                        leadingContent = { TvIcon(Icons.Default.NewReleases, null) },
-                        modifier = modifier,
-                        scale = ListItemScale.None,
+    TvFocusPivot {
+        LazyColumn(
+            state = listState,
+            contentPadding = if (isTv) PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL) else PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = if (isTv) Modifier.focusRestorer().focusGroup() else Modifier.focusGroup(),
+        ) {
+            state.notifications.forEachIndexed { groupIndex, group ->
+                item("notif-group:$groupIndex:${group.date}") {
+                    Text(
+                        group.date,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 4.dp, top = 8.dp).sectionHeading(),
                     )
-                } else {
-                    ElevatedCard(
-                        onClick = { model.openDetails(item.url, focusKey) },
-                        modifier = modifier,
-                    ) {
-                    ListItem(
-                        headlineContent = { Text(item.title) },
-                        supportingContent = { Text(item.info) },
-                        leadingContent = { Icon(Icons.Default.NewReleases, null) },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    )
+                }
+                val distinctItems = group.items.distinctBy { "${it.url}:${it.info}" }
+                items(distinctItems, key = { "notif:$groupIndex:${it.url}:${it.info}" }) { item ->
+                    val focusKey = "${group.date}:${item.url}:${item.info}"
+                    val isUnread = "${item.url}|${item.info}" in state.unreadNotificationKeys
+                    val modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (isTv) Modifier.tvFocusMemory(focusKey) else Modifier)
+                    if (isTv) {
+                        TvListItem(
+                            selected = false,
+                            onClick = { model.openDetails(item.url, focusKey) },
+                            headlineContent = { TvText(item.title) },
+                            supportingContent = { TvText(item.info) },
+                            leadingContent = { TvIcon(Icons.Default.NewReleases, null) },
+                            trailingContent = if (isUnread) {
+                                { Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)) }
+                            } else null,
+                            modifier = modifier,
+                            scale = ListItemScale.None,
+                        )
+                    } else {
+                        ElevatedCard(
+                            onClick = { model.openDetails(item.url, focusKey) },
+                            modifier = modifier,
+                            colors = if (isUnread) {
+                                CardDefaults.elevatedCardColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
+                                )
+                            } else {
+                                CardDefaults.elevatedCardColors()
+                            },
+                        ) {
+                            ListItem(
+                                headlineContent = { Text(item.title) },
+                                supportingContent = { Text(item.info) },
+                                leadingContent = {
+                                    Icon(
+                                        Icons.Default.NewReleases,
+                                        null,
+                                        tint = if (isUnread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                trailingContent = if (isUnread) {
+                                    { Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)) }
+                                } else null,
+                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            )
+                        }
                     }
                 }
             }
         }
-    } }
+    }
 }
 
 @Composable
@@ -304,7 +394,9 @@ internal fun AccountScreen(state: AppState, isTv: Boolean, model: MovoViewModel)
                 HorizontalDivider()
                 Text(stringResource(R.string.official_account), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedButton({ confirmLogout = true }) {
-                    Icon(Icons.AutoMirrored.Filled.Logout, null); Text(stringResource(R.string.menu_sign_out))
+                    Icon(Icons.AutoMirrored.Filled.Logout, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.menu_sign_out))
                 }
                 HorizontalDivider()
                 AboutSection()
@@ -379,6 +471,7 @@ private fun TvAccountScreen(state: AppState, requestLogout: () -> Unit) {
                         modifier = Modifier.tvFocusMemory("account:logout"),
                     ) {
                         TvIcon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
                         TvText(stringResource(R.string.menu_sign_out))
                     }
                 }
@@ -498,16 +591,18 @@ internal fun FavoritesScreen(state: AppState, isTv: Boolean, model: MovoViewMode
         }
         key(state.favoriteGroup) {
             MediaGrid(
-                state.items,
-                isTv,
-                state.loading,
-                state.focusedUrl,
-                { url -> model.openDetails(url, url) },
+                items = state.items,
+                isTv = isTv,
+                loading = state.loading,
+                hasMore = state.hasMoreItems,
+                focusedUrl = state.focusedUrl,
+                open = { url -> model.openDetails(url, url) },
                 emptyTitle = stringResource(R.string.favorites_empty),
                 emptyHint = stringResource(R.string.favorites_empty_hint),
                 emptyIcon = Icons.Default.FavoriteBorder,
                 entryFocusRequester = if (isTv) gridFocusRequester else null,
-            ) { model.loadFavorites(append = true) }
+                loadMore = { model.loadFavorites(append = true) },
+            )
         }
     }
 }
@@ -545,7 +640,7 @@ internal fun TvFavoriteFilters(
 @Composable
 internal fun HistoryScreen(state: AppState, isTv: Boolean, model: MovoViewModel) {
     if (state.history.isEmpty()) {
-        if (state.loading) Loading(stringResource(R.string.loading_content))
+        if (state.loading) ListSkeleton(isTv)
         else Empty(stringResource(R.string.history_empty), icon = Icons.Default.History)
         return
     }
@@ -554,32 +649,35 @@ internal fun HistoryScreen(state: AppState, isTv: Boolean, model: MovoViewModel)
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
     Box(Modifier.fillMaxSize()) {
-        // The focused row was parked flush against the bottom edge, inside the overscan band.
-        TvFocusPivot { LazyColumn(
-            state = listState,
-            contentPadding = if (isTv) PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL) else PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 8.dp),
-            modifier = Modifier
-                .widthIn(max = 1100.dp)
-                .fillMaxSize()
-                .align(Alignment.TopCenter)
-                .then(if (isTv) Modifier.focusRestorer().focusGroup() else Modifier.focusGroup()),
-        ) {
-            items(state.history, key = { it.id }) { entry ->
-                HistoryCard(entry, isTv, model)
+        TvFocusPivot {
+            LazyColumn(
+                state = listState,
+                contentPadding = if (isTv) PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL) else PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 8.dp),
+                modifier = Modifier
+                    .widthIn(max = 1100.dp)
+                    .fillMaxSize()
+                    .align(Alignment.TopCenter)
+                    .then(if (isTv) Modifier.focusRestorer().focusGroup() else Modifier.focusGroup()),
+            ) {
+                items(state.history, key = { it.id }) { entry ->
+                    val progress = extractMediaId(entry.url)?.let { state.historyProgress[it] }
+                    HistoryCard(entry, progress, isTv, model)
+                }
             }
-        } }
+        }
     }
 }
 
 @Composable
-private fun HistoryCard(entry: HistoryEntry, isTv: Boolean, model: MovoViewModel) {
+private fun HistoryCard(entry: HistoryEntry, progress: ProgressSnapshot?, isTv: Boolean, model: MovoViewModel) {
     if (isTv) {
         TvHistoryCard(
-            entry,
+            entry = entry,
             open = { model.openDetails(entry.url, entry.id) },
             toggle = { model.toggleHistory(entry) },
             remove = { model.removeHistory(entry) },
+            progress = progress,
         )
         return
     }
@@ -588,13 +686,34 @@ private fun HistoryCard(entry: HistoryEntry, isTv: Boolean, model: MovoViewModel
         onClick = { model.openDetails(entry.url, entry.id) },
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(if (entry.watched) .72f else 1f),
+            .alpha(if (entry.watched) .75f else 1f),
         shape = MaterialTheme.shapes.large,
     ) {
         ListItem(
             headlineContent = { Text(entry.title.ifEmpty { stringResource(R.string.unknown) }) },
             supportingContent = {
-                Text(listOfNotNull(entry.info, entry.additionalInfo, entry.date).joinToString(" • "))
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val line = listOfNotNull(
+                        entry.info,
+                        entry.additionalInfo,
+                        entry.date,
+                        stringResource(R.string.watched).takeIf { entry.watched },
+                    ).joinToString(" • ")
+                    if (line.isNotEmpty()) Text(line)
+                    if (!entry.watched && progress != null && progress.positionMs > 0L) {
+                        Text(
+                            stringResource(R.string.resume_at, formatTime(progress.positionMs)),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (progress.fraction > 0f) {
+                            LinearProgressIndicator(
+                                progress = { progress.fraction },
+                                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                            )
+                        }
+                    }
+                }
             },
             leadingContent = {
                 val tile = placeholderTile()
@@ -617,6 +736,7 @@ private fun HistoryCard(entry: HistoryEntry, isTv: Boolean, model: MovoViewModel
                             contentDescription = stringResource(
                                 if (watched) R.string.mark_unwatched else R.string.mark_watched,
                             ),
+                            tint = if (watched) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     IconButton({ confirmRemoval = true }) {
@@ -650,10 +770,10 @@ internal fun TvHistoryCard(
     open: () -> Unit,
     toggle: () -> Unit,
     remove: () -> Unit,
+    progress: ProgressSnapshot? = null,
 ) {
     var confirmRemoval by remember { mutableStateOf(false) }
-    // Dimmed as on the phone. Not `selected`: that paints every watched title as the chosen row.
-    val contentAlpha = if (entry.watched) .6f else 1f
+    val contentAlpha = if (entry.watched) .65f else 1f
 
     Row(
         Modifier.fillMaxWidth().focusRestorer().focusGroup(),
@@ -665,7 +785,27 @@ internal fun TvHistoryCard(
             onClick = open,
             headlineContent = { TvText(entry.title.ifEmpty { stringResource(R.string.unknown) }, Modifier.alpha(contentAlpha)) },
             supportingContent = {
-                TvText(listOfNotNull(entry.info, entry.additionalInfo, entry.date).joinToString(" • "), Modifier.alpha(contentAlpha))
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val line = listOfNotNull(
+                        entry.info,
+                        entry.additionalInfo,
+                        entry.date,
+                        stringResource(R.string.watched).takeIf { entry.watched },
+                    ).joinToString(" • ")
+                    if (line.isNotEmpty()) TvText(line, Modifier.alpha(contentAlpha))
+                    if (!entry.watched && progress != null && progress.positionMs > 0L) {
+                        TvText(
+                            stringResource(R.string.resume_at, formatTime(progress.positionMs)),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (progress.fraction > 0f) {
+                            LinearProgressIndicator(
+                                progress = { progress.fraction },
+                                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                            )
+                        }
+                    }
+                }
             },
             leadingContent = {
                 val tile = placeholderTile()
