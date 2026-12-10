@@ -1,10 +1,14 @@
 package org.movo.app
 
+import org.movo.app.core.Episode
 import org.movo.app.core.MediaItem
+import org.movo.app.core.Season
 import org.movo.app.core.StoryboardCue
 import org.movo.app.core.StreamBundle
 import org.movo.app.core.StreamEntry
 import org.movo.app.core.Translator
+import org.movo.app.settings.SubtitleSize
+import org.movo.app.settings.VideoFit
 import org.movo.app.settings.safeValueOf
 import org.movo.app.catalog.shouldLoadMore
 import org.movo.app.details.preferredTranslator
@@ -24,9 +28,11 @@ import org.movo.app.player.file
 import org.movo.app.player.formatSeekDelta
 import org.movo.app.player.isHostFailure
 import org.movo.app.player.loadControlConfig
+import org.movo.app.player.nextEpisodeLabel
 import org.movo.app.player.nextLowerStream
 import org.movo.app.player.nextSource
 import org.movo.app.player.nextSeekTarget
+import org.movo.app.player.nextVideoFit
 import org.movo.app.player.pipAspectRatio
 import org.movo.app.player.playbackStartPosition
 import org.movo.app.player.remainingPlaybackTimeMs
@@ -35,6 +41,7 @@ import org.movo.app.player.selectStream
 import org.movo.app.player.shortQualityTag
 import org.movo.app.player.shouldAutoHideControls
 import org.movo.app.player.shouldShowControlsForPause
+import org.movo.app.player.shouldShowUpNext
 import org.movo.app.player.storyboardSpriteSizes
 import org.movo.app.player.subtitleMimeType
 import org.movo.app.player.timelineSeekSeconds
@@ -324,6 +331,30 @@ class ModelsTest {
         assertEquals("4K", shortQualityTag("4K (2160p)"))
         assertEquals("1080+", shortQualityTag("1080p Ultra"))
         assertEquals("720p", shortQualityTag("720p"))
+    }
+
+    @Test fun upNextWindowAndVideoFitCycleBehavePredictably() {
+        assertEquals(VideoFit.Cover, nextVideoFit(VideoFit.Contain))
+        assertEquals(VideoFit.Fill, nextVideoFit(VideoFit.Cover))
+        assertEquals(VideoFit.Contain, nextVideoFit(VideoFit.Fill))
+
+        assertEquals(false, shouldShowUpNext(positionMs = 10_000, durationMs = 120_000, completed = false, hasNextEpisode = true, dismissed = false))
+        assertEquals(true, shouldShowUpNext(positionMs = 95_000, durationMs = 120_000, completed = false, hasNextEpisode = true, dismissed = false))
+        assertEquals(false, shouldShowUpNext(positionMs = 95_000, durationMs = 120_000, completed = false, hasNextEpisode = true, dismissed = true))
+        assertEquals(false, shouldShowUpNext(positionMs = 20_000, durationMs = 40_000, completed = false, hasNextEpisode = true, dismissed = false))
+        assertEquals(true, shouldShowUpNext(positionMs = 40_000, durationMs = 40_000, completed = true, hasNextEpisode = true, dismissed = false))
+        assertEquals(false, shouldShowUpNext(positionMs = 40_000, durationMs = 40_000, completed = true, hasNextEpisode = false, dismissed = false))
+
+        val seasons = listOf(
+            Season(1, "Season 1", listOf(Episode(1, 1, "Ep 1"), Episode(2, 1, "Ep 2"))),
+            Season(2, "Season 2", listOf(Episode(1, 2, "Ep 1"))),
+        )
+        assertEquals("Season 1 • Ep 2", nextEpisodeLabel(seasons, 1, 1))
+        assertEquals("Season 2 • Ep 1", nextEpisodeLabel(seasons, 1, 2))
+        assertEquals(null, nextEpisodeLabel(seasons, 2, 1))
+
+        assertEquals(true, SubtitleSize.Small.fraction < SubtitleSize.Normal.fraction)
+        assertEquals(true, SubtitleSize.Normal.fraction < SubtitleSize.Large.fraction)
     }
 
 }

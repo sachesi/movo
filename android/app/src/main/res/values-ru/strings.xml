@@ -164,7 +164,6 @@
     <string name="playback_failed">Ошибка воспроизведения</string>
     <string name="mirror_unavailable">Выбранный источник недоступен</string>
     <string name="replay">Смотреть снова</string>
-    <string name="zoom_video">Увеличить видео</string>
     <string name="fit_video">Вписать видео</string>
     <string name="previous_episode">Предыдущая серия</string>
     <string name="next_episode">Следующая серия</string>
@@ -176,6 +175,15 @@
     <string name="seek_forward">Вперёд на %1$d с</string>
     <string name="brightness">Яркость</string>
     <string name="volume">Громкость</string>
+    <string name="up_next">Далее</string>
+    <string name="play_now">Смотреть сейчас</string>
+    <string name="audio_track">Аудиодорожка</string>
+    <string name="subtitle_size">Размер субтитров</string>
+    <string name="subtitle_size_small">Мелкий</string>
+    <string name="subtitle_size_normal">Обычный</string>
+    <string name="subtitle_size_large">Крупный</string>
+    <string name="scroll_to_top">Наверх</string>
+    <string name="offline_banner">Нет сети: показаны сохранённые данные</string>
     <string name="mark_watched">Отметить просмотренным</string>
     <string name="mark_unwatched">Отметить непросмотренным</string>
     <string name="remove_history">Удалить из истории</string>

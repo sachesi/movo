@@ -530,11 +530,32 @@ class MovoViewModel(
         if (!force && state.value.homeSections.size >= HOME_RAIL_COUNT) return
         contentJob?.cancel()
         contentJob = run {
-            val sections = NativeBridge.decode<List<HomeSection>>("home")
-                .map { section -> section.copy(items = section.items.distinctBy { it.url }) }
-                .filter { it.items.isNotEmpty() }
-            if (sections.isEmpty()) error(text(R.string.home_failed))
-            if (state.value.tab == Tab.Catalog) _state.update { it.copy(homeSections = sections) }
+            val userId = state.value.user?.userId
+            val shouldFetchHistory = (force || state.value.history.isEmpty()) && userId != null
+            coroutineScope {
+                val homeDeferred = async {
+                    NativeBridge.decode<List<HomeSection>>("home")
+                        .map { section -> section.copy(items = section.items.distinctBy { it.url }) }
+                        .filter { it.items.isNotEmpty() }
+                }
+                val historyDeferred = if (shouldFetchHistory) {
+                    async { attempt { fetchAndReconcileHistory(userId) } }
+                } else {
+                    null
+                }
+                val sections = homeDeferred.await()
+                if (sections.isEmpty()) error(text(R.string.home_failed))
+                val syncedHistory = historyDeferred?.await()
+                if (state.value.tab == Tab.Catalog) {
+                    _state.update {
+                        it.copy(
+                            homeSections = sections,
+                            history = syncedHistory?.first ?: it.history,
+                            historyProgress = syncedHistory?.second ?: it.historyProgress,
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -824,19 +845,20 @@ class MovoViewModel(
         contentJob?.cancel()
         val userId = state.value.user?.userId
         contentJob = run {
-            val history = NativeBridge.decode<HistoryResult>("history")
+            val (entries, progress) = fetchAndReconcileHistory(userId)
             if (state.value.user?.userId != userId) return@run
-            val progress = if (userId != null) {
-                val activeIds = history.entries.mapNotNull { extractMediaId(it.url) }.toSet()
-                store.reconcileMedia(userId, activeIds, System.currentTimeMillis() - HISTORY_RECONCILE_PROTECT_MS)
-                store.latestProgressByMedia(userId)
-            } else {
-                emptyMap()
-            }
             if (state.value.tab == Tab.History) {
-                _state.update { it.copy(history = history.entries, historyProgress = progress) }
+                _state.update { it.copy(history = entries, historyProgress = progress) }
             }
         }
+    }
+
+    private suspend fun fetchAndReconcileHistory(userId: String?): Pair<List<HistoryEntry>, Map<Long, ProgressSnapshot>> {
+        val history = NativeBridge.decode<HistoryResult>("history")
+        if (userId == null || state.value.user?.userId != userId) return history.entries to emptyMap()
+        val activeIds = history.entries.mapNotNull { extractMediaId(it.url) }.toSet()
+        store.reconcileMedia(userId, activeIds, System.currentTimeMillis() - HISTORY_RECONCILE_PROTECT_MS)
+        return history.entries to store.latestProgressByMedia(userId)
     }
 
     fun openDetails(url: String, returnFocus: String? = null, forceRefresh: Boolean = false) {
@@ -1422,12 +1444,9 @@ class MovoViewModel(
         contentJob = viewModelScope.launch {
             attempt {
                 val userId = state.value.user?.userId ?: return@launch
-                val result = NativeBridge.decode<HistoryResult>("history")
+                val (entries, progress) = fetchAndReconcileHistory(userId)
                 if (state.value.user?.userId != userId) return@launch
-                val activeIds = result.entries.mapNotNull { extractMediaId(it.url) }.toSet()
-                store.reconcileMedia(userId, activeIds, System.currentTimeMillis() - HISTORY_RECONCILE_PROTECT_MS)
-                val progress = store.latestProgressByMedia(userId)
-                _state.update { it.copy(history = result.entries, historyProgress = progress) }
+                _state.update { it.copy(history = entries, historyProgress = progress) }
             }
         }
     }

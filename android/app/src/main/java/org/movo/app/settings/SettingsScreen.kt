@@ -230,6 +230,14 @@ fun SettingsContent(
                             choose = { actions.save(Keys.VIDEO_FIT, it.name) },
                             isTv = isTv,
                         )
+                        ChoiceSection(
+                            title = stringResource(R.string.subtitle_size),
+                            values = SubtitleSize.entries,
+                            selected = settings.subtitleSize,
+                            label = { stringResource(it.label) },
+                            choose = { actions.save(Keys.SUBTITLE_SIZE, it.name) },
+                            isTv = isTv,
+                        )
                     }
                 }
 
@@ -585,7 +593,7 @@ private val ThemePref.label: Int get() = when (this) {
     ThemePref.Dark -> R.string.theme_dark
 }
 
-private val VideoFit.label: Int get() = when (this) {
+internal val VideoFit.label: Int get() = when (this) {
     VideoFit.Contain -> R.string.video_contain
     VideoFit.Cover -> R.string.video_cover
     VideoFit.Fill -> R.string.video_fill

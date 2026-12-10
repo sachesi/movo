@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -75,14 +76,18 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -95,8 +100,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -111,6 +118,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.ListItemScale
 import androidx.tv.material3.SelectableChipScale
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
 import org.movo.app.R
 import org.movo.app.catalog.MediaGrid
 import org.movo.app.core.AppState
@@ -118,12 +126,16 @@ import org.movo.app.core.FavoriteGroup
 import org.movo.app.core.HistoryEntry
 import org.movo.app.core.MovoViewModel
 import org.movo.app.core.ProgressSnapshot
+import org.movo.app.core.Tab
 import org.movo.app.core.extractMediaId
 import org.movo.app.home.ConfirmLogoutDialog
 import org.movo.app.player.formatTime
 import org.movo.app.ui.Empty
 import org.movo.app.ui.ListSkeleton
+import org.movo.app.ui.LocalReducedMotion
 import org.movo.app.ui.MovoChoiceChip
+import org.movo.app.ui.MovoTooltip
+import org.movo.app.ui.ScrollToTopOnReselect
 import org.movo.app.ui.TV_OVERSCAN_HORIZONTAL
 import org.movo.app.ui.TV_OVERSCAN_VERTICAL
 import org.movo.app.ui.TvButton
@@ -276,6 +288,10 @@ internal fun NotificationsScreen(state: AppState, isTv: Boolean, model: MovoView
             .coerceAtLeast(0)
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = focusedIndex)
+    val reducedMotion = LocalReducedMotion.current
+    ScrollToTopOnReselect(Tab.Notifications) {
+        if (reducedMotion) listState.scrollToItem(0) else listState.animateScrollToItem(0)
+    }
     TvFocusPivot {
         LazyColumn(
             state = listState,
@@ -605,6 +621,7 @@ internal fun FavoritesScreen(state: AppState, isTv: Boolean, model: MovoViewMode
                 emptyHint = stringResource(R.string.favorites_empty_hint),
                 emptyIcon = Icons.Default.FavoriteBorder,
                 entryFocusRequester = if (isTv) gridFocusRequester else null,
+                reselectTab = Tab.Favorites,
                 loadMore = { model.loadFavorites(append = true) },
             )
         }
@@ -652,6 +669,10 @@ internal fun HistoryScreen(state: AppState, isTv: Boolean, model: MovoViewModel)
         state.history.indexOfFirst { state.focusedUrl?.startsWith(it.id) == true }.coerceAtLeast(0)
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+    val reducedMotion = LocalReducedMotion.current
+    ScrollToTopOnReselect(Tab.History) {
+        if (reducedMotion) listState.scrollToItem(0) else listState.animateScrollToItem(0)
+    }
     Box(Modifier.fillMaxSize()) {
         TvFocusPivot {
             LazyColumn(
@@ -686,70 +707,94 @@ private fun HistoryCard(entry: HistoryEntry, progress: ProgressSnapshot?, isTv: 
         return
     }
     var confirmRemoval by remember { mutableStateOf(false) }
-    ElevatedCard(
-        onClick = { model.openDetails(entry.url, entry.id) },
-        modifier = Modifier
-            .fillMaxWidth()
-            .alpha(if (entry.watched) .75f else 1f),
-        shape = MaterialTheme.shapes.large,
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val dismissState = rememberSwipeToDismissBoxState()
+    val toggleLabel = stringResource(if (entry.watched) R.string.mark_unwatched else R.string.mark_watched)
+    val removeLabel = stringResource(R.string.remove_history)
+
+    SwipeToDismissBox(
+        state = dismissState,
+        onDismiss = { direction ->
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            when (direction) {
+                SwipeToDismissBoxValue.StartToEnd -> model.toggleHistory(entry)
+                SwipeToDismissBoxValue.EndToStart -> confirmRemoval = true
+                SwipeToDismissBoxValue.Settled -> Unit
+            }
+            scope.launch { dismissState.reset() }
+        },
+        backgroundContent = {
+            HistorySwipeBackground(dismissState.dismissDirection, entry.watched, toggleLabel, removeLabel)
+        },
     ) {
-        ListItem(
-            headlineContent = { Text(entry.title.ifEmpty { stringResource(R.string.unknown) }) },
-            supportingContent = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val line = listOfNotNull(
-                        entry.info,
-                        entry.additionalInfo,
-                        entry.date,
-                        stringResource(R.string.watched).takeIf { entry.watched },
-                    ).joinToString(" • ")
-                    if (line.isNotEmpty()) Text(line)
-                    if (!entry.watched && progress != null && progress.positionMs > 0L) {
-                        Text(
-                            stringResource(R.string.resume_at, formatTime(progress.positionMs)),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        if (progress.fraction > 0f) {
-                            LinearProgressIndicator(
-                                progress = { progress.fraction },
-                                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+        ElevatedCard(
+            onClick = { model.openDetails(entry.url, entry.id) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (entry.watched) .75f else 1f),
+            shape = MaterialTheme.shapes.large,
+        ) {
+            ListItem(
+                headlineContent = { Text(entry.title.ifEmpty { stringResource(R.string.unknown) }) },
+                supportingContent = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val line = listOfNotNull(
+                            entry.info,
+                            entry.additionalInfo,
+                            entry.date,
+                            stringResource(R.string.watched).takeIf { entry.watched },
+                        ).joinToString(" • ")
+                        if (line.isNotEmpty()) Text(line)
+                        if (!entry.watched && progress != null && progress.positionMs > 0L) {
+                            Text(
+                                stringResource(R.string.resume_at, formatTime(progress.positionMs)),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
                             )
+                            if (progress.fraction > 0f) {
+                                LinearProgressIndicator(
+                                    progress = { progress.fraction },
+                                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                                )
+                            }
                         }
                     }
-                }
-            },
-            leadingContent = {
-                val tile = placeholderTile()
-                AsyncImage(
-                    model = entry.posterUrl,
-                    contentDescription = null,
-                    modifier = Modifier.size(64.dp, 92.dp).clip(RoundedCornerShape(10.dp)),
-                    placeholder = tile,
-                    error = tile,
-                    fallback = tile,
-                    contentScale = ContentScale.Crop,
-                )
-            },
-            trailingContent = {
-                val watched = entry.watched
-                Row {
-                    IconButton({ model.toggleHistory(entry) }) {
-                        Icon(
-                            if (watched) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                            contentDescription = stringResource(
-                                if (watched) R.string.mark_unwatched else R.string.mark_watched,
-                            ),
-                            tint = if (watched) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                },
+                leadingContent = {
+                    val tile = placeholderTile()
+                    AsyncImage(
+                        model = entry.posterUrl,
+                        contentDescription = null,
+                        modifier = Modifier.size(64.dp, 92.dp).clip(RoundedCornerShape(10.dp)),
+                        placeholder = tile,
+                        error = tile,
+                        fallback = tile,
+                        contentScale = ContentScale.Crop,
+                    )
+                },
+                trailingContent = {
+                    val watched = entry.watched
+                    Row {
+                        MovoTooltip(toggleLabel) {
+                            IconButton({ model.toggleHistory(entry) }) {
+                                Icon(
+                                    if (watched) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                    contentDescription = toggleLabel,
+                                    tint = if (watched) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        MovoTooltip(removeLabel) {
+                            IconButton({ confirmRemoval = true }) {
+                                Icon(Icons.Default.Delete, contentDescription = removeLabel)
+                            }
+                        }
                     }
-                    IconButton({ confirmRemoval = true }) {
-                        Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.remove_history))
-                    }
-                }
-            },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        )
+                },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            )
+        }
     }
     if (confirmRemoval) {
         AlertDialog(
@@ -757,7 +802,10 @@ private fun HistoryCard(entry: HistoryEntry, progress: ProgressSnapshot?, isTv: 
             title = { Text(stringResource(R.string.remove_history_title)) },
             text = { Text(stringResource(R.string.remove_history_message, entry.title)) },
             confirmButton = {
-                TextButton({ confirmRemoval = false; model.removeHistory(entry) }) {
+                TextButton(
+                    { confirmRemoval = false; model.removeHistory(entry) },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
                     Text(stringResource(R.string.remove))
                 }
             },
@@ -765,6 +813,43 @@ private fun HistoryCard(entry: HistoryEntry, progress: ProgressSnapshot?, isTv: 
                 TextButton({ confirmRemoval = false }) { Text(stringResource(R.string.cancel)) }
             },
         )
+    }
+}
+
+@Composable
+private fun HistorySwipeBackground(
+    direction: SwipeToDismissBoxValue,
+    watched: Boolean,
+    toggleLabel: String,
+    removeLabel: String,
+) {
+    val (container, contentTint) = when (direction) {
+        SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+        SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+        SwipeToDismissBoxValue.Settled -> Color.Transparent to Color.Transparent
+    }
+    val alignment = if (direction == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd
+    Box(
+        Modifier
+            .fillMaxSize()
+            .clip(MaterialTheme.shapes.large)
+            .background(container)
+            .padding(horizontal = 20.dp),
+        contentAlignment = alignment,
+    ) {
+        when (direction) {
+            SwipeToDismissBoxValue.StartToEnd -> Icon(
+                if (watched) Icons.Default.RadioButtonUnchecked else Icons.Default.CheckCircle,
+                contentDescription = toggleLabel,
+                tint = contentTint,
+            )
+            SwipeToDismissBoxValue.EndToStart -> Icon(
+                Icons.Default.Delete,
+                contentDescription = removeLabel,
+                tint = contentTint,
+            )
+            SwipeToDismissBoxValue.Settled -> Unit
+        }
     }
 }
 
@@ -854,7 +939,13 @@ internal fun TvHistoryCard(
             title = { Text(stringResource(R.string.remove_history_title)) },
             text = { Text(stringResource(R.string.remove_history_message, entry.title)) },
             confirmButton = {
-                TvButton(onClick = { confirmRemoval = false; remove() }) {
+                TvButton(
+                    onClick = { confirmRemoval = false; remove() },
+                    colors = TvButtonDefaults.colors(
+                        containerColor = TvMaterialTheme.colorScheme.errorContainer,
+                        contentColor = TvMaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                ) {
                     TvText(stringResource(R.string.remove))
                 }
             },

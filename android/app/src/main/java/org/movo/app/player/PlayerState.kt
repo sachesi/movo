@@ -12,6 +12,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.IntSize
 import org.movo.app.core.StreamEntry
 import org.movo.app.core.SubtitleTrack
+import org.movo.app.settings.VideoFit
 
 /** Transient HUD indicator shown while swiping vertically for brightness or volume. */
 internal sealed interface GestureFeedback {
@@ -46,6 +47,8 @@ class PlayerContentState(
     var durationMs by mutableLongStateOf(0L)
     var bufferedMs by mutableLongStateOf(0L)
     var videoFrame by mutableStateOf(IntSize.Zero)
+    var upNextDismissed by mutableStateOf(false)
+    internal var audioTracks by mutableStateOf<List<AudioTrackOption>>(emptyList())
 }
 
 @Stable
@@ -66,6 +69,8 @@ class PlayerUiState(initialSpeed: Float) {
     var videoOffset by mutableStateOf(Offset.Zero)
     var videoSize by mutableStateOf(IntSize.Zero)
     var seekFeedback by mutableStateOf<Pair<Int, Long>?>(null)
+    var statusMessageRes by mutableStateOf<Int?>(null)
+    var videoFitOverride by mutableStateOf<VideoFit?>(null)
     internal var gestureFeedback by mutableStateOf<GestureFeedback?>(null)
     var menuOpen by mutableStateOf(false)
     var preparedContentKey by mutableStateOf<Triple<Long, Long?, Long?>?>(null)

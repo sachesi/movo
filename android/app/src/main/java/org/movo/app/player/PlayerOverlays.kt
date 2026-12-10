@@ -33,6 +33,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FitScreen
@@ -52,7 +54,6 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.StarRate
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -113,7 +114,9 @@ import org.movo.app.core.StoryboardCue
 import org.movo.app.core.StreamBundle
 import org.movo.app.core.StreamEntry
 import org.movo.app.core.SubtitleTrack
+import org.movo.app.settings.VideoFit
 import org.movo.app.ui.LocalReducedMotion
+import org.movo.app.ui.MovoTooltip
 import org.movo.app.ui.motionSpec
 import org.movo.app.ui.tvFocusScale
 import org.movo.app.ui.tvInitialFocus
@@ -333,6 +336,65 @@ internal fun GestureHudPill(feedback: GestureFeedback, modifier: Modifier = Modi
     }
 }
 
+@Composable
+internal fun UpNextCard(
+    nextTitle: String,
+    remainingSeconds: Int,
+    autoNext: Boolean,
+    isTv: Boolean,
+    takeInitialFocus: Boolean,
+    onPlayNow: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.widthIn(min = 240.dp, max = 340.dp),
+        color = Color(0xEB151922),
+        contentColor = Color.White,
+        shape = RoundedCornerShape(16.dp),
+        tonalElevation = 6.dp,
+    ) {
+        Column(
+            Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val header = if (autoNext && remainingSeconds > 0) {
+                "${stringResource(R.string.up_next)} · ${remainingSeconds}s"
+            } else {
+                stringResource(R.string.up_next)
+            }
+            Text(
+                header,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                nextTitle,
+                style = MaterialTheme.typography.titleSmall,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onPlayNow,
+                    modifier = Modifier.tvInitialFocus(isTv && takeInitialFocus),
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.play_now))
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.textButtonColors(contentColor = Color.White.copy(alpha = 0.85f)),
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SeekRow(
@@ -513,22 +575,25 @@ internal fun PlayerIconButton(
         selected -> Color.White.copy(alpha = 0.2f)
         else -> Color.Transparent
     }
-    IconButton(
-        onClick = onClick,
-        modifier = modifier
-            .size(if (isTv) 56.dp else 48.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            },
-        colors = IconButtonDefaults.iconButtonColors(
-            containerColor = containerColor,
-            contentColor = if (focused && isTv) MaterialTheme.colorScheme.onPrimary else Color.White,
-        ),
-    ) {
-        Icon(icon, contentDescription, Modifier.size(if (isTv) 32.dp else 24.dp))
+    val button: @Composable () -> Unit = {
+        IconButton(
+            onClick = onClick,
+            modifier = modifier
+                .size(if (isTv) 56.dp else 48.dp)
+                .onFocusChanged { focused = it.isFocused }
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                },
+            colors = IconButtonDefaults.iconButtonColors(
+                containerColor = containerColor,
+                contentColor = if (focused && isTv) MaterialTheme.colorScheme.onPrimary else Color.White,
+            ),
+        ) {
+            Icon(icon, contentDescription, Modifier.size(if (isTv) 32.dp else 24.dp))
+        }
     }
+    if (isTv) button() else MovoTooltip(contentDescription, content = button)
 }
 
 @Composable
@@ -536,15 +601,18 @@ internal fun ControlBar(
     bundle: StreamBundle,
     stream: StreamEntry?,
     subtitle: SubtitleTrack?,
+    audioTracks: List<AudioTrackOption>,
     playbackSpeed: Float,
+    videoFit: VideoFit,
     isPlaying: Boolean,
     completed: Boolean,
     onTogglePlay: () -> Unit,
     onSelectStream: (StreamEntry) -> Unit,
     onSelectSubtitle: (SubtitleTrack?) -> Unit,
+    onSelectAudioTrack: (AudioTrackOption) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     zoomed: Boolean,
-    onToggleZoom: () -> Unit,
+    onCycleVideoFit: () -> Unit,
     isTv: Boolean,
     previousEpisode: () -> Unit,
     nextEpisode: () -> Unit,
@@ -623,12 +691,30 @@ internal fun ControlBar(
                 )
             }
             PlayerIconButton(
-                onClick = onToggleZoom,
-                icon = if (zoomed) Icons.Default.FitScreen else Icons.Default.ZoomIn,
-                contentDescription = stringResource(if (zoomed) R.string.fit_video else R.string.zoom_video),
+                onClick = onCycleVideoFit,
+                icon = if (zoomed) Icons.Default.FitScreen else Icons.Default.AspectRatio,
+                contentDescription = stringResource(if (zoomed) R.string.fit_video else R.string.video_fit),
                 isTv = isTv,
-                selected = zoomed,
+                selected = zoomed || videoFit != VideoFit.Contain,
             )
+            if (audioTracks.size > 1) {
+                PlayerMenu(
+                    items = audioTracks,
+                    selected = audioTracks.firstOrNull { it.selected },
+                    label = { it.label },
+                    onSelect = onSelectAudioTrack,
+                    isTv = isTv,
+                    onMenuOpenChange = onMenuOpenChange,
+                    openKey = audioTracks,
+                ) { open ->
+                    PlayerIconButton(
+                        onClick = open,
+                        icon = Icons.Default.Audiotrack,
+                        contentDescription = stringResource(R.string.audio_track),
+                        isTv = isTv,
+                    )
+                }
+            }
             if (bundle.streams.size > 1) {
                 val qualityTag = shortQualityTag(stream?.quality)
                 PlayerMenu(

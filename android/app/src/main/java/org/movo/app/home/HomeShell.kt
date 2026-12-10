@@ -116,9 +116,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
+import org.movo.app.ui.LocalTabReselected
+import org.movo.app.ui.MovoTooltip
 import org.movo.app.ui.TvButton
+import androidx.tv.material3.ButtonDefaults as TvButtonDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.MaterialTheme as TvMaterialTheme
 import androidx.tv.material3.Text as TvText
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -143,6 +148,7 @@ internal fun HomeFlow(
     LaunchedEffect(state.loading) { if (!state.loading) pulled = false }
     // The tabs leave the composition while Settings is up; this keeps their scroll for the return.
     val sections = rememberSaveableStateHolder()
+    val tabReselected = remember { MutableSharedFlow<Tab>(extraBufferCapacity = 1) }
 
     Scaffold(
         // Only while the tabs are up: the settings bar does not follow the scroll, and a bar left
@@ -166,11 +172,15 @@ internal fun HomeFlow(
             }
         },
         bottomBar = {
-            if (section == Section.Home && !useRail) HomeBottomBar(state, model)
+            if (section == Section.Home && !useRail) {
+                HomeBottomBar(state, model) { tabReselected.tryEmit(it) }
+            }
         },
     ) { padding ->
         Row(Modifier.padding(padding).fillMaxSize()) {
-            if (section == Section.Home && useRail) HomeNavigationRail(state, model) { section = Section.Settings }
+            if (section == Section.Home && useRail) {
+                HomeNavigationRail(state, model, onReselect = { tabReselected.tryEmit(it) }) { section = Section.Settings }
+            }
             Box(
                 Modifier
                     .weight(1f)
@@ -178,22 +188,24 @@ internal fun HomeFlow(
                     .focusGroup(),
             ) {
                 val reducedMotion = LocalReducedMotion.current
-                AnimatedContent(
-                    targetState = section,
-                    transitionSpec = {
-                        if (reducedMotion) EnterTransition.None togetherWith ExitTransition.None
-                        else fadeIn() togetherWith fadeOut()
-                    },
-                ) { s ->
-                    sections.SaveableStateProvider(s) {
-                        when (s) {
-                            Section.Home -> PullToRefreshBox(
-                                isRefreshing = pulled && state.loading,
-                                onRefresh = { pulled = true; model.retry(false) },
-                            ) {
-                                HomeTabs(state, compactHeight, model)
+                CompositionLocalProvider(LocalTabReselected provides tabReselected) {
+                    AnimatedContent(
+                        targetState = section,
+                        transitionSpec = {
+                            if (reducedMotion) EnterTransition.None togetherWith ExitTransition.None
+                            else fadeIn() togetherWith fadeOut()
+                        },
+                    ) { s ->
+                        sections.SaveableStateProvider(s) {
+                            when (s) {
+                                Section.Home -> PullToRefreshBox(
+                                    isRefreshing = pulled && state.loading,
+                                    onRefresh = { pulled = true; model.retry(false) },
+                                ) {
+                                    HomeTabs(state, compactHeight, model)
+                                }
+                                Section.Settings -> SettingsDestination(settings, false, state.countries, model)
                             }
-                            Section.Settings -> SettingsDestination(settings, false, state.countries, model)
                         }
                     }
                 }
@@ -518,13 +530,18 @@ private fun TvDrawerItem(
             }
         } else {
             Row(
-                item.height(DRAWER_ITEM_HEIGHT).padding(horizontal = 14.dp),
+                item.height(DRAWER_ITEM_HEIGHT).padding(end = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                BadgedIcon(icon, badge)
-                // Composed only once the sheet is open: a label the rail is too narrow to show is
-                // still a label a screen reader would read out and a test would find.
+                Box(
+                    Modifier
+                        .width(3.dp)
+                        .height(22.dp)
+                        .clip(MaterialTheme.shapes.extraSmall)
+                        .background(if (selected && !focused) colors.primary else Color.Transparent),
+                )
+                Box(Modifier.padding(start = 2.dp)) { BadgedIcon(icon, badge) }
                 if (expanded) {
                     Text(
                         label,
@@ -587,8 +604,10 @@ private fun HomeTopAppBar(
                         )
                     }
                 }
-                IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings_title))
+                MovoTooltip(stringResource(R.string.settings_title)) {
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings_title))
+                    }
                 }
             }
         },
@@ -602,8 +621,20 @@ internal fun ConfirmLogoutDialog(isTv: Boolean, dismiss: () -> Unit, confirm: ()
         title = { Text(stringResource(R.string.sign_out_title)) },
         text = { Text(stringResource(R.string.sign_out_message)) },
         confirmButton = {
-            if (isTv) TvButton(onClick = confirm) { TvText(stringResource(R.string.menu_sign_out)) }
-            else TextButton(confirm) { Text(stringResource(R.string.menu_sign_out)) }
+            if (isTv) {
+                TvButton(
+                    onClick = confirm,
+                    colors = TvButtonDefaults.colors(
+                        containerColor = TvMaterialTheme.colorScheme.errorContainer,
+                        contentColor = TvMaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                ) { TvText(stringResource(R.string.menu_sign_out)) }
+            } else {
+                TextButton(
+                    confirm,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text(stringResource(R.string.menu_sign_out)) }
+            }
         },
         dismissButton = {
             if (isTv) {
@@ -629,7 +660,7 @@ internal val PRIMARY_TABS = listOf(Tab.Catalog, Tab.Search, Tab.Favorites, Tab.H
 internal val OVERFLOW_TABS = Tab.entries - PRIMARY_TABS.toSet() - Tab.Account
 
 @Composable
-private fun HomeBottomBar(state: AppState, model: MovoViewModel) {
+private fun HomeBottomBar(state: AppState, model: MovoViewModel, onReselect: (Tab) -> Unit) {
     var showOverflow by remember { mutableStateOf(false) }
     // Only counts while Notifications is out of sight; on the bar it carries its own badge.
     val hiddenNotifications = if (Tab.Notifications in OVERFLOW_TABS) state.notificationCount else 0
@@ -637,7 +668,10 @@ private fun HomeBottomBar(state: AppState, model: MovoViewModel) {
         PRIMARY_TABS.forEach { tab ->
             NavigationBarItem(
                 selected = state.tab == tab,
-                onClick = { if (state.tab != tab) model.selectTab(tab, false) },
+                onClick = {
+                    if (state.tab != tab) model.selectTab(tab, false)
+                    else onReselect(tab)
+                },
                 icon = { TabIcon(tab, state.notificationCount) },
                 label = { Text(stringResource(tab.label)) },
             )
@@ -667,6 +701,7 @@ private fun HomeBottomBar(state: AppState, model: MovoViewModel) {
                         onClick = {
                             showOverflow = false
                             if (state.tab != tab) model.selectTab(tab, false)
+                            else onReselect(tab)
                         },
                     ),
                 )
@@ -680,6 +715,7 @@ private fun HomeBottomBar(state: AppState, model: MovoViewModel) {
 private fun HomeNavigationRail(
     state: AppState,
     model: MovoViewModel,
+    onReselect: (Tab) -> Unit,
     openSettings: () -> Unit,
 ) {
     // Scrolls: seven tabs and Settings are taller than a landscape phone, which uses the rail
@@ -689,7 +725,10 @@ private fun HomeNavigationRail(
         Tab.entries.forEach { tab ->
             NavigationRailItem(
                 selected = state.tab == tab,
-                onClick = { if (state.tab != tab) model.selectTab(tab, false) },
+                onClick = {
+                    if (state.tab != tab) model.selectTab(tab, false)
+                    else onReselect(tab)
+                },
                 icon = { TabIcon(tab, state.notificationCount) },
                 label = { Text(stringResource(tab.label)) },
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),

@@ -32,10 +32,15 @@ import androidx.tv.material3.ColorScheme as TvColorScheme
 import androidx.tv.material3.darkColorScheme as tvDarkColorScheme
 import androidx.tv.material3.lightColorScheme as tvLightColorScheme
 import org.movo.app.settings.save
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -49,6 +54,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -69,8 +75,12 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
+import org.movo.app.R
+import org.movo.app.core.Tab
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.SelectableChipScale
 import androidx.tv.material3.Text as TvText
@@ -323,6 +333,58 @@ fun <T> ChoiceRow(
             }
         }
     }
+}
+
+internal val LocalTabReselected = staticCompositionLocalOf<SharedFlow<Tab>?> { null }
+
+@Composable
+internal fun ScrollToTopOnReselect(tab: Tab?, onReselect: suspend () -> Unit) {
+    val events = LocalTabReselected.current ?: return
+    if (tab == null) return
+    LaunchedEffect(events, tab) {
+        events.collect { if (it == tab) onReselect() }
+    }
+}
+
+@Composable
+internal fun ScrollToTopButton(
+    visible: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val reducedMotion = LocalReducedMotion.current
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = if (reducedMotion) fadeIn() else fadeIn() + scaleIn(initialScale = 0.85f),
+        exit = if (reducedMotion) fadeOut() else fadeOut() + scaleOut(targetScale = 0.85f),
+    ) {
+        val label = stringResource(R.string.scroll_to_top)
+        MovoTooltip(label) {
+            SmallFloatingActionButton(
+                onClick = onClick,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ) {
+                Icon(Icons.Default.KeyboardArrowUp, contentDescription = label)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MovoTooltip(
+    label: String,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+        modifier = modifier,
+        content = content,
+    )
 }
 
 /** The phone layout's choice chip; the television layout uses [TvFilterChip]. */

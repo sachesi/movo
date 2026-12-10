@@ -5,16 +5,20 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.IntSize
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import org.movo.app.core.Season
 import org.movo.app.core.StoryboardCue
 import org.movo.app.core.StreamBundle
 import org.movo.app.core.StreamEntry
 import org.movo.app.settings.QualityMode
+import org.movo.app.settings.VideoFit
 import kotlin.math.abs
 
 private const val MAX_VIDEO_ZOOM = 4f
 private const val MIN_BUFFER_AFTER_REBUFFER_MS = 5_000
 private const val TV_TARGET_BUFFER_BYTES = 32 * 1024 * 1024
 private const val PHONE_TARGET_BUFFER_BYTES = 64 * 1024 * 1024
+internal const val UP_NEXT_WINDOW_MS = 30_000L
+private const val UP_NEXT_MIN_DURATION_MS = 60_000L
 
 internal fun selectStream(
     bundle: StreamBundle,
@@ -153,6 +157,31 @@ internal fun remainingPlaybackTimeMs(durationMs: Long, positionMs: Long, speed: 
 
 internal fun tvControlsVisibleAfterKey(visible: Boolean, key: Key) =
     if (key == Key.DirectionUp) !visible else visible
+
+internal fun nextVideoFit(current: VideoFit): VideoFit = when (current) {
+    VideoFit.Contain -> VideoFit.Cover
+    VideoFit.Cover -> VideoFit.Fill
+    VideoFit.Fill -> VideoFit.Contain
+}
+
+internal fun shouldShowUpNext(
+    positionMs: Long,
+    durationMs: Long,
+    completed: Boolean,
+    hasNextEpisode: Boolean,
+    dismissed: Boolean,
+): Boolean {
+    if (!hasNextEpisode || dismissed) return false
+    if (completed) return true
+    return durationMs >= UP_NEXT_MIN_DURATION_MS && (durationMs - positionMs) in 1L..UP_NEXT_WINDOW_MS
+}
+
+internal fun nextEpisodeLabel(seasons: List<Season>, currentSeason: Long?, currentEpisode: Long?): String? {
+    val flat = seasons.flatMap { season -> season.episodes.map { episode -> season to episode } }
+    val index = flat.indexOfFirst { (season, episode) -> season.id == currentSeason && episode.id == currentEpisode }
+    val (nextSeason, nextEpisode) = flat.getOrNull(index + 1) ?: return null
+    return "${nextSeason.title} • ${nextEpisode.title}"
+}
 
 /** Short resolution pill label for the quality button, e.g. "1080p", "4K", "720p". */
 internal fun shortQualityTag(quality: String?): String? {

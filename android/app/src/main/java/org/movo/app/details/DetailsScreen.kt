@@ -94,12 +94,14 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -856,8 +858,8 @@ private fun DetailsHeroHeader(
                 }
             }
         }
-        // Full-width action bar on Phone/Tablet avoids cramming 6 buttons into a narrow side column.
         if (!isTv) {
+            val haptics = LocalHapticFeedback.current
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -890,27 +892,84 @@ private fun DetailsHeroHeader(
                 }
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    FilledTonalIconButton(onClick = onFavorite) {
-                        Icon(favoriteIcon, contentDescription = stringResource(R.string.favorite))
-                    }
+                    DetailActionTile(
+                        icon = favoriteIcon,
+                        label = stringResource(R.string.favorite),
+                        highlighted = details.favoriteCategoryIds.isNotEmpty(),
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onFavorite()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
                     if (details.trailerAvailable) {
-                        FilledTonalIconButton(onClick = onTrailer) {
-                            Icon(Icons.Default.Movie, contentDescription = stringResource(R.string.trailer))
-                        }
+                        DetailActionTile(
+                            icon = Icons.Default.Movie,
+                            label = stringResource(R.string.trailer),
+                            onClick = onTrailer,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
-                    FilledTonalIconButton(onClick = onRate, enabled = !details.ratingPosted) {
-                        Icon(Icons.Default.StarRate, contentDescription = stringResource(R.string.rate_title))
-                    }
-                    FilledTonalIconButton(onClick = onComments) {
-                        Icon(Icons.AutoMirrored.Filled.Comment, contentDescription = stringResource(R.string.comments))
-                    }
-                    FilledTonalIconButton(onClick = onShare) {
-                        Icon(Icons.Default.Share, contentDescription = stringResource(R.string.share))
-                    }
+                    DetailActionTile(
+                        icon = Icons.Default.StarRate,
+                        label = stringResource(R.string.rate_title),
+                        enabled = !details.ratingPosted,
+                        onClick = onRate,
+                        modifier = Modifier.weight(1f),
+                    )
+                    DetailActionTile(
+                        icon = Icons.AutoMirrored.Filled.Comment,
+                        label = stringResource(R.string.comments),
+                        onClick = onComments,
+                        modifier = Modifier.weight(1f),
+                    )
+                    DetailActionTile(
+                        icon = Icons.Default.Share,
+                        label = stringResource(R.string.share),
+                        onClick = onShare,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DetailActionTile(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    highlighted: Boolean = false,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
+        color = if (highlighted) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = when {
+            !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            highlighted -> MaterialTheme.colorScheme.onSecondaryContainer
+            else -> MaterialTheme.colorScheme.onSurface
+        },
+    ) {
+        Column(
+            Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

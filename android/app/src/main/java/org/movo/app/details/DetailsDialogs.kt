@@ -62,7 +62,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -149,11 +151,16 @@ internal fun RatingDialog(
             }
         },
         confirmButton = {
+            val haptics = LocalHapticFeedback.current
             val enabled = picked in 1..10
+            val confirmAction = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                submit(picked)
+            }
             if (isTv) {
-                TvButton({ submit(picked) }, enabled = enabled) { TvText(stringResource(R.string.confirm)) }
+                TvButton(confirmAction, enabled = enabled) { TvText(stringResource(R.string.confirm)) }
             } else {
-                Button({ submit(picked) }, enabled = enabled) { Text(stringResource(R.string.confirm)) }
+                Button(confirmAction, enabled = enabled) { Text(stringResource(R.string.confirm)) }
             }
         },
         dismissButton = {

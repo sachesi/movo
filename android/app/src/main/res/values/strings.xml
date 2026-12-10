@@ -173,7 +173,6 @@
     <string name="playback_failed">Playback failed</string>
     <string name="mirror_unavailable">Selected mirror unavailable</string>
     <string name="replay">Replay</string>
-    <string name="zoom_video">Zoom video</string>
     <string name="fit_video">Fit video</string>
     <string name="previous_episode">Previous episode</string>
     <string name="next_episode">Next episode</string>
@@ -185,6 +184,15 @@
     <string name="seek_forward">Forward %1$d s</string>
     <string name="brightness">Brightness</string>
     <string name="volume">Volume</string>
+    <string name="up_next">Up next</string>
+    <string name="play_now">Play now</string>
+    <string name="audio_track">Audio</string>
+    <string name="subtitle_size">Subtitle size</string>
+    <string name="subtitle_size_small">Small</string>
+    <string name="subtitle_size_normal">Normal</string>
+    <string name="subtitle_size_large">Large</string>
+    <string name="scroll_to_top">Scroll to top</string>
+    <string name="offline_banner">Offline: showing cached data</string>
 
     <!-- History actions -->
     <string name="mark_watched">Mark watched</string>

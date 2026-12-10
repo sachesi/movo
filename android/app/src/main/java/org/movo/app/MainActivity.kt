@@ -28,6 +28,7 @@ import org.movo.app.core.AppEffect
 import org.movo.app.core.DetailAction
 import org.movo.app.core.MovoViewModel
 import org.movo.app.core.Screen
+import org.movo.app.core.observeOnlineState
 import org.movo.app.settings.AppSettings
 import org.movo.app.settings.Keys
 import org.movo.app.settings.LayoutMode
@@ -52,7 +53,18 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.WindowInsets
@@ -60,10 +72,13 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
@@ -258,6 +273,17 @@ private fun MovoApp(
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val screen by model.screen.collectAsStateWithLifecycle(initialValue = Screen.Restoring)
                     val deepLink by deepLinks.collectAsStateWithLifecycle()
+                    val isOnline by remember(context) { observeOnlineState(context) }
+                        .collectAsStateWithLifecycle(initialValue = true)
+                    var wasOffline by remember { mutableStateOf(false) }
+                    LaunchedEffect(isOnline, screen, isTv) {
+                        if (!isOnline) {
+                            wasOffline = true
+                        } else if (wasOffline) {
+                            wasOffline = false
+                            if (screen == Screen.Home) model.retry(isTv)
+                        }
+                    }
                     // Screen.Player and Screen.Trailer are exclusive branches of the `when` below,
                     // so the details route would otherwise leave composition under them and lose
                     // its rememberSaveable state (focus memory, list scroll) on the way back.
@@ -265,9 +291,6 @@ private fun MovoApp(
                     // user is back at Home so a title visited earlier in the session cannot pin
                     // its saved state in memory forever.
                     val detailsState = rememberSaveableStateHolder()
-                    LaunchedEffect(screen) {
-                        if (screen == Screen.Home) detailsState.removeState("details")
-                    }
                     LaunchedEffect(screen, settings.initialTab, isTv) {
                         if (screen == Screen.Home) model.ensureHomeLoaded(settings.initialTab, isTv)
                     }
@@ -308,15 +331,51 @@ private fun MovoApp(
                             // opened in landscape flipped the lock on and off with every turn.
                             Screen.Player -> PlayerRoute(model, settings, isTv, lockLandscape = !isBigScreen)
                             Screen.Trailer -> TrailerRoute(model, isTv)
-                            Screen.Details -> detailsState.SaveableStateProvider("details") {
-                                DetailsRoute(
-                                    model,
-                                    isTv,
-                                    windowSize.widthSizeClass != WindowWidthSizeClass.Compact,
-                                    settings,
-                                )
+                            Screen.Home, Screen.Details -> {
+                                val routeTransition = updateTransition(targetState = screen, label = "route")
+                                LaunchedEffect(routeTransition.currentState, routeTransition.targetState) {
+                                    if (routeTransition.currentState == Screen.Home && routeTransition.targetState == Screen.Home) {
+                                        detailsState.removeState("details")
+                                    }
+                                }
+                                routeTransition.AnimatedContent(
+                                    transitionSpec = {
+                                        when {
+                                            reducedMotion -> EnterTransition.None togetherWith ExitTransition.None
+                                            isTv -> fadeIn(tween(140)) togetherWith fadeOut(tween(120))
+                                            targetState == Screen.Details ->
+                                                (fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.96f)) togetherWith
+                                                    fadeOut(tween(160))
+                                            else ->
+                                                fadeIn(tween(180)) togetherWith
+                                                    (fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.96f))
+                                        }
+                                    },
+                                ) { activeScreen ->
+                                    when (activeScreen) {
+                                        Screen.Details -> detailsState.SaveableStateProvider("details") {
+                                            DetailsRoute(
+                                                model,
+                                                isTv,
+                                                windowSize.widthSizeClass != WindowWidthSizeClass.Compact,
+                                                settings,
+                                            )
+                                        }
+                                        else -> HomeRoute(model, isTv, useRail, compactHeight, settings)
+                                    }
+                                }
                             }
-                            Screen.Home -> HomeRoute(model, isTv, useRail, compactHeight, settings)
+                        }
+                        AnimatedVisibility(
+                            visible = !isOnline && (screen == Screen.Home || screen == Screen.Details),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                                .padding(top = if (isTv) TV_OVERSCAN_VERTICAL else 8.dp),
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                        ) {
+                            OfflineBanner()
                         }
                         SnackbarHost(
                             snackbars,
@@ -330,6 +389,26 @@ private fun MovoApp(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun OfflineBanner() {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 4.dp,
+        shadowElevation = 2.dp,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Icons.Default.CloudOff, contentDescription = null, modifier = Modifier.size(16.dp))
+            Text(stringResource(R.string.offline_banner), style = MaterialTheme.typography.labelMedium)
         }
     }
 }

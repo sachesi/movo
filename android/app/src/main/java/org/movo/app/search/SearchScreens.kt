@@ -81,6 +81,7 @@ import org.movo.app.catalog.PathHeader
 import org.movo.app.core.AppState
 import org.movo.app.core.MovoViewModel
 import org.movo.app.core.SearchFilter
+import org.movo.app.core.Tab
 import org.movo.app.ui.AdaptiveModal
 import org.movo.app.ui.ChoiceRow
 import org.movo.app.ui.MovoChoiceChip
@@ -141,6 +142,7 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
                     open = { url -> model.openDetails(url, url) },
                     emptyTitle = stringResource(R.string.collection_empty),
                     emptyIcon = Icons.Default.CollectionsBookmark,
+                    reselectTab = Tab.Search,
                     loadMore = { model.loadPath(append = true) },
                 )
             }
@@ -248,6 +250,7 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
                 emptyTitle = searchEmptyTitle(state.query),
                 emptyHint = searchEmptyHint(state.query),
                 emptyIcon = searchEmptyIcon(state.query),
+                reselectTab = Tab.Search,
                 loadMore = { model.search(state.query, true) },
             )
         }

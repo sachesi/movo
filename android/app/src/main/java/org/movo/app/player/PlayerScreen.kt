@@ -53,6 +53,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -65,6 +66,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -81,6 +83,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -93,6 +96,7 @@ import org.movo.app.core.Season
 import org.movo.app.core.StreamBundle
 import org.movo.app.settings.AppSettings
 import org.movo.app.settings.VideoFit
+import org.movo.app.settings.label
 import org.movo.app.ui.LocalFold
 import org.movo.app.ui.LocalReducedMotion
 import org.movo.app.ui.TV_OVERSCAN_HORIZONTAL
@@ -108,7 +112,6 @@ internal const val TV_TIMELINE_MAX_SEEK_SECONDS = 20 * 60
 private const val PHONE_CONTROLS_TIMEOUT_MS = 3_500L
 private const val SYNC_ERROR_VISIBLE_MS = 6_000L
 private const val TV_CONTROLS_TIMEOUT_MS = 5_000L
-private const val BUTTON_VIDEO_ZOOM = 1.5f
 private const val WATCHED_FRACTION = 0.9f
 
 /** What the player asks of the rest of the app. */
@@ -144,6 +147,7 @@ fun PlayerScreen(
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
+    val haptics = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val playerFocusRequester = remember { FocusRequester() }
     val contentKey = Triple(bundle.id, bundle.season, bundle.episode)
@@ -216,9 +220,13 @@ fun PlayerScreen(
                     if (state == Player.STATE_ENDED) {
                         active.completed = true
                         ui.controlsVisible = true
-                        if (latestAutoNext) latestActions.nextEpisode(true)
+                        if (latestAutoNext && !active.upNextDismissed) latestActions.nextEpisode(true)
                         else latestActions.playbackCompleted()
                     }
+                }
+
+                override fun onTracksChanged(tracks: Tracks) {
+                    latestContent.audioTracks = extractAudioTracks(tracks)
                 }
 
                 override fun onIsPlayingChanged(playing: Boolean) {
@@ -376,9 +384,6 @@ fun PlayerScreen(
         }
         ui.controlsVisible = false
     }
-    LaunchedEffect(ui.controlsVisible, isTv) {
-        if (isTv && !ui.controlsVisible) runCatching { playerFocusRequester.requestFocus() }
-    }
     LaunchedEffect(ui.seekFeedback) {
         if (ui.seekFeedback != null) {
             delay(700)
@@ -389,6 +394,12 @@ fun PlayerScreen(
         if (ui.gestureFeedback != null) {
             delay(800)
             ui.gestureFeedback = null
+        }
+    }
+    LaunchedEffect(ui.statusMessageRes) {
+        if (ui.statusMessageRes != null) {
+            delay(1_400)
+            ui.statusMessageRes = null
         }
     }
 
@@ -426,9 +437,33 @@ fun PlayerScreen(
         }
     }
 
+    val effectiveVideoFit = ui.videoFitOverride ?: settings.videoFit
+    val upNextTitle = remember(seasons, bundle.season, bundle.episode) {
+        nextEpisodeLabel(seasons, bundle.season, bundle.episode)
+    }
+
+    val pip = remember(activity, isTv, settings.pictureInPicture) {
+        activity?.takeIf { !isTv && settings.pictureInPicture }?.let(::pictureInPicture)
+    }
+    var inPip by remember(pip) { mutableStateOf(pip?.active == true) }
+    val showUpNext = !inPip && !ui.controlsLocked && content.playbackError == null &&
+        upNextTitle != null &&
+        shouldShowUpNext(
+            positionMs = content.positionMs,
+            durationMs = content.durationMs,
+            completed = content.completed,
+            hasNextEpisode = hasNextEpisode,
+            dismissed = content.upNextDismissed,
+        )
+
+    LaunchedEffect(ui.controlsVisible, showUpNext, isTv) {
+        if (isTv && !ui.controlsVisible && !showUpNext) runCatching { playerFocusRequester.requestFocus() }
+    }
+
     BackHandler {
         when {
             ui.controlsLocked -> ui.controlsVisible = true
+            showUpNext && !content.completed -> content.upNextDismissed = true
             isTv && ui.controlsVisible && ui.isPlaying -> ui.controlsVisible = false
             else -> exitPlayer()
         }
@@ -479,10 +514,6 @@ fun PlayerScreen(
         }
     }
 
-    val pip = remember(activity, isTv, settings.pictureInPicture) {
-        activity?.takeIf { !isTv && settings.pictureInPicture }?.let(::pictureInPicture)
-    }
-    var inPip by remember(pip) { mutableStateOf(pip?.active == true) }
     val videoBounds = remember { mutableStateOf<Rect?>(null) }
     val autoEnter = wantsPictureInPicture(content.playWhenReady, content.completed, content.playbackError != null)
     val latestAutoEnter by rememberUpdatedState(autoEnter)
@@ -561,6 +592,7 @@ fun PlayerScreen(
                     onTap = { ui.controlsVisible = !ui.controlsVisible },
                     onDoubleTap = { offset ->
                         if (ui.controlsLocked) return@detectTapGestures
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         latestSeekBy(if (offset.x < size.width / 2) -settings.seekSeconds else settings.seekSeconds)
                     },
                 )
@@ -661,10 +693,14 @@ fun PlayerScreen(
             update = {
                 it.player = player
                 it.keepScreenOn = content.playWhenReady && !content.completed
-                it.resizeMode = when (settings.videoFit) {
+                it.resizeMode = when (effectiveVideoFit) {
                     VideoFit.Contain -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                     VideoFit.Cover -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     VideoFit.Fill -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                }
+                if (it.tag != settings.subtitleSize) {
+                    applySubtitleStyle(it.subtitleView, settings.subtitleSize)
+                    it.tag = settings.subtitleSize
                 }
             },
             modifier = Modifier
@@ -709,7 +745,10 @@ fun PlayerScreen(
                 subtitleLine = if (isTv && episodeTitle != null && episodeTitle != title) title else null,
                 isTv = isTv,
                 controlsLocked = ui.controlsLocked,
-                onToggleLock = { ui.controlsLocked = !ui.controlsLocked },
+                onToggleLock = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    ui.controlsLocked = !ui.controlsLocked
+                },
                 onExit = ::exitPlayer,
                 modifier = overlayInsets,
             )
@@ -775,6 +814,41 @@ fun PlayerScreen(
             )
         }
 
+        ui.statusMessageRes?.let { statusRes ->
+            Text(
+                text = stringResource(statusRes),
+                color = Color.White,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 64.dp)
+                    .background(Color.Black.copy(alpha = 0.68f), RoundedCornerShape(20.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showUpNext,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .then(overlayInsets)
+                .padding(end = 16.dp, bottom = if (overlay) 124.dp else 20.dp),
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            val remainingSeconds = if (content.completed) 0
+            else ((content.durationMs - content.positionMs).coerceAtLeast(0L) / 1000L).toInt()
+            UpNextCard(
+                nextTitle = upNextTitle.orEmpty(),
+                remainingSeconds = remainingSeconds,
+                autoNext = settings.autoNext,
+                isTv = isTv,
+                takeInitialFocus = !overlay,
+                onPlayNow = ::nextEpisode,
+                onDismiss = { content.upNextDismissed = true },
+            )
+        }
+
         // Touch devices get Play/Pause + ±seek buttons; TV keeps one Play/Pause control in ControlBar.
         if (!isTv) {
             PlayerTouchCenterControls(
@@ -819,7 +893,9 @@ fun PlayerScreen(
                     bundle = bundle,
                     stream = content.stream,
                     subtitle = content.subtitle,
+                    audioTracks = content.audioTracks,
                     playbackSpeed = ui.playbackSpeed,
+                    videoFit = effectiveVideoFit,
                     isPlaying = ui.isPlaying,
                     completed = content.completed,
                     onTogglePlay = ::togglePlayback,
@@ -829,11 +905,19 @@ fun PlayerScreen(
                         actions.qualityChanged(it.quality, true)
                     },
                     onSelectSubtitle = { content.subtitle = it; ui.subtitleLanguage = it?.language ?: SUBTITLES_OFF },
+                    onSelectAudioTrack = { applyAudioTrackSelection(player, it) },
                     onSelectSpeed = { ui.playbackSpeed = it },
                     zoomed = ui.videoScale > 1f,
-                    onToggleZoom = {
-                        ui.videoScale = if (ui.videoScale > 1f) 1f else BUTTON_VIDEO_ZOOM
-                        ui.videoOffset = Offset.Zero
+                    onCycleVideoFit = {
+                        if (ui.videoScale > 1f) {
+                            ui.videoScale = 1f
+                            ui.videoOffset = Offset.Zero
+                            ui.statusMessageRes = R.string.fit_video
+                        } else {
+                            val nextFit = nextVideoFit(effectiveVideoFit)
+                            ui.videoFitOverride = nextFit
+                            ui.statusMessageRes = nextFit.label
+                        }
                     },
                     isTv = isTv,
                     previousEpisode = ::previousEpisode,

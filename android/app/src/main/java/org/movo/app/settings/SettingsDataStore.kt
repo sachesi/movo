@@ -26,6 +26,11 @@ import java.io.IOException
 enum class LayoutMode { Auto, Phone, Tv }
 enum class ThemePref { System, Light, Dark }
 enum class VideoFit { Contain, Cover, Fill }
+enum class SubtitleSize(val label: Int, val fraction: Float) {
+    Small(R.string.subtitle_size_small, 0.044f),
+    Normal(R.string.subtitle_size_normal, 0.0533f),
+    Large(R.string.subtitle_size_large, 0.068f),
+}
 
 /**
  * How the player resolves a stream's quality.
@@ -61,6 +66,7 @@ internal object Keys {
     val SEEK_SECONDS = intPreferencesKey("seek_seconds")
     val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
     val VIDEO_FIT = stringPreferencesKey("video_fit")
+    val SUBTITLE_SIZE = stringPreferencesKey("subtitle_size")
     val SHOW_BUFFER = booleanPreferencesKey("show_buffer")
     val SHOW_END_TIME = booleanPreferencesKey("show_end_time")
     val BUFFER_SECONDS = intPreferencesKey("buffer_seconds")
@@ -85,6 +91,7 @@ data class AppSettings(
     val seekSeconds: Int = 10,
     val playbackSpeed: Float = 1f,
     val videoFit: VideoFit = VideoFit.Contain,
+    val subtitleSize: SubtitleSize = SubtitleSize.Normal,
     val showBuffer: Boolean = true,
     val showEndTime: Boolean = true,
     val bufferSeconds: Int = 0,
@@ -119,6 +126,7 @@ val Context.settings: Flow<AppSettings>
                 seekSeconds = prefs[Keys.SEEK_SECONDS] ?: 10,
                 playbackSpeed = prefs[Keys.PLAYBACK_SPEED] ?: 1f,
                 videoFit = safeValueOf(prefs[Keys.VIDEO_FIT], VideoFit.Contain),
+                subtitleSize = safeValueOf(prefs[Keys.SUBTITLE_SIZE], SubtitleSize.Normal),
                 showBuffer = prefs[Keys.SHOW_BUFFER] ?: true,
                 showEndTime = prefs[Keys.SHOW_END_TIME] ?: true,
                 bufferSeconds = prefs[Keys.BUFFER_SECONDS] ?: 0,

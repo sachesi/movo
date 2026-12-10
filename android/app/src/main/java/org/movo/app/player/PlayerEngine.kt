@@ -1,6 +1,8 @@
 package org.movo.app.player
 
 import android.content.Context
+import android.graphics.Color as AndroidColor
+import android.graphics.Typeface
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -8,6 +10,8 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -15,9 +19,21 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.SubtitleView
 import org.movo.app.core.StreamBundle
 import org.movo.app.core.SubtitleTrack
+import org.movo.app.settings.SubtitleSize
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
+
+internal data class AudioTrackOption(
+    val id: String,
+    val label: String,
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val selected: Boolean,
+)
 
 private val sessionCounter = AtomicLong()
 private const val HTTP_CONNECT_TIMEOUT_MS = 15_000
@@ -156,4 +172,56 @@ internal fun applySubtitleSelection(player: ExoPlayer, subtitle: SubtitleTrack?)
         builder.setPreferredTextLanguage(lang)
     }
     player.trackSelectionParameters = builder.build()
+}
+
+internal fun extractAudioTracks(tracks: Tracks): List<AudioTrackOption> {
+    val result = ArrayList<AudioTrackOption>()
+    tracks.groups.forEachIndexed { groupIndex, group ->
+        if (group.type != C.TRACK_TYPE_AUDIO) return@forEachIndexed
+        for (trackIndex in 0 until group.length) {
+            if (!group.isTrackSupported(trackIndex)) continue
+            val format = group.getTrackFormat(trackIndex)
+            val langName = format.language?.takeIf { it.isNotBlank() && it != C.LANGUAGE_UNDETERMINED }
+                ?.let { Locale.forLanguageTag(it).displayLanguage.replaceFirstChar(Char::titlecase) }
+            val label = listOfNotNull(
+                format.label?.takeIf { it.isNotBlank() },
+                langName?.takeIf { it != format.label },
+            ).joinToString(" · ").ifBlank { "Track ${result.size + 1}" }
+            result += AudioTrackOption(
+                id = "$groupIndex:$trackIndex",
+                label = label,
+                groupIndex = groupIndex,
+                trackIndex = trackIndex,
+                selected = group.isTrackSelected(trackIndex),
+            )
+        }
+    }
+    return result
+}
+
+internal fun applyAudioTrackSelection(player: ExoPlayer, option: AudioTrackOption) {
+    val group = player.currentTracks.groups.getOrNull(option.groupIndex) ?: return
+    val override = TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex)
+    player.trackSelectionParameters = player.trackSelectionParameters
+        .buildUpon()
+        .setOverrideForType(override)
+        .build()
+}
+
+/** High-contrast subtitle styling readable over bright scenes on phones, tablets and TVs. */
+internal fun applySubtitleStyle(view: SubtitleView?, size: SubtitleSize) {
+    if (view == null) return
+    view.setApplyEmbeddedStyles(false)
+    view.setApplyEmbeddedFontSizes(false)
+    view.setStyle(
+        CaptionStyleCompat(
+            AndroidColor.WHITE,
+            AndroidColor.argb(184, 0, 0, 0),
+            AndroidColor.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+            AndroidColor.BLACK,
+            Typeface.SANS_SERIF,
+        ),
+    )
+    view.setFractionalTextSize(size.fraction)
 }

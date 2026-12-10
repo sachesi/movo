@@ -63,10 +63,12 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -93,6 +95,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.SelectableChipScale
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import org.movo.app.R
 import org.movo.app.core.AppState
 import org.movo.app.core.CatalogCategory
@@ -103,12 +106,16 @@ import org.movo.app.core.HomeSection
 import org.movo.app.core.MediaItem
 import org.movo.app.core.MovoViewModel
 import org.movo.app.core.ProgressSnapshot
+import org.movo.app.core.Tab
 import org.movo.app.core.extractMediaId
 import org.movo.app.player.formatTime
 import org.movo.app.ui.CollectionGridSkeleton
 import org.movo.app.ui.Empty
+import org.movo.app.ui.LocalReducedMotion
 import org.movo.app.ui.MediaGridSkeleton
 import org.movo.app.ui.MovoChoiceChip
+import org.movo.app.ui.ScrollToTopButton
+import org.movo.app.ui.ScrollToTopOnReselect
 import org.movo.app.ui.TV_OVERSCAN_HORIZONTAL
 import org.movo.app.ui.TV_OVERSCAN_VERTICAL
 import org.movo.app.ui.TvCard
@@ -170,6 +177,7 @@ internal fun CatalogScreen(
             emptyTitle = stringResource(R.string.catalog_empty),
             emptyHint = stringResource(R.string.catalog_empty_hint),
             emptyIcon = Icons.Default.GridView,
+            reselectTab = Tab.Catalog,
             header = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     CatalogModeHeader(
@@ -221,6 +229,8 @@ private fun TvCatalogSurface(state: AppState, model: MovoViewModel) {
                     sections = state.homeSections,
                     focusedUrl = state.focusedUrl,
                     topPadding = 10.dp,
+                    history = state.history.filter { !it.watched }.take(10),
+                    historyProgress = state.historyProgress,
                 ) { url, key ->
                     model.openDetails(url, key)
                 }
@@ -355,8 +365,14 @@ private fun PhoneHomeFeed(
     open: (String) -> Unit,
 ) {
     val shown = sections.filter { it.items.isNotEmpty() }
+    val listState = rememberLazyListState()
+    val reducedMotion = LocalReducedMotion.current
+    ScrollToTopOnReselect(Tab.Catalog) {
+        if (reducedMotion) listState.scrollToItem(0) else listState.animateScrollToItem(0)
+    }
     LazyColumn(
         Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
@@ -411,63 +427,14 @@ private fun ContinueWatchingCard(
     progress: ProgressSnapshot?,
     onClick: () -> Unit,
 ) {
+    val shape = MaterialTheme.shapes.medium
     Card(
         onClick = onClick,
         modifier = Modifier.width(148.dp),
-        shape = MaterialTheme.shapes.medium,
+        shape = shape,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
-            val tile = placeholderTile()
-            AsyncImage(
-                model = entry.posterUrl,
-                contentDescription = null,
-                placeholder = tile,
-                error = tile,
-                fallback = tile,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
-            if (progress != null && progress.positionMs > 0L) {
-                Surface(
-                    modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
-                    color = Color.Black.copy(alpha = 0.72f),
-                    contentColor = Color.White,
-                    shape = RoundedCornerShape(6.dp),
-                ) {
-                    Text(
-                        stringResource(R.string.resume_at, formatTime(progress.positionMs)),
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-                if (progress.fraction > 0f) {
-                    LinearProgressIndicator(
-                        progress = { progress.fraction },
-                        modifier = Modifier.fillMaxWidth().height(3.dp).align(Alignment.BottomCenter),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color.White.copy(alpha = 0.25f),
-                    )
-                }
-            }
-        }
-        Column(Modifier.padding(8.dp)) {
-            Text(
-                entry.title.ifEmpty { stringResource(R.string.unknown) },
-                minLines = 2,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                entry.info.orEmpty(),
-                minLines = 1,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        ContinueWatchingCardContent(entry, progress, isTv = false, shape = shape)
     }
 }
 
@@ -476,10 +443,25 @@ internal fun TvHomeScreen(
     sections: List<HomeSection>,
     focusedUrl: String? = null,
     topPadding: androidx.compose.ui.unit.Dp = TV_OVERSCAN_VERTICAL,
+    history: List<HistoryEntry> = emptyList(),
+    historyProgress: Map<Long, ProgressSnapshot> = emptyMap(),
     open: (String, String) -> Unit,
 ) {
     val shown = sections.filter { it.items.isNotEmpty() }
-    val (railIndex, cardIndex) = remember(shown, focusedUrl) { homeStartPosition(shown, focusedUrl) }
+    val hasContinue = history.isNotEmpty()
+    val (railIndex, cardIndex) = remember(shown, focusedUrl, hasContinue) {
+        when {
+            focusedUrl == null -> 0 to 0
+            hasContinue && focusedUrl.startsWith("continue:") -> {
+                val url = focusedUrl.removePrefix("continue:")
+                0 to history.indexOfFirst { it.url == url }.coerceAtLeast(0)
+            }
+            else -> {
+                val (rail, card) = homeStartPosition(shown, focusedUrl)
+                (rail + if (hasContinue) 1 else 0) to card
+            }
+        }
+    }
     TvFocusPivot {
         LazyColumn(
             Modifier.fillMaxSize().testTag("tv-home-list").focusRestorer().focusGroup(),
@@ -492,7 +474,38 @@ internal fun TvHomeScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
+            if (hasContinue) {
+                item("continue") {
+                    Column(
+                        Modifier.testTag("tv-home-rail-continue"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.home_continue),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.sectionHeading(),
+                        )
+                        LazyRow(
+                            state = rememberLazyListState(initialFirstVisibleItemIndex = if (railIndex == 0) cardIndex else 0),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.focusRestorer().focusGroup(),
+                        ) {
+                            items(history, key = { it.id }) { entry ->
+                                val key = "continue:${entry.url}"
+                                TvContinueWatchingCard(
+                                    entry = entry,
+                                    progress = extractMediaId(entry.url)?.let { historyProgress[it] },
+                                    focusKey = key,
+                                    onClick = { open(entry.url, key) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             shown.forEachIndexed { index, section ->
+                val listIndex = index + if (hasContinue) 1 else 0
                 item(section.id) {
                     Column(
                         Modifier.testTag("tv-home-rail-${section.id}"),
@@ -505,7 +518,7 @@ internal fun TvHomeScreen(
                             modifier = Modifier.sectionHeading(),
                         )
                         LazyRow(
-                            state = rememberLazyListState(initialFirstVisibleItemIndex = if (index == railIndex) cardIndex else 0),
+                            state = rememberLazyListState(initialFirstVisibleItemIndex = if (listIndex == railIndex) cardIndex else 0),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.focusRestorer().focusGroup(),
                         ) {
@@ -520,6 +533,81 @@ internal fun TvHomeScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TvContinueWatchingCard(
+    entry: HistoryEntry,
+    progress: ProgressSnapshot?,
+    focusKey: String,
+    onClick: () -> Unit,
+) {
+    val shape = MaterialTheme.shapes.medium
+    Box(Modifier.width(156.dp)) {
+        TvCard(onClick = onClick, modifier = Modifier.fillMaxWidth().tvFocusMemory(focusKey)) {
+            ContinueWatchingCardContent(entry, progress, isTv = true, shape = shape)
+        }
+    }
+}
+
+@Composable
+private fun ContinueWatchingCardContent(
+    entry: HistoryEntry,
+    progress: ProgressSnapshot?,
+    isTv: Boolean,
+    shape: Shape,
+) {
+    Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(shape)) {
+        val tile = placeholderTile()
+        AsyncImage(
+            model = entry.posterUrl,
+            contentDescription = null,
+            placeholder = tile,
+            error = tile,
+            fallback = tile,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+        )
+        if (progress != null && progress.positionMs > 0L) {
+            Surface(
+                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
+                color = if (isTv) Color(0xFF141820) else Color.Black.copy(alpha = 0.72f),
+                contentColor = Color.White,
+                shape = RoundedCornerShape(6.dp),
+            ) {
+                Text(
+                    stringResource(R.string.resume_at, formatTime(progress.positionMs)),
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            if (progress.fraction > 0f) {
+                LinearProgressIndicator(
+                    progress = { progress.fraction },
+                    modifier = Modifier.fillMaxWidth().height(3.dp).align(Alignment.BottomCenter),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = if (isTv) Color(0xFF2B313D) else Color.White.copy(alpha = 0.25f),
+                )
+            }
+        }
+    }
+    Column(Modifier.padding(if (isTv) 10.dp else 8.dp)) {
+        Text(
+            entry.title.ifEmpty { stringResource(R.string.unknown) },
+            minLines = 2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            style = if (isTv) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            entry.info.orEmpty(),
+            minLines = 1,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -579,6 +667,7 @@ internal fun CollectionsScreen(state: AppState, isTv: Boolean, model: MovoViewMo
                     open = { url -> model.openDetails(url, url) },
                     emptyTitle = stringResource(R.string.collection_empty),
                     emptyIcon = Icons.Default.CollectionsBookmark,
+                    reselectTab = Tab.Collections,
                     loadMore = { model.loadPath(append = true) },
                 )
             }
@@ -595,38 +684,57 @@ internal fun CollectionsScreen(state: AppState, isTv: Boolean, model: MovoViewMo
         state.collections.indexOfFirst { it.url == state.focusedUrl }.coerceAtLeast(0)
     }
     val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = initialIndex)
+    val reducedMotion = LocalReducedMotion.current
+    val scope = rememberCoroutineScope()
+    ScrollToTopOnReselect(Tab.Collections) {
+        if (reducedMotion) gridState.scrollToItem(0) else gridState.animateScrollToItem(0)
+    }
     if (state.hasMoreCollections) {
         LoadMoreOnScroll(gridState, state.collections.size, state.collections.first().url, state.loading) {
             model.loadCollections(true)
         }
     }
-    LazyVerticalGrid(
-        state = gridState,
-        columns = GridCells.Adaptive(220.dp),
-        contentPadding = if (isTv) PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL) else PaddingValues(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = if (isTv) Modifier.focusRestorer().focusGroup() else Modifier.focusGroup(),
-    ) {
-        items(state.collections, key = { it.url }) { collection ->
-            val modifier = if (isTv) Modifier.tvFocusMemory(collection.url) else Modifier
-            if (isTv) {
-                TvCard(onClick = { model.openCollection(collection) }, modifier = modifier) {
-                    CollectionCardContent(collection)
+    val showScrollTop by remember(gridState, isTv) {
+        derivedStateOf { !isTv && gridState.firstVisibleItemIndex >= 6 }
+    }
+    Box(Modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(220.dp),
+            contentPadding = if (isTv) PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL) else PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = if (isTv) Modifier.focusRestorer().focusGroup() else Modifier.focusGroup(),
+        ) {
+            items(state.collections, key = { it.url }) { collection ->
+                val modifier = if (isTv) Modifier.tvFocusMemory(collection.url) else Modifier
+                if (isTv) {
+                    TvCard(onClick = { model.openCollection(collection) }, modifier = modifier) {
+                        CollectionCardContent(collection)
+                    }
+                } else {
+                    Card(onClick = { model.openCollection(collection) }, modifier = modifier) {
+                        CollectionCardContent(collection)
+                    }
                 }
-            } else {
-                Card(onClick = { model.openCollection(collection) }, modifier = modifier) {
-                    CollectionCardContent(collection)
+            }
+            if (state.loading && state.collections.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+                    }
                 }
             }
         }
-        if (state.loading && state.collections.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+        ScrollToTopButton(
+            visible = showScrollTop,
+            onClick = {
+                scope.launch {
+                    if (reducedMotion) gridState.scrollToItem(0) else gridState.animateScrollToItem(0)
                 }
-            }
-        }
+            },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+        )
     }
 }
 
@@ -682,6 +790,7 @@ internal fun MediaGrid(
     emptyIcon: ImageVector = Icons.Default.Inbox,
     entryFocusRequester: FocusRequester? = null,
     hasMore: Boolean = true,
+    reselectTab: Tab? = null,
     header: (@Composable () -> Unit)? = null,
     loadMore: (() -> Unit)? = null,
 ) {
@@ -697,43 +806,62 @@ internal fun MediaGrid(
     }
     val initialIndex = remember(items, focusedUrl) { items.indexOfFirst { it.url == focusedUrl }.coerceAtLeast(0) }
     val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = initialIndex)
+    val reducedMotion = LocalReducedMotion.current
+    val scope = rememberCoroutineScope()
+    ScrollToTopOnReselect(reselectTab) {
+        if (reducedMotion) gridState.scrollToItem(0) else gridState.animateScrollToItem(0)
+    }
     if (loadMore != null && hasMore) {
         LoadMoreOnScroll(gridState, items.size, items.first().url, loading, loadMore)
     }
-    TvFocusPivot {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Adaptive(if (isTv) 156.dp else 112.dp),
-            contentPadding = if (isTv) {
-                PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL)
-            } else {
-                PaddingValues(12.dp)
-            },
-            horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 10.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isTv) 20.dp else 14.dp),
-            modifier = if (isTv) {
-                Modifier
-                    .then(entryFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-                    .focusRestorer(entryFocusRequester ?: FocusRequester.Default)
-                    .focusGroup()
-            } else {
-                Modifier.focusGroup()
-            },
-        ) {
-            if (header != null) {
-                item(key = "grid-header", span = { GridItemSpan(maxLineSpan) }) { header() }
-            }
-            items(items, key = { it.url }) { item ->
-                MediaCard(item, isTv) { open(item.url) }
-            }
-            if (loading && items.isNotEmpty()) {
-                item(key = "grid-footer-loading", span = { GridItemSpan(maxLineSpan) }) {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+    val showScrollTop by remember(gridState, isTv) {
+        derivedStateOf { !isTv && gridState.firstVisibleItemIndex >= 6 }
+    }
+    Box(Modifier.fillMaxSize()) {
+        TvFocusPivot {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Adaptive(if (isTv) 156.dp else 112.dp),
+                contentPadding = if (isTv) {
+                    PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL)
+                } else {
+                    PaddingValues(12.dp)
+                },
+                horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isTv) 20.dp else 14.dp),
+                modifier = if (isTv) {
+                    Modifier
+                        .then(entryFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
+                        .focusRestorer(entryFocusRequester ?: FocusRequester.Default)
+                        .focusGroup()
+                } else {
+                    Modifier.focusGroup()
+                },
+            ) {
+                if (header != null) {
+                    item(key = "grid-header", span = { GridItemSpan(maxLineSpan) }) { header() }
+                }
+                items(items, key = { it.url }) { item ->
+                    MediaCard(item, isTv) { open(item.url) }
+                }
+                if (loading && items.isNotEmpty()) {
+                    item(key = "grid-footer-loading", span = { GridItemSpan(maxLineSpan) }) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+                        }
                     }
                 }
             }
         }
+        ScrollToTopButton(
+            visible = showScrollTop,
+            onClick = {
+                scope.launch {
+                    if (reducedMotion) gridState.scrollToItem(0) else gridState.animateScrollToItem(0)
+                }
+            },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+        )
     }
 }
 
