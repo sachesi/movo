@@ -2,6 +2,15 @@ use super::models::{CatalogCategory, MediaItem};
 use super::session::RezkaSession;
 use scraper::{Html, Selector};
 
+pub(super) fn resolve_item_posters(session: &RezkaSession, items: &mut [MediaItem]) {
+    for item in items {
+        item.poster_url = item
+            .poster_url
+            .take()
+            .map(|value| session.resolve_media_url(&value));
+    }
+}
+
 pub async fn fetch_catalog(
     session: &RezkaSession,
     category: CatalogCategory,
@@ -28,7 +37,8 @@ pub async fn fetch_catalog(
     }
 
     let html_content = session.get_html(&url_path).await?;
-    let items = parse_catalog_html(&html_content);
+    let mut items = parse_catalog_html(&html_content);
+    resolve_item_posters(session, &mut items);
     Ok(items)
 }
 

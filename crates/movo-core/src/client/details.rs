@@ -38,10 +38,12 @@ pub use schedule::{labelled_position, mark_scheduled, schedule_item_for};
 pub async fn fetch_details(session: &RezkaSession, url: &str) -> Result<MediaDetails, String> {
     let html_content = session.get_html(url).await?;
     let mut details = parse_details_html(&html_content, url)?;
-    details.poster_url = details.poster_url.map(|value| session.resolve_url(&value));
+    details.poster_url = details
+        .poster_url
+        .map(|value| session.resolve_media_url(&value));
     details.poster_hq_url = details
         .poster_hq_url
-        .map(|value| session.resolve_url(&value));
+        .map(|value| session.resolve_media_url(&value));
     for person in details
         .directors_details
         .iter_mut()
@@ -50,8 +52,9 @@ pub async fn fetch_details(session: &RezkaSession, url: &str) -> Result<MediaDet
         person.photo_url = person
             .photo_url
             .take()
-            .map(|value| session.resolve_url(&value));
+            .map(|value| session.resolve_media_url(&value));
     }
+    catalog::resolve_item_posters(session, &mut details.related);
 
     // If it's a TV series, fetch seasons and episodes for the first translator
     if details.media_type == MediaType::TVSeries && !details.translators.is_empty() {
@@ -221,27 +224,21 @@ pub fn parse_details_html(html: &str, url: &str) -> Result<MediaDetails, String>
                 duration = Some(val_cell.text().collect::<String>().trim().to_string());
             } else if key.contains("рейтинг") {
                 let text = val_cell.text().collect::<String>();
-                if text.contains("IMDb") {
-                    if let Some(pos) = text.find("IMDb:") {
-                        let part = &text[pos + 5..];
-                        let score_str: String = part
-                            .chars()
-                            .skip_while(|c| !c.is_ascii_digit())
-                            .take_while(|c| c.is_ascii_digit() || *c == '.')
-                            .collect();
-                        rating_imdb = score_str.parse::<f32>().ok();
-                    }
+                if let Some((_, part)) = text.split_once("IMDb:") {
+                    let score_str: String = part
+                        .chars()
+                        .skip_while(|c| !c.is_ascii_digit())
+                        .take_while(|c| c.is_ascii_digit() || *c == '.')
+                        .collect();
+                    rating_imdb = score_str.parse::<f32>().ok();
                 }
-                if text.contains("Кинопоиск") {
-                    if let Some(pos) = text.find("Кинопоиск:") {
-                        let part = &text[pos + 10..];
-                        let score_str: String = part
-                            .chars()
-                            .skip_while(|c| !c.is_ascii_digit())
-                            .take_while(|c| c.is_ascii_digit() || *c == '.')
-                            .collect();
-                        rating_kp = score_str.parse::<f32>().ok();
-                    }
+                if let Some((_, part)) = text.split_once("Кинопоиск:") {
+                    let score_str: String = part
+                        .chars()
+                        .skip_while(|c| !c.is_ascii_digit())
+                        .take_while(|c| c.is_ascii_digit() || *c == '.')
+                        .collect();
+                    rating_kp = score_str.parse::<f32>().ok();
                 }
                 ratings = val_cell
                     .select(&Selector::parse("span").unwrap())

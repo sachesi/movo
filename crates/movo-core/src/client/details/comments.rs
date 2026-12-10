@@ -30,7 +30,7 @@ pub async fn fetch_comments(
         comment.avatar_url = comment
             .avatar_url
             .take()
-            .map(|value| session.resolve_url(&value));
+            .map(|value| session.resolve_media_url(&value));
     }
     Ok(page)
 }

@@ -66,26 +66,38 @@ impl RezkaClient {
     }
 
     pub async fn remove_history_with_media(&self, id: &str) -> Result<i64, ClientError> {
-        self.ensure_signed_in()?;
         let user_id = self
             .user()
             .ok_or_else(|| "Authentication required".to_string())?
             .user_id;
-        let media_id = auth::fetch_history(&self.session)
-            .await?
-            .into_iter()
-            .find(|entry| entry.id == id)
-            .and_then(|entry| entry.media_id())
-            .ok_or_else(|| "History item was not found".to_string())?;
-        auth::remove_history(&self.session, id).await?;
-        // Best-effort: the caller re-reads the list right after, and the provider
-        // needs a moment to drop the row. A slow confirmation is not a failed
-        // removal, and reporting one would leave the local copy behind.
-        let _ = self.wait_for_history_absence(id).await;
+        let media_id = self.remove_history_remote(id, None).await?;
         blocking("Removing the history item", move || {
             WatchHistory::remove_media_for(&user_id, media_id)
         })
         .await??;
+        Ok(media_id)
+    }
+
+    /// Removes a history entry on the server without touching desktop local
+    /// `watch_history.json`. Skips the pre-fetch lookup when the caller
+    /// already passes `known_media_id`.
+    pub async fn remove_history_remote(
+        &self,
+        id: &str,
+        known_media_id: Option<i64>,
+    ) -> Result<i64, ClientError> {
+        self.ensure_signed_in()?;
+        let media_id = match known_media_id.filter(|&id| id > 0) {
+            Some(media_id) => media_id,
+            None => auth::fetch_history(&self.session)
+                .await?
+                .into_iter()
+                .find(|entry| entry.id == id)
+                .and_then(|entry| entry.media_id())
+                .ok_or_else(|| "History item was not found".to_string())?,
+        };
+        auth::remove_history(&self.session, id).await?;
+        let _ = self.wait_for_history_absence(id).await;
         Ok(media_id)
     }
 

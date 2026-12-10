@@ -14,14 +14,16 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use tokio::sync::{Notify, RwLock};
+use tokio::sync::Notify;
 
-static CLIENT: LazyLock<RwLock<RezkaClient>> = LazyLock::new(|| RwLock::new(RezkaClient::new()));
+static CLIENT: LazyLock<RezkaClient> = LazyLock::new(RezkaClient::new);
 
-/// Serializes account mutations against each other without shutting readers
-/// out. The mutations only need `&RezkaClient`; taking the write lock for them
-/// blocked every catalog, search and details request for as long as the
-/// mutation ran, and some of them poll the provider for several seconds.
+/// Serializes sign-in, restore and sign-out against each other without
+/// blocking catalog, search or details reads behind a slow restore.
+static AUTH: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+/// Serializes interactive account mutations against each other without
+/// blocking reads or background playback watch-sync polling.
 static MUTATIONS: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
 static RUNTIME: LazyLock<tokio::runtime::Runtime> =
     LazyLock::new(|| tokio::runtime::Runtime::new().expect("Android runtime"));
@@ -163,6 +165,8 @@ enum Command {
     History,
     RemoveHistory {
         id: String,
+        #[serde(default)]
+        media_id: Option<i64>,
     },
     SetHistoryWatched {
         id: String,
@@ -233,10 +237,11 @@ impl From<String> for Failure {
 
 impl From<ClientError> for Failure {
     fn from(error: ClientError) -> Self {
+        let session_rejected = error.kind == ErrorKind::Session;
         Self {
             message: error.message,
             kind: error.kind,
-            session_rejected: false,
+            session_rejected,
         }
     }
 }
@@ -319,16 +324,15 @@ async fn invoke_read(command: Command, client: &RezkaClient) -> Result<Value, Fa
             post_id,
             category_id,
             favorite,
-        } => {
+        } => Ok(json!(
             client
-                .set_favorite(&url, post_id, category_id, favorite)
-                .await?;
-            Ok(Value::Null)
-        }
-        Command::History => Ok(json!(client.sync_history().await?)),
-        Command::RemoveHistory { id } => {
-            Ok(json!({"media_id": client.remove_history_with_media(&id).await?}))
-        }
+                .set_favorite_details(&url, post_id, category_id, favorite)
+                .await?
+        )),
+        Command::History => Ok(json!({"entries": client.fetch_history().await?})),
+        Command::RemoveHistory { id, media_id } => Ok(json!({
+            "media_id": client.remove_history_remote(&id, media_id).await?
+        })),
         Command::SetHistoryWatched { id, watched } => {
             client.set_history_watched(&id, watched).await?;
             Ok(Value::Null)
@@ -377,17 +381,17 @@ fn wait(
 async fn run(command: Command) -> Result<Value, Failure> {
     match command {
         Command::Login { login, password } => {
-            let client = CLIENT.write().await;
-            client.check_stream_hosts();
-            let user = client.login(&login, &password).await?;
-            Ok(json!({"user": user, "secret": client.export_session()?}))
+            let _auth = AUTH.lock().await;
+            CLIENT.check_stream_hosts();
+            let user = CLIENT.login_session(&login, &password).await?;
+            Ok(json!({"user": user, "secret": CLIENT.export_session()?}))
         }
         Command::Restore { secret } => {
-            let client = CLIENT.write().await;
-            client.check_stream_hosts();
+            let _auth = AUTH.lock().await;
+            CLIENT.check_stream_hosts();
             // The reply carries whether the session was turned down, so the
             // app only throws the stored secret away when it is worthless.
-            client
+            CLIENT
                 .import_session(&secret)
                 .await
                 .map(|user| json!(user))
@@ -398,7 +402,8 @@ async fn run(command: Command) -> Result<Value, Failure> {
                 })
         }
         Command::Logout => {
-            CLIENT.write().await.logout().await?;
+            let _auth = AUTH.lock().await;
+            CLIENT.logout_session();
             Ok(Value::Null)
         }
         command @ (Command::SetFavorite { .. }
@@ -406,16 +411,11 @@ async fn run(command: Command) -> Result<Value, Failure> {
         | Command::SetHistoryWatched { .. }
         | Command::Rate { .. }
         | Command::LikeComment { .. }
-        | Command::ToggleScheduleWatched { .. }
-        | Command::SaveWatch { .. }) => {
+        | Command::ToggleScheduleWatched { .. }) => {
             let _mutation = MUTATIONS.lock().await;
-            let client = CLIENT.read().await;
-            invoke_read(command, &client).await
+            invoke_read(command, &CLIENT).await
         }
-        command => {
-            let client = CLIENT.read().await;
-            invoke_read(command, &client).await
-        }
+        command => invoke_read(command, &CLIENT).await,
     }
 }
 
@@ -502,21 +502,25 @@ pub extern "system" fn Java_org_movo_app_core_NativeBridge_invoke<'caller>(
 mod tests {
     use super::*;
 
-    /// An in-flight mutation holds the mutation lock and a read lock. Reads
-    /// must still get through: some mutations poll the provider for seconds.
+    /// An in-flight mutation or auth call must not block reads, while
+    /// interactive mutations stay serialized against each other.
     #[test]
     fn a_running_mutation_does_not_block_reads() {
         RUNTIME.block_on(async {
             let mutation = MUTATIONS.lock().await;
-            let held = CLIENT.read().await;
+            let auth = AUTH.lock().await;
 
-            let reader = tokio::time::timeout(Duration::from_millis(50), CLIENT.read()).await;
-            assert!(reader.is_ok());
+            let countries =
+                tokio::time::timeout(Duration::from_millis(50), run(Command::Countries)).await;
+            assert!(
+                countries.is_ok(),
+                "reads must not wait on auth or mutations"
+            );
 
             let second = tokio::time::timeout(Duration::from_millis(50), MUTATIONS.lock()).await;
             assert!(second.is_err(), "mutations must stay serialized");
 
-            drop(held);
+            drop(auth);
             drop(mutation);
         });
     }
@@ -532,11 +536,32 @@ mod tests {
     #[test]
     fn client_state_allows_parallel_readers() {
         RUNTIME.block_on(async {
-            let first = CLIENT.read().await;
-            let second = tokio::time::timeout(Duration::from_millis(50), CLIENT.read()).await;
+            let (first, second) = tokio::join!(run(Command::Countries), run(Command::Countries));
+            assert!(first.is_ok());
             assert!(second.is_ok());
-            drop(first);
         });
+    }
+
+    #[test]
+    fn session_errors_mark_the_failure_as_rejected() {
+        let failure = Failure::from(ClientError::new(
+            ErrorKind::Session,
+            "Authenticated session was rejected by the official provider",
+        ));
+        assert!(failure.session_rejected);
+        assert_eq!(failure.kind, ErrorKind::Session);
+
+        let network = Failure::from(ClientError::new(ErrorKind::Network, "dns error"));
+        assert!(!network.session_rejected);
+    }
+
+    #[test]
+    fn logout_succeeds_without_touching_desktop_storage() {
+        let outcome = invoke(Command::Logout, None);
+        assert!(
+            outcome.is_ok(),
+            "Android logout should never fail on desktop storage"
+        );
     }
 
     /// Runs `work` under `id` on a thread of its own and hands back the
@@ -597,22 +622,28 @@ mod tests {
         );
     }
 
-    /// What a sign-out waits for: every read to let go of the client.
+    /// Dropping a read drops its in-flight future cleanly instead of leaking it.
     #[test]
-    fn a_dropped_read_lets_go_of_the_client() {
-        let holding = async {
-            let _client = CLIENT.read().await;
+    fn a_dropped_read_releases_its_in_flight_future() {
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        struct DropGuard(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for DropGuard {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let flag = dropped.clone();
+        let holding = async move {
+            let _guard = DropGuard(flag);
             std::future::pending::<()>().await;
             Ok(Value::Null)
         };
 
         assert!(waited(holding, 9_003, Duration::from_millis(50)).is_some());
-        let write = RUNTIME.block_on(async {
-            tokio::time::timeout(Duration::from_secs(1), CLIENT.write())
-                .await
-                .is_ok()
-        });
-        assert!(write, "the dropped read still holds the client");
+        assert!(
+            dropped.load(std::sync::atomic::Ordering::SeqCst),
+            "the dropped read future was not dropped"
+        );
     }
 
     #[test]

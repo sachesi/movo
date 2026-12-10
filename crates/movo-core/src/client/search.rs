@@ -38,10 +38,14 @@ pub async fn home(session: &RezkaSession) -> Result<Vec<HomeSection>, ClientErro
     ]
     .into_iter()
     .filter_map(|(id, html)| match html {
-        Ok(html) => Some(HomeSection {
-            id: id.to_string(),
-            items: catalog::parse_catalog_html(&html),
-        }),
+        Ok(html) => {
+            let mut items = catalog::parse_catalog_html(&html);
+            catalog::resolve_item_posters(session, &mut items);
+            Some(HomeSection {
+                id: id.to_string(),
+                items,
+            })
+        }
         Err(error) => {
             log::warn!("Home section {id} failed: {error}");
             failure.get_or_insert(error);
@@ -130,7 +134,7 @@ pub async fn collections(session: &RezkaSession, page: usize) -> Result<Vec<Coll
         collection.image_url = collection
             .image_url
             .take()
-            .map(|value| session.resolve_url(&value));
+            .map(|value| session.resolve_media_url(&value));
     }
     Ok(collections)
 }
@@ -178,9 +182,9 @@ pub async fn path(
     path: &str,
     page: usize,
 ) -> Result<Vec<MediaItem>, String> {
-    Ok(catalog::parse_catalog_html(
-        &session.get_html(&paged_path(path, page)).await?,
-    ))
+    let mut items = catalog::parse_catalog_html(&session.get_html(&paged_path(path, page)).await?);
+    catalog::resolve_item_posters(session, &mut items);
+    Ok(items)
 }
 
 /// The page segment goes before any query string, the way the site's own
@@ -221,7 +225,8 @@ pub async fn search_full(
     };
 
     let html_content = session.get_html(&search_path).await?;
-    let items = catalog::parse_catalog_html(&html_content);
+    let mut items = catalog::parse_catalog_html(&html_content);
+    catalog::resolve_item_posters(session, &mut items);
     Ok(items)
 }
 fn urlencoding(s: &str) -> String {

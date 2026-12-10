@@ -5,7 +5,13 @@ use scraper::{Html, Selector};
 pub async fn fetch_actor(session: &RezkaSession, url: &str) -> Result<ActorDetails, String> {
     let html = session.get_html(url).await?;
     let mut actor = parse_actor_html(&html);
-    actor.photo_url = actor.photo_url.map(|value| session.resolve_url(&value));
+    actor.photo_url = actor
+        .photo_url
+        .map(|value| session.resolve_media_url(&value));
+    crate::client::catalog::resolve_item_posters(session, &mut actor.films);
+    for role in &mut actor.roles {
+        crate::client::catalog::resolve_item_posters(session, &mut role.films);
+    }
     Ok(actor)
 }
 

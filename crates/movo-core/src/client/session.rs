@@ -118,7 +118,6 @@ impl RezkaSession {
             .expect("Failed to build reqwest HTTP client");
 
         let pass_client = reqwest::Client::builder()
-            .cookie_provider(cookie_jar.clone())
             .default_headers(headers)
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
@@ -185,6 +184,24 @@ impl RezkaSession {
         }
     }
 
+    /// Resolves a poster, avatar, or cover URL and upgrades cleartext `http://`
+    /// to `https://` so release Android builds (which forbid cleartext traffic)
+    /// can load it. Local test hosts stay plain HTTP under test builds.
+    pub fn resolve_media_url(&self, value: &str) -> String {
+        let resolved = self.resolve_url(value);
+        #[cfg(any(test, feature = "test-provider"))]
+        if resolved.starts_with("http://127.0.0.1")
+            || resolved.starts_with("http://10.0.2.2")
+            || resolved.starts_with("http://localhost")
+        {
+            return resolved;
+        }
+        resolved
+            .strip_prefix("http://")
+            .map(|rest| format!("https://{rest}"))
+            .unwrap_or(resolved)
+    }
+
     pub fn user_agent(&self) -> &'static str {
         DEFAULT_USER_AGENT
     }
@@ -229,18 +246,6 @@ impl RezkaSession {
             let name = name.trim();
             name.contains("anubis") && !name.contains("verification") && !value.trim().is_empty()
         })
-    }
-
-    fn capture_host_cookies(&self, response: &reqwest::Response, request_url: &str) {
-        let Ok(url) = Url::parse(request_url) else {
-            return;
-        };
-        for header in response.headers().get_all(reqwest::header::SET_COOKIE) {
-            let Ok(cookie) = header.to_str() else {
-                continue;
-            };
-            self.cookie_jar.add_cookie_str(cookie, &url);
-        }
     }
 
     /// Solves the Anubis challenge embedded in `body` for `full_url` and stores
@@ -362,8 +367,9 @@ impl RezkaSession {
 
             match self.execute_get(&full_url).await {
                 Ok(html) => return Ok(html),
-                Err(e) => {
-                    last_err = Some(e);
+                Err(AttemptError::Fatal(error)) => return Err(error),
+                Err(AttemptError::Retryable(error)) => {
+                    last_err = Some(error);
                 }
             }
         }
@@ -392,14 +398,15 @@ impl RezkaSession {
             .map_err(|e| Self::transport_error("HTTP GET request failed", e))
     }
 
-    async fn execute_get(&self, full_url: &str) -> Result<String, ClientError> {
+    async fn execute_get(&self, full_url: &str) -> Result<String, AttemptError> {
         let (status, content_type, html) = self
             .exchange(
                 full_url,
                 || self.get_request(full_url),
                 "HTTP GET request failed",
             )
-            .await?;
+            .await
+            .map_err(AttemptError::Retryable)?;
         log::debug!(
             "GET {full_url} -> {} {content_type} ({} bytes)",
             status.as_u16(),
@@ -411,7 +418,9 @@ impl RezkaSession {
                 "Anubis challenge encountered on GET {}, solving PoW...",
                 full_url
             );
-            self.solve_anubis_challenge(&html, full_url).await?;
+            self.solve_anubis_challenge(&html, full_url)
+                .await
+                .map_err(|e| AttemptError::Fatal(ClientError::from(e)))?;
 
             // Re-fetch the target URL now that the clearance cookie is stored
             let (status, content_type, final_html) = self
@@ -420,11 +429,12 @@ impl RezkaSession {
                     || self.get_request(full_url),
                     "Post-Anubis GET request failed",
                 )
-                .await?;
-            return Self::require_success("GET", status, &content_type, final_html);
+                .await
+                .map_err(AttemptError::Retryable)?;
+            return Self::require_success_attempt("GET", status, &content_type, final_html);
         }
 
-        Self::require_success("GET", status, &content_type, html)
+        Self::require_success_attempt("GET", status, &content_type, html)
     }
 
     fn ajax_url(&self, endpoint: &str) -> String {
@@ -457,8 +467,9 @@ impl RezkaSession {
 
             match self.execute_post(&full_url, form_data).await {
                 Ok(resp) => return Ok(resp),
-                Err(e) => {
-                    last_err = Some(e);
+                Err(AttemptError::Fatal(error)) => return Err(error),
+                Err(AttemptError::Retryable(error)) => {
+                    last_err = Some(error);
                 }
             }
         }
@@ -478,7 +489,9 @@ impl RezkaSession {
         endpoint: &str,
         form_data: &[(&str, &str)],
     ) -> Result<String, ClientError> {
-        self.execute_post(&self.ajax_url(endpoint), form_data).await
+        self.execute_post(&self.ajax_url(endpoint), form_data)
+            .await
+            .map_err(AttemptError::into_error)
     }
 
     fn post_request(
@@ -498,14 +511,15 @@ impl RezkaSession {
         &self,
         full_url: &str,
         form_data: &[(&str, &str)],
-    ) -> Result<String, ClientError> {
+    ) -> Result<String, AttemptError> {
         let (status, content_type, body) = self
             .exchange(
                 full_url,
                 || self.post_request(full_url, form_data),
                 "HTTP POST request failed",
             )
-            .await?;
+            .await
+            .map_err(AttemptError::Retryable)?;
         log::debug!(
             "POST {full_url} -> {} {content_type} ({} bytes): {}",
             status.as_u16(),
@@ -521,7 +535,9 @@ impl RezkaSession {
                 "Anubis challenge encountered on POST {}, solving PoW...",
                 full_url
             );
-            self.solve_anubis_challenge(&body, full_url).await?;
+            self.solve_anubis_challenge(&body, full_url)
+                .await
+                .map_err(|e| AttemptError::Fatal(ClientError::from(e)))?;
 
             // Retry original post after passing PoW
             let (status, content_type, body) = self
@@ -530,11 +546,12 @@ impl RezkaSession {
                     || self.post_request(full_url, form_data),
                     "Post-Anubis POST request failed",
                 )
-                .await?;
-            return Self::require_success("POST", status, &content_type, body);
+                .await
+                .map_err(AttemptError::Retryable)?;
+            return Self::require_success_attempt("POST", status, &content_type, body);
         }
 
-        Self::require_success("POST", status, &content_type, body)
+        Self::require_success_attempt("POST", status, &content_type, body)
     }
 
     /// Sends the request `build` makes and reads the reply, keeping under the
@@ -555,7 +572,6 @@ impl RezkaSession {
                 .execute(build()?)
                 .await
                 .map_err(|e| Self::transport_error(context, e))?;
-            self.capture_host_cookies(&response, full_url);
             let reply = Self::read_response(response).await?;
             if resends == LIMIT_RESENDS || !throttle::is_refusal(reply.0, &reply.2) {
                 return Ok(reply);
@@ -620,6 +636,24 @@ impl RezkaSession {
         Ok((status, content_type, body))
     }
 
+    fn require_success_attempt(
+        operation: &str,
+        status: reqwest::StatusCode,
+        content_type: &str,
+        body: String,
+    ) -> Result<String, AttemptError> {
+        Self::require_success(operation, status, content_type, body).map_err(|error| {
+            let retryable = status.is_server_error()
+                || status == reqwest::StatusCode::REQUEST_TIMEOUT
+                || status == reqwest::StatusCode::TOO_MANY_REQUESTS;
+            if retryable {
+                AttemptError::Retryable(error)
+            } else {
+                AttemptError::Fatal(error)
+            }
+        })
+    }
+
     fn require_success(
         operation: &str,
         status: reqwest::StatusCode,
@@ -654,6 +688,19 @@ impl RezkaSession {
             .fold(reqwest::multipart::Form::new(), |form, (name, value)| {
                 form.text((*name).to_string(), (*value).to_string())
             })
+    }
+}
+
+enum AttemptError {
+    Retryable(ClientError),
+    Fatal(ClientError),
+}
+
+impl AttemptError {
+    fn into_error(self) -> ClientError {
+        match self {
+            Self::Retryable(error) | Self::Fatal(error) => error,
+        }
     }
 }
 
@@ -838,5 +885,22 @@ mod tests {
         assert!(error.message.contains("JSON body"));
         assert!(!error.message.contains("do-not-leak"));
         assert_eq!(error.kind, crate::error::ErrorKind::Provider);
+    }
+
+    #[test]
+    fn media_urls_are_resolved_and_upgraded_to_https() {
+        let session = RezkaSession::new();
+        assert_eq!(
+            session.resolve_media_url("http://statichdrezka.ac/poster.jpg"),
+            "https://statichdrezka.ac/poster.jpg"
+        );
+        assert_eq!(
+            session.resolve_media_url("/uploads/poster.jpg"),
+            format!("{OFFICIAL_MIRROR}/uploads/poster.jpg")
+        );
+        assert_eq!(
+            session.resolve_media_url("//cdn.example.org/p.jpg"),
+            "https://cdn.example.org/p.jpg"
+        );
     }
 }

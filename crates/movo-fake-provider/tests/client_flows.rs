@@ -547,3 +547,56 @@ async fn a_slow_page_does_not_hold_the_others_up() {
     assert!(started.elapsed() < Duration::from_secs(1));
     assert!(slow.await.unwrap().is_ok());
 }
+
+#[tokio::test]
+async fn an_expired_exported_session_is_rejected_and_cleared() {
+    let (provider, client) = signed_in().await;
+    let secret = client.session().export_session().unwrap();
+    provider.inject(Fault::always("user/", FaultKind::SessionExpired));
+
+    let restored = RezkaClient::against(&provider.base_url());
+    let error = match restored.import_session(&secret).await {
+        Ok(_) => panic!("expected expired session to be rejected"),
+        Err(error) => error,
+    };
+
+    assert!(error.is_rejected, "expired profile must be marked rejected");
+    assert_eq!(error.error.kind, ErrorKind::Session);
+    assert!(restored.session().authenticated_user_id().is_none());
+}
+
+#[tokio::test]
+async fn hidden_countries_leave_actor_role_filmographies() {
+    let (provider, client) = start();
+    client.set_hidden_countries(parse_country_list("США"));
+
+    let actor = client
+        .fetch_actor(&format!("{}/person/8-actor/", provider.base_url()))
+        .await
+        .unwrap();
+
+    assert!(!actor.roles.is_empty());
+    for role in &actor.roles {
+        assert!(
+            role.films
+                .iter()
+                .all(|item| !item.info.as_deref().unwrap_or_default().contains("США")),
+            "role {} leaked a hidden country",
+            role.name
+        );
+    }
+}
+
+#[tokio::test]
+async fn client_errors_like_403_are_not_retried() {
+    let (provider, client) = start();
+    provider.inject(Fault::always("films", FaultKind::Status(403)));
+
+    let error = client
+        .fetch_catalog(CatalogCategory::Films, None, 1)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Provider);
+    assert_eq!(provider.requests_to("films").len(), 1);
+}

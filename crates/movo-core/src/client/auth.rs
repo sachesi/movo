@@ -4,14 +4,15 @@ use super::models::{
     UserProfile,
 };
 use super::session::RezkaSession;
+use crate::error::{ClientError, ErrorKind};
 use scraper::{Html, Selector};
 use serde_json::Value;
 
-pub async fn login(
+pub async fn login_ephemeral(
     session: &RezkaSession,
     email_or_login: &str,
     password: &str,
-) -> Result<UserProfile, String> {
+) -> Result<UserProfile, ClientError> {
     let form_data = [
         ("login_name", email_or_login),
         ("login_password", password),
@@ -19,8 +20,12 @@ pub async fn login(
     ];
 
     let json_resp = session.post_ajax("ajax/login/", &form_data).await?;
-    let parsed: Value = serde_json::from_str(&json_resp)
-        .map_err(|e| format!("Failed to parse login response JSON: {}", e))?;
+    let parsed: Value = serde_json::from_str(&json_resp).map_err(|e| {
+        ClientError::new(
+            ErrorKind::Malformed,
+            format!("Failed to parse login response JSON: {}", e),
+        )
+    })?;
 
     let success = parsed
         .get("success")
@@ -31,27 +36,46 @@ pub async fn login(
             .get("message")
             .and_then(|m| m.as_str())
             .unwrap_or("Неверный логин или пароль");
-        return Err(sanitize_message(msg));
+        return Err(ClientError::new(ErrorKind::Other, sanitize_message(msg)));
     }
 
     let user_id = session.authenticated_user_id().ok_or_else(|| {
-        let _ = session.clear_session(None);
-        "Login response did not establish the required account cookies".to_string()
+        session.invalidate_auth();
+        ClientError::new(
+            ErrorKind::Session,
+            "Login response did not establish the required account cookies",
+        )
     })?;
-    let mut profile = match fetch_verified_profile(session, &user_id).await {
-        Ok(profile) => profile,
+    let profile = match fetch_verified_profile(session, &user_id).await {
+        Ok(Some(profile)) => profile,
+        Ok(None) => {
+            session.invalidate_auth();
+            return Err(ClientError::new(
+                ErrorKind::Session,
+                "Authenticated profile verification failed",
+            ));
+        }
         Err(error) => {
-            let _ = session.clear_session(None);
+            session.invalidate_auth();
             return Err(error);
         }
     };
+    Ok(profile)
+}
+
+pub async fn login(
+    session: &RezkaSession,
+    email_or_login: &str,
+    password: &str,
+) -> Result<UserProfile, ClientError> {
+    let mut profile = login_ephemeral(session, email_or_login, password).await?;
     // On the blocking pool rather than here. The keyring's Secret Service
     // backend reaches D-Bus through zbus, and with `tokio` among zbus's
     // resolved features its blocking API drives that call on a tokio runtime
     // it builds itself. Building one on a runtime worker thread panics, which
     // took the whole sign-in down with it.
     let keyring_session = session.clone();
-    let stored_id = user_id.clone();
+    let stored_id = profile.user_id.clone();
     profile.is_session_persistent = super::blocking("Storing the session", move || {
         keyring_session.persist_session(&stored_id).is_ok()
     })
@@ -82,28 +106,35 @@ pub fn extract_vip_status(html: &str) -> bool {
     html.contains("pjs-prem-quality") || html.contains("user-vip") || html.contains("Премиум")
 }
 
-pub async fn check_profile(session: &RezkaSession) -> Result<Option<UserProfile>, String> {
+pub async fn check_profile(session: &RezkaSession) -> Result<Option<UserProfile>, ClientError> {
     let Some(user_id) = session.authenticated_user_id() else {
         return Ok(None);
     };
-    fetch_verified_profile(session, &user_id).await.map(Some)
+    fetch_verified_profile(session, &user_id).await
 }
 
 async fn fetch_verified_profile(
     session: &RezkaSession,
     user_id: &str,
-) -> Result<UserProfile, String> {
+) -> Result<Option<UserProfile>, ClientError> {
     let profile_html = session.get_html(&format!("user/{user_id}")).await?;
-    let mut profile = parse_verified_profile(&profile_html, user_id)?;
-    profile.avatar_url = profile.avatar_url.map(|value| session.resolve_url(&value));
-    Ok(profile)
+    let Some(mut profile) = parse_verified_profile_opt(&profile_html, user_id)? else {
+        return Ok(None);
+    };
+    profile.avatar_url = profile
+        .avatar_url
+        .map(|value| session.resolve_media_url(&value));
+    Ok(Some(profile))
 }
 
-fn parse_verified_profile(html: &str, user_id: &str) -> Result<UserProfile, String> {
+fn parse_verified_profile_opt(
+    html: &str,
+    user_id: &str,
+) -> Result<Option<UserProfile>, ClientError> {
     let doc = Html::parse_document(html);
     let profile_marker = Selector::parse("#email, .b-userprofile__avatar_holder").unwrap();
     if doc.select(&profile_marker).next().is_none() {
-        return Err("Authenticated profile verification failed".to_string());
+        return Ok(None);
     }
     let title = Selector::parse("head title").unwrap();
     let username = doc
@@ -111,7 +142,12 @@ fn parse_verified_profile(html: &str, user_id: &str) -> Result<UserProfile, Stri
         .next()
         .map(|node| node.text().collect::<String>().trim().to_string())
         .filter(|name| !name.is_empty())
-        .ok_or_else(|| "Authenticated profile has no account name".to_string())?;
+        .ok_or_else(|| {
+            ClientError::new(
+                ErrorKind::Malformed,
+                "Authenticated profile has no account name",
+            )
+        })?;
     let email = doc
         .select(&Selector::parse("#email").unwrap())
         .next()
@@ -123,7 +159,7 @@ fn parse_verified_profile(html: &str, user_id: &str) -> Result<UserProfile, Stri
         .next()
         .and_then(|node| node.value().attr("src"))
         .map(str::to_string);
-    Ok(UserProfile {
+    Ok(Some(UserProfile {
         user_id: user_id.to_string(),
         username,
         is_logged_in: true,
@@ -132,12 +168,19 @@ fn parse_verified_profile(html: &str, user_id: &str) -> Result<UserProfile, Stri
         avatar_url,
         premium_days: None,
         is_session_persistent: true,
-    })
+    }))
+}
+
+#[cfg(test)]
+fn parse_verified_profile(html: &str, user_id: &str) -> Result<UserProfile, String> {
+    parse_verified_profile_opt(html, user_id)
+        .map_err(|error| error.message)?
+        .ok_or_else(|| "Authenticated profile verification failed".to_string())
 }
 
 pub async fn fetch_notifications(
     session: &RezkaSession,
-) -> Result<(Vec<NotificationGroup>, Option<u32>), String> {
+) -> Result<(Vec<NotificationGroup>, Option<u32>), ClientError> {
     let html = session.get_html("").await?;
     require_authenticated_html(session, &html)?;
     Ok(parse_notifications(&html))
@@ -207,7 +250,7 @@ pub fn logout(session: &RezkaSession, user_id: Option<&str>) -> Result<(), Strin
 
 pub async fn fetch_favorites_categories(
     session: &RezkaSession,
-) -> Result<Vec<FavoritesCollection>, String> {
+) -> Result<Vec<FavoritesCollection>, ClientError> {
     let html_content = session.get_html("favorites/").await?;
     require_authenticated_html(session, &html_content)?;
     Ok(parse_favorites_categories(&html_content))
@@ -261,7 +304,7 @@ pub async fn fetch_favorites_page(
     session: &RezkaSession,
     cat_id: Option<i64>,
     page: usize,
-) -> Result<Vec<MediaItem>, String> {
+) -> Result<Vec<MediaItem>, ClientError> {
     let url_path = match cat_id {
         Some(id) if page > 1 => format!("favorites/{}/page/{}/", id, page),
         Some(id) => format!("favorites/{}/", id),
@@ -271,7 +314,8 @@ pub async fn fetch_favorites_page(
 
     let html_content = session.get_html(&url_path).await?;
     require_authenticated_html(session, &html_content)?;
-    let items = catalog::parse_catalog_html(&html_content);
+    let mut items = catalog::parse_catalog_html(&html_content);
+    catalog::resolve_item_posters(session, &mut items);
     Ok(items)
 }
 
@@ -294,16 +338,26 @@ pub async fn add_to_favorites(
     require_json_success(&json_resp, "Failed to update favorites")
 }
 
-pub async fn fetch_history(session: &RezkaSession) -> Result<Vec<ServerHistoryEntry>, String> {
+pub async fn fetch_history(session: &RezkaSession) -> Result<Vec<ServerHistoryEntry>, ClientError> {
     let html = session.get_html("continue/").await?;
     require_authenticated_html(session, &html)?;
     let doc = Html::parse_document(&html);
     let history_page =
         Selector::parse(".b-videosaves, .b-videosaves__list, .b-videosaves__list_item").unwrap();
     if doc.select(&history_page).next().is_none() {
-        return Err("The provider returned an invalid history page".to_string());
+        return Err(ClientError::new(
+            ErrorKind::Malformed,
+            "The provider returned an invalid history page",
+        ));
     }
-    Ok(parse_history(&html))
+    let mut entries = parse_history(&html);
+    for entry in &mut entries {
+        entry.poster_url = entry
+            .poster_url
+            .take()
+            .map(|value| session.resolve_media_url(&value));
+    }
+    Ok(entries)
 }
 
 pub fn parse_history(html: &str) -> Vec<ServerHistoryEntry> {
@@ -437,10 +491,13 @@ fn sanitize_message(message: &str) -> String {
         .collect()
 }
 
-fn require_authenticated_html(session: &RezkaSession, html: &str) -> Result<(), String> {
+fn require_authenticated_html(session: &RezkaSession, html: &str) -> Result<(), ClientError> {
     if html.contains("login_password") || html.contains("login_name") {
-        let _ = session.clear_session(None);
-        Err("Authenticated session was rejected by the official provider".to_string())
+        session.invalidate_auth();
+        Err(ClientError::new(
+            ErrorKind::Session,
+            "Authenticated session was rejected by the official provider",
+        ))
     } else {
         Ok(())
     }

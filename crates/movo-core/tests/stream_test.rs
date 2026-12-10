@@ -139,3 +139,10 @@ fn a_chunk_with_reversed_brackets_does_not_panic() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].quality, "Unknown");
 }
+
+#[test]
+fn a_subtitle_chunk_with_reversed_brackets_does_not_panic() {
+    let tracks = movo_core::client::stream::parse_subtitles("]https://cdn.example.com/sub.vtt[");
+
+    assert!(tracks.is_empty());
+}

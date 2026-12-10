@@ -212,6 +212,9 @@ impl RezkaClient {
     pub async fn fetch_actor(&self, url: &str) -> Result<ActorDetails, ClientError> {
         let mut actor = details::fetch_actor(&self.session, url).await?;
         actor.films = self.shown(actor.films);
+        for role in &mut actor.roles {
+            role.films = self.shown(std::mem::take(&mut role.films));
+        }
         Ok(actor)
     }
 
@@ -304,7 +307,7 @@ impl RezkaClient {
         &self,
     ) -> Result<Vec<FavoritesCollection>, ClientError> {
         self.ensure_signed_in()?;
-        Ok(auth::fetch_favorites_categories(&self.session).await?)
+        auth::fetch_favorites_categories(&self.session).await
     }
 
     pub async fn fetch_favorites_page(
@@ -313,7 +316,7 @@ impl RezkaClient {
         page: usize,
     ) -> Result<Vec<MediaItem>, ClientError> {
         self.ensure_signed_in()?;
-        Ok(auth::fetch_favorites_page(&self.session, cat_id, page).await?)
+        auth::fetch_favorites_page(&self.session, cat_id, page).await
     }
 
     pub async fn set_favorite(
@@ -323,15 +326,29 @@ impl RezkaClient {
         cat_id: i64,
         favorite: bool,
     ) -> Result<(), ClientError> {
+        self.set_favorite_details(details_url, post_id, cat_id, favorite)
+            .await
+            .map(|_| ())
+    }
+
+    /// Applies the desired favorite membership and returns the confirmed
+    /// `MediaDetails` read back from the provider, avoiding a third fetch.
+    pub async fn set_favorite_details(
+        &self,
+        details_url: &str,
+        post_id: i64,
+        cat_id: i64,
+        favorite: bool,
+    ) -> Result<MediaDetails, ClientError> {
         self.ensure_signed_in()?;
         let current = self.fetch_details(details_url).await?;
         if current.favorite_category_ids.contains(&cat_id) == favorite {
-            return Ok(());
+            return Ok(current);
         }
         auth::add_to_favorites(&self.session, post_id, cat_id).await?;
         let confirmed = self.fetch_details(details_url).await?;
         if confirmed.favorite_category_ids.contains(&cat_id) == favorite {
-            Ok(())
+            Ok(confirmed)
         } else {
             Err(ClientError::from(
                 "The account did not confirm the favorites update".to_string(),
@@ -342,17 +359,20 @@ impl RezkaClient {
     /// The account's history rows, newest first.
     pub async fn fetch_history(&self) -> Result<Vec<ServerHistoryEntry>, ClientError> {
         self.ensure_signed_in()?;
-        Ok(auth::fetch_history(&self.session).await?)
+        auth::fetch_history(&self.session).await
     }
 
-    fn ensure_signed_in(&self) -> Result<(), String> {
+    fn ensure_signed_in(&self) -> Result<(), ClientError> {
         let account = self.account.read().unwrap_or_else(PoisonError::into_inner);
         let user = account
             .user
             .as_ref()
-            .ok_or_else(|| "Authentication required".to_string())?;
+            .ok_or_else(|| ClientError::new(ErrorKind::Other, "Authentication required"))?;
         if self.session.authenticated_user_id().as_deref() != Some(user.user_id.as_str()) {
-            return Err("Authenticated session is no longer valid".to_string());
+            return Err(ClientError::new(
+                ErrorKind::Session,
+                "Authenticated session is no longer valid",
+            ));
         }
         Ok(())
     }

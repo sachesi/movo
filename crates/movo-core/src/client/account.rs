@@ -1,6 +1,6 @@
 use super::models::UserProfile;
 use super::{auth, blocking, RestoreError, RezkaClient};
-use crate::error::ClientError;
+use crate::error::{ClientError, ErrorKind};
 use std::sync::PoisonError;
 
 impl RezkaClient {
@@ -13,12 +13,39 @@ impl RezkaClient {
         self.session
             .import_session(secret)
             .map_err(RestoreError::rejected)?;
-        let profile = auth::check_profile(&self.session)
-            .await
-            .map_err(RestoreError::retryable)?
-            .ok_or_else(|| RestoreError::rejected("Stored session has expired".to_string()))?;
+        match auth::check_profile(&self.session).await {
+            Ok(Some(profile)) => {
+                self.set_account(Some(profile.clone()));
+                Ok(profile)
+            }
+            Ok(None) => {
+                self.session.invalidate_auth();
+                self.set_account(None);
+                Err(RestoreError::rejected(ClientError::new(
+                    ErrorKind::Session,
+                    "Stored session has expired",
+                )))
+            }
+            Err(error) => Err(RestoreError::retryable(error)),
+        }
+    }
+
+    /// Signs in without touching the desktop keyring or `settings.json`.
+    /// Used by front ends (Android) that manage session persistence themselves.
+    pub async fn login_session(
+        &self,
+        email_or_login: &str,
+        password: &str,
+    ) -> Result<UserProfile, ClientError> {
+        let profile = auth::login_ephemeral(&self.session, email_or_login, password).await?;
         self.set_account(Some(profile.clone()));
         Ok(profile)
+    }
+
+    /// Clears the in-memory session without touching desktop settings or keyring.
+    pub fn logout_session(&self) {
+        self.session.invalidate_auth();
+        self.set_account(None);
     }
 
     pub async fn login(
@@ -90,16 +117,9 @@ impl RezkaClient {
                 Ok(None)
             }
             Err(error) => {
+                // Keep stored credentials intact when verification never reached the provider.
                 self.set_account(None);
-                let user_id = settings.user_id.take();
-                let session = self.session.clone();
-                let _ = blocking("Clearing the session", move || {
-                    session.clear_session(user_id.as_deref())
-                })
-                .await;
-                let saved = settings.clone();
-                blocking("Saving settings", move || saved.save()).await??;
-                Err(ClientError::from(error))
+                Err(error)
             }
         }
     }

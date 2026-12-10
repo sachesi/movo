@@ -222,7 +222,7 @@ fn parse_storyboard(vtt: &str, source_url: &str) -> Vec<StoryboardCue> {
         let Some(start_ms) = parse_timestamp(start) else {
             continue;
         };
-        let Some(end_ms) = parse_timestamp(end) else {
+        let Some(end_ms) = end.split_whitespace().next().and_then(parse_timestamp) else {
             continue;
         };
         let (image, fragment) = window[1].split_once('#').unwrap_or((window[1], ""));
@@ -437,6 +437,9 @@ pub fn parse_subtitles_with_meta(
         }
 
         if let (Some(start), Some(end)) = (chunk.find('['), chunk.find(']')) {
+            if start >= end {
+                continue;
+            }
             let code = chunk[start + 1..end].trim().to_string();
             let url = chunk[end + 1..].trim().to_string();
             if !code.is_empty() && !url.is_empty() {
