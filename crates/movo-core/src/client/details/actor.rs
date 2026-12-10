@@ -1,6 +1,25 @@
 use super::super::models::{ActorDetails, ActorRole};
 use super::super::session::RezkaSession;
 use scraper::{Html, Selector};
+use std::sync::LazyLock;
+
+static NAME_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-post__title .t1").expect("static selector"));
+static ORIG_NAME_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-post__title .t2").expect("static selector"));
+static PHOTO_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-sidecover img").expect("static selector"));
+static CAREER_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-person__career").expect("static selector"));
+static H2_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("h2").expect("static selector"));
+static CAREER_STATS_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-person__career_stats").expect("static selector"));
+static INFO_ROW_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-post__info tr").expect("static selector"));
+static TD_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("td").expect("static selector"));
+static A_SEL: LazyLock<Selector> = LazyLock::new(|| Selector::parse("a").expect("static selector"));
 
 pub async fn fetch_actor(session: &RezkaSession, url: &str) -> Result<ActorDetails, String> {
     let html = session.get_html(url).await?;
@@ -17,18 +36,18 @@ pub async fn fetch_actor(session: &RezkaSession, url: &str) -> Result<ActorDetai
 
 fn parse_actor_html(html: &str) -> ActorDetails {
     let document = Html::parse_document(html);
-    let text = |selector: &str| {
+    let text = |selector: &Selector| {
         document
-            .select(&Selector::parse(selector).unwrap())
+            .select(selector)
             .next()
             .map(|node| node.text().collect::<String>().trim().to_string())
             .filter(|value| !value.is_empty())
     };
     let mut actor = ActorDetails {
-        name: text(".b-post__title .t1").unwrap_or_default(),
-        original_name: text(".b-post__title .t2"),
+        name: text(&NAME_SEL).unwrap_or_default(),
+        original_name: text(&ORIG_NAME_SEL),
         photo_url: document
-            .select(&Selector::parse(".b-sidecover img").unwrap())
+            .select(&PHOTO_SEL)
             .next()
             .and_then(|node| node.value().attr("src"))
             .map(str::to_string),
@@ -36,29 +55,26 @@ fn parse_actor_html(html: &str) -> ActorDetails {
         birth_date: None,
         birth_place: None,
         height: None,
-        films: crate::client::catalog::parse_catalog_html(html),
+        films: crate::client::catalog::parse_catalog_document(&document),
         roles: document
-            .select(&Selector::parse(".b-person__career").unwrap())
+            .select(&CAREER_SEL)
             .map(|role| ActorRole {
                 name: role
-                    .select(&Selector::parse("h2").unwrap())
+                    .select(&H2_SEL)
                     .next()
                     .map(|node| node.text().collect::<String>().trim().to_string())
                     .unwrap_or_default(),
                 info: role
-                    .select(&Selector::parse(".b-person__career_stats").unwrap())
+                    .select(&CAREER_STATS_SEL)
                     .next()
                     .map(|node| node.text().collect::<String>().trim().to_string())
                     .unwrap_or_default(),
-                films: crate::client::catalog::parse_catalog_html(&role.html()),
+                films: crate::client::catalog::parse_catalog_in(role),
             })
             .collect(),
     };
-    let cells = Selector::parse(".b-post__info tr").unwrap();
-    let td = Selector::parse("td").unwrap();
-    let career_link = Selector::parse("a").unwrap();
-    for row in document.select(&cells) {
-        let parts = row.select(&td).collect::<Vec<_>>();
+    for row in document.select(&INFO_ROW_SEL) {
+        let parts = row.select(&TD_SEL).collect::<Vec<_>>();
         if parts.len() < 2 {
             continue;
         }
@@ -72,7 +88,7 @@ fn parse_actor_html(html: &str) -> ActorDetails {
             actor.height = Some(value);
         } else if key.contains("карьера") {
             actor.careers = parts[1]
-                .select(&career_link)
+                .select(&A_SEL)
                 .map(|node| node.text().collect::<String>().trim().to_string())
                 .collect();
         }

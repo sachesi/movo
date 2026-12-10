@@ -17,7 +17,7 @@ test-provider = []
 
 [dependencies]
 # Async runtime & Networking
-tokio = { version = "1.43", features = ["full"] }
+tokio = { version = "1.43", features = ["macros", "rt-multi-thread", "sync", "time"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "cookies", "gzip", "brotli", "multipart"] }
 
 # HTML Scraping, Regex & Crypto

@@ -3,7 +3,27 @@ use super::models::{Collection, HomeSection, LinkedItem, MediaItem, SearchFilter
 use super::session::RezkaSession;
 use crate::error::{ClientError, ErrorKind};
 use scraper::{Html, Selector};
+use std::sync::LazyLock;
 use std::time::Duration;
+
+static SUGGESTION_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("li .enty").expect("static selector"));
+static TOPNAV_ITEM_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("li.b-topnav__item:not(.single)").expect("static selector"));
+static TOPNAV_LINK_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-topnav__item-link").expect("static selector"));
+static SELECT_CATEGORY_OPT_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("select.select-category option").expect("static selector"));
+static SELECT_YEAR_OPT_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("select.select-year option").expect("static selector"));
+static COLLECTION_ITEM_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-content__collections_item").expect("static selector"));
+static COLLECTION_TITLE_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".title").expect("static selector"));
+static COLLECTION_COVER_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".cover").expect("static selector"));
+static COLLECTION_NUM_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".num").expect("static selector"));
 
 /// How long any one home rail may take. The rails are fetched together and shown together, so
 /// one page hanging to the session's full timeout and its retries held the four that had arrived.
@@ -72,7 +92,7 @@ pub async fn suggestions(session: &RezkaSession, query: &str) -> Result<Vec<Stri
 fn parse_suggestions(html: &str) -> Vec<String> {
     let document = Html::parse_fragment(html);
     let mut suggestions = Vec::new();
-    for node in document.select(&Selector::parse("li .enty").unwrap()) {
+    for node in document.select(&SUGGESTION_SEL) {
         let value = node.text().collect::<String>().trim().to_string();
         if !value.is_empty() && !suggestions.contains(&value) {
             suggestions.push(value);
@@ -88,30 +108,28 @@ pub async fn filters(session: &RezkaSession) -> Result<Vec<SearchFilter>, String
 fn parse_filters(html: &str) -> Vec<SearchFilter> {
     let document = Html::parse_document(html);
     document
-        .select(&Selector::parse("li.b-topnav__item:not(.single)").unwrap())
+        .select(&TOPNAV_ITEM_SEL)
         .filter_map(|category| {
-            let link = category
-                .select(&Selector::parse(".b-topnav__item-link").unwrap())
-                .next()?;
+            let link = category.select(&TOPNAV_LINK_SEL).next()?;
             let name = link.text().collect::<String>().trim().to_string();
             (!name.is_empty()).then(|| SearchFilter {
                 name,
                 path: link.value().attr("href").unwrap_or_default().to_string(),
-                genres: options(&category, "select.select-category option"),
+                genres: options(&category, &SELECT_CATEGORY_OPT_SEL),
                 years: std::iter::once(LinkedItem {
                     name: "Recent".to_string(),
                     url: "-1".to_string(),
                 })
-                .chain(options(&category, "select.select-year option"))
+                .chain(options(&category, &SELECT_YEAR_OPT_SEL))
                 .collect(),
             })
         })
         .collect()
 }
 
-fn options(category: &scraper::ElementRef<'_>, selector: &str) -> Vec<LinkedItem> {
+fn options(category: &scraper::ElementRef<'_>, selector: &Selector) -> Vec<LinkedItem> {
     let mut values = Vec::new();
-    for option in category.select(&Selector::parse(selector).unwrap()) {
+    for option in category.select(selector) {
         let value = LinkedItem {
             name: option.text().collect::<String>().trim().to_string(),
             url: option.value().attr("value").unwrap_or_default().to_string(),
@@ -142,10 +160,10 @@ pub async fn collections(session: &RezkaSession, page: usize) -> Result<Vec<Coll
 fn parse_collections(html: &str) -> Vec<Collection> {
     let document = Html::parse_document(html);
     document
-        .select(&Selector::parse(".b-content__collections_item").unwrap())
+        .select(&COLLECTION_ITEM_SEL)
         .map(|item| Collection {
             title: item
-                .select(&Selector::parse(".title").unwrap())
+                .select(&COLLECTION_TITLE_SEL)
                 .next()
                 .map(|node| node.text().collect::<String>().trim().to_string())
                 .unwrap_or_default(),
@@ -155,12 +173,12 @@ fn parse_collections(html: &str) -> Vec<Collection> {
                 .unwrap_or_default()
                 .to_string(),
             image_url: item
-                .select(&Selector::parse(".cover").unwrap())
+                .select(&COLLECTION_COVER_SEL)
                 .next()
                 .and_then(|node| node.value().attr("src"))
                 .map(str::to_string),
             count: item
-                .select(&Selector::parse(".num").unwrap())
+                .select(&COLLECTION_NUM_SEL)
                 .next()
                 .map(|node| {
                     node.text()

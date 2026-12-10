@@ -23,6 +23,58 @@ static SCRIPT_TRANSLATOR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"initCDN(?:Movies|Series)Events\s*\(\s*\d+\s*,\s*(\d+)"#).expect("static regex")
 });
 
+static TITLE_SEL: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(".b-post__title h1, .b-post__title").expect("static selector")
+});
+static ORIG_TITLE_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-post__origtitle").expect("static selector"));
+static DESC_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-post__description_text").expect("static selector"));
+static COVER_IMG_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-sidecover img").expect("static selector"));
+static COVER_LINK_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-sidecover a").expect("static selector"));
+static RATING_NUM_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-post__rating .num").expect("static selector"));
+static META_TYPE_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("meta[property=\"og:type\"]").expect("static selector"));
+static TABLE_ROW_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-post__info tr").expect("static selector"));
+static TD_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("td").expect("static selector"));
+static A_SEL: LazyLock<Selector> = LazyLock::new(|| Selector::parse("a").expect("static selector"));
+static A_HREF_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("a[href]").expect("static selector"));
+static SPAN_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("span").expect("static selector"));
+static GO_STATUS_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-post__go_status").expect("static selector"));
+static TR_SEL: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(".b-translator__item, #translators-list li").expect("static selector")
+});
+static PART_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-post__partcontent_item").expect("static selector"));
+static PART_TITLE_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".title").expect("static selector"));
+static FAV_CHECKED_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".hd-label-row input[checked]").expect("static selector"));
+static TRAILER_BTN_SEL: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(".b-post__trailer_button, .b-post__trailer").expect("static selector")
+});
+static POSTED_RATING_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-rating .current").expect("static selector"));
+static PERSON_ITEM_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".person-name-item").expect("static selector"));
+static VOICE_STATS_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-rgstats__help[title]").expect("static selector"));
+static VOICE_ITEM_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-rgstats__list_item").expect("static selector"));
+static VOICE_COUNT_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".count").expect("static selector"));
+static POST_ID_HOLDER_SEL: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse("#user-favorites-holder[data-post_id]").expect("static selector")
+});
+
 mod actor;
 mod comments;
 mod episodes;
@@ -96,47 +148,39 @@ pub fn parse_details_html(html: &str, url: &str) -> Result<MediaDetails, String>
     let id = extract_post_id(&document, url)
         .ok_or_else(|| "The provider page has no valid media ID".to_string())?;
 
-    let title_selector = Selector::parse(".b-post__title h1, .b-post__title").unwrap();
-    let orig_title_selector = Selector::parse(".b-post__origtitle").unwrap();
-    let desc_selector = Selector::parse(".b-post__description_text").unwrap();
-    let cover_img_selector = Selector::parse(".b-sidecover img").unwrap();
-    let cover_link_selector = Selector::parse(".b-sidecover a").unwrap();
-    let rating_num_selector = Selector::parse(".b-post__rating .num").unwrap();
-    let meta_type_selector = Selector::parse("meta[property=\"og:type\"]").unwrap();
-
     let title = document
-        .select(&title_selector)
+        .select(&TITLE_SEL)
         .next()
         .map(|el| el.text().collect::<String>().trim().to_string())
         .unwrap_or_else(|| "Без названия".to_string());
 
     let orig_title = document
-        .select(&orig_title_selector)
+        .select(&ORIG_TITLE_SEL)
         .next()
         .map(|el| el.text().collect::<String>().trim().to_string());
 
     let description = document
-        .select(&desc_selector)
+        .select(&DESC_SEL)
         .next()
         .map(|el| el.text().collect::<String>().trim().to_string())
         .unwrap_or_default();
 
     let poster_url = document
-        .select(&cover_img_selector)
+        .select(&COVER_IMG_SEL)
         .next()
         .and_then(|el| el.value().attr("src").map(|s| s.to_string()));
 
     let poster_hq_url = document
-        .select(&cover_link_selector)
+        .select(&COVER_LINK_SEL)
         .next()
         .and_then(|el| el.value().attr("href").map(|s| s.to_string()));
 
     let rating_rezka = document
-        .select(&rating_num_selector)
+        .select(&RATING_NUM_SEL)
         .next()
         .and_then(|el| el.text().collect::<String>().trim().parse::<f32>().ok());
 
-    let media_type = if let Some(meta) = document.select(&meta_type_selector).next() {
+    let media_type = if let Some(meta) = document.select(&META_TYPE_SEL).next() {
         match meta.value().attr("content") {
             Some("video.tv_series") => MediaType::TVSeries,
             Some("video.movie") => MediaType::Movie,
@@ -174,18 +218,14 @@ pub fn parse_details_html(html: &str, url: &str) -> Result<MediaDetails, String>
     let mut included_in = Vec::new();
     let mut from_collections = Vec::new();
 
-    let table_row_selector = Selector::parse(".b-post__info tr").unwrap();
-    let td_selector = Selector::parse("td").unwrap();
-    let a_selector = Selector::parse("a").unwrap();
-
-    for row in document.select(&table_row_selector) {
-        let cells: Vec<_> = row.select(&td_selector).collect();
+    for row in document.select(&TABLE_ROW_SEL) {
+        let cells: Vec<_> = row.select(&TD_SEL).collect();
         if cells.len() >= 2 {
             let key = cells[0].text().collect::<String>().trim().to_lowercase();
             let val_cell = &cells[1];
 
             if key.contains("год") || key.contains("дата выхода") {
-                for link in val_cell.select(&a_selector) {
+                for link in val_cell.select(&A_SEL) {
                     let text = link.text().collect::<String>();
                     if let Ok(y) = text.trim().parse::<i32>() {
                         year = Some(y);
@@ -194,25 +234,25 @@ pub fn parse_details_html(html: &str, url: &str) -> Result<MediaDetails, String>
                 }
             } else if key.contains("страна") {
                 countries = val_cell
-                    .select(&a_selector)
+                    .select(&A_SEL)
                     .map(|a| a.text().collect::<String>().trim().to_string())
                     .collect();
                 country_links = linked_items(val_cell);
             } else if key.contains("жанр") {
                 genres = val_cell
-                    .select(&a_selector)
+                    .select(&A_SEL)
                     .map(|a| a.text().collect::<String>().trim().to_string())
                     .collect();
                 genre_links = linked_items(val_cell);
             } else if key.contains("режиссер") {
                 directors = val_cell
-                    .select(&a_selector)
+                    .select(&A_SEL)
                     .map(|a| a.text().collect::<String>().trim().to_string())
                     .collect();
                 directors_details = people(val_cell);
             } else if key.contains("в ролях") {
                 actors = val_cell
-                    .select(&a_selector)
+                    .select(&A_SEL)
                     .map(|a| a.text().collect::<String>().trim().to_string())
                     .collect();
                 actors_details = people(val_cell);
@@ -241,7 +281,7 @@ pub fn parse_details_html(html: &str, url: &str) -> Result<MediaDetails, String>
                     rating_kp = score_str.parse::<f32>().ok();
                 }
                 ratings = val_cell
-                    .select(&Selector::parse("span").unwrap())
+                    .select(&SPAN_SEL)
                     .filter_map(|node| parse_rating(node.text().collect::<String>()))
                     .collect();
             }
@@ -250,15 +290,11 @@ pub fn parse_details_html(html: &str, url: &str) -> Result<MediaDetails, String>
 
     // A title announced but not released yet has no player, so no voice-over:
     // the provider turns down every one the app asks it for.
-    let pending_release = document
-        .select(&Selector::parse(".b-post__go_status").unwrap())
-        .next()
-        .is_some();
+    let pending_release = document.select(&GO_STATUS_SEL).next().is_some();
 
     // Parse translators list
     let mut translators = Vec::new();
-    let tr_selector = Selector::parse(".b-translator__item, #translators-list li").unwrap();
-    for tr in document.select(&tr_selector) {
+    for tr in document.select(&TR_SEL) {
         if let Some(tr_id_str) = tr.value().attr("data-translator_id") {
             if let Ok(tr_id) = tr_id_str.parse::<i64>() {
                 let name = tr.text().collect::<String>().trim().to_string();
@@ -299,15 +335,14 @@ pub fn parse_details_html(html: &str, url: &str) -> Result<MediaDetails, String>
 
     // Parse franchises/parts
     let mut franchises = Vec::new();
-    let part_selector = Selector::parse(".b-post__partcontent_item").unwrap();
-    for part in document.select(&part_selector) {
+    for part in document.select(&PART_SEL) {
         let is_current = part
             .value()
             .attr("class")
             .map(|c| c.contains("current"))
             .unwrap_or(false);
         let part_title = part
-            .select(&Selector::parse(".title").unwrap())
+            .select(&PART_TITLE_SEL)
             .next()
             .map(|t| t.text().collect::<String>().trim().to_string())
             .unwrap_or_default();
@@ -330,7 +365,7 @@ pub fn parse_details_html(html: &str, url: &str) -> Result<MediaDetails, String>
     }
 
     let favorite_category_ids = document
-        .select(&Selector::parse(".hd-label-row input[checked]").unwrap())
+        .select(&FAV_CHECKED_SEL)
         .filter_map(|input| input.value().attr("value")?.parse().ok())
         .collect();
 
@@ -362,17 +397,11 @@ pub fn parse_details_html(html: &str, url: &str) -> Result<MediaDetails, String>
         ratings,
         voice_ratings: parse_voice_ratings(&document),
         schedules: schedule::parse_schedules(&document),
-        related: catalog::parse_catalog_html(html),
+        related: catalog::parse_catalog_document(&document),
         included_in,
         from_collections,
-        has_trailer: document
-            .select(&Selector::parse(".b-post__trailer_button, .b-post__trailer").unwrap())
-            .next()
-            .is_some(),
-        has_posted_rating: document
-            .select(&Selector::parse(".b-rating .current").unwrap())
-            .next()
-            .is_some(),
+        has_trailer: document.select(&TRAILER_BTN_SEL).next().is_some(),
+        has_posted_rating: document.select(&POSTED_RATING_SEL).next().is_some(),
         favorite_category_ids,
     })
 }
@@ -382,7 +411,7 @@ fn flag(value: Option<&str>) -> bool {
 }
 
 fn linked_items(cell: &scraper::ElementRef<'_>) -> Vec<LinkedItem> {
-    cell.select(&Selector::parse("a[href]").unwrap())
+    cell.select(&A_HREF_SEL)
         .filter_map(|link| {
             let name = link.text().collect::<String>().trim().to_string();
             (!name.is_empty()).then(|| LinkedItem {
@@ -394,21 +423,16 @@ fn linked_items(cell: &scraper::ElementRef<'_>) -> Vec<LinkedItem> {
 }
 
 fn people(cell: &scraper::ElementRef<'_>) -> Vec<Person> {
-    let people = cell
-        .select(&Selector::parse(".person-name-item").unwrap())
-        .collect::<Vec<_>>();
+    let people = cell.select(&PERSON_ITEM_SEL).collect::<Vec<_>>();
     let nodes = if people.is_empty() {
-        cell.select(&Selector::parse("a[href]").unwrap()).collect()
+        cell.select(&A_HREF_SEL).collect()
     } else {
         people
     };
     nodes
         .into_iter()
         .filter_map(|node| {
-            let link = node
-                .select(&Selector::parse("a[href]").unwrap())
-                .next()
-                .unwrap_or(node);
+            let link = node.select(&A_HREF_SEL).next().unwrap_or(node);
             let name = node.text().collect::<String>().trim().to_string();
             (!name.is_empty()).then(|| Person {
                 name,
@@ -447,28 +471,25 @@ fn parse_rating(text: String) -> Option<Rating> {
 
 fn parse_voice_ratings(document: &Html) -> Vec<VoiceRating> {
     let Some(raw) = document
-        .select(&Selector::parse(".b-rgstats__help[title]").unwrap())
+        .select(&VOICE_STATS_SEL)
         .next()
         .and_then(|node| node.value().attr("title"))
     else {
         return Vec::new();
     };
     let fragment = Html::parse_fragment(raw);
-    let item_selector = Selector::parse(".b-rgstats__list_item").unwrap();
-    let title_selector = Selector::parse(".title").unwrap();
-    let count_selector = Selector::parse(".count").unwrap();
     fragment
-        .select(&item_selector)
+        .select(&VOICE_ITEM_SEL)
         .filter_map(|item| {
             let title = item
-                .select(&title_selector)
+                .select(&PART_TITLE_SEL)
                 .next()?
                 .text()
                 .collect::<String>()
                 .trim()
                 .to_string();
             let rating = item
-                .select(&count_selector)
+                .select(&VOICE_COUNT_SEL)
                 .next()?
                 .text()
                 .collect::<String>()
@@ -527,8 +548,7 @@ fn require_success(response: &str, fallback: &str) -> Result<(), String> {
 }
 
 fn extract_post_id(doc: &Html, url: &str) -> Option<i64> {
-    let holder = Selector::parse("#user-favorites-holder[data-post_id]").unwrap();
-    doc.select(&holder)
+    doc.select(&POST_ID_HOLDER_SEL)
         .next()
         .and_then(|element| element.value().attr("data-post_id"))
         .and_then(|id| id.parse().ok())

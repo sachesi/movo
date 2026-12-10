@@ -272,7 +272,23 @@ impl RezkaClient {
         post_id: i64,
         translator: &Translator,
     ) -> Result<StreamBundle, ClientError> {
-        let mut bundle = stream::fetch_movie_stream(&self.session, post_id, translator).await?;
+        self.fetch_movie_stream_with_options(post_id, translator, true)
+            .await
+    }
+
+    pub async fn fetch_movie_stream_with_options(
+        &self,
+        post_id: i64,
+        translator: &Translator,
+        include_storyboard: bool,
+    ) -> Result<StreamBundle, ClientError> {
+        let mut bundle = stream::fetch_movie_stream_with_options(
+            &self.session,
+            post_id,
+            translator,
+            include_storyboard,
+        )
+        .await?;
         self.add_playback_headers(&mut bundle);
         Ok(bundle)
     }
@@ -284,11 +300,33 @@ impl RezkaClient {
         season: i64,
         episode: i64,
     ) -> Result<StreamBundle, ClientError> {
-        let mut bundle =
-            stream::fetch_episode_stream(&self.session, post_id, translator_id, season, episode)
-                .await?;
+        self.fetch_episode_stream_with_options(post_id, translator_id, season, episode, true)
+            .await
+    }
+
+    pub async fn fetch_episode_stream_with_options(
+        &self,
+        post_id: i64,
+        translator_id: i64,
+        season: i64,
+        episode: i64,
+        include_storyboard: bool,
+    ) -> Result<StreamBundle, ClientError> {
+        let mut bundle = stream::fetch_episode_stream_with_options(
+            &self.session,
+            post_id,
+            translator_id,
+            season,
+            episode,
+            include_storyboard,
+        )
+        .await?;
         self.add_playback_headers(&mut bundle);
         Ok(bundle)
+    }
+
+    pub async fn fetch_storyboard(&self, url: &str) -> Vec<models::StoryboardCue> {
+        stream::fetch_storyboard(&self.session, url).await
     }
 
     /// Starts checking which stream hosts can be reached, in the background,

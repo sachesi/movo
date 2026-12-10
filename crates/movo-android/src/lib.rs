@@ -8,7 +8,7 @@ use movo_core::client::{
     RezkaClient,
 };
 use movo_core::error::{ClientError, ErrorKind};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::future::Future;
@@ -144,12 +144,19 @@ enum Command {
     MovieStream {
         post_id: i64,
         translator: Translator,
+        #[serde(default = "default_true")]
+        include_storyboard: bool,
     },
     EpisodeStream {
         post_id: i64,
         translator_id: i64,
         season: i64,
         episode: i64,
+        #[serde(default = "default_true")]
+        include_storyboard: bool,
+    },
+    Storyboard {
+        url: String,
     },
     FavoriteCategories,
     Favorites {
@@ -207,6 +214,7 @@ impl Command {
                 | Command::Episodes { .. }
                 | Command::MovieStream { .. }
                 | Command::EpisodeStream { .. }
+                | Command::Storyboard { .. }
                 | Command::FavoriteCategories
                 | Command::Favorites { .. }
                 | Command::History
@@ -246,7 +254,48 @@ impl From<ClientError> for Failure {
     }
 }
 
-async fn invoke_read(command: Command, client: &RezkaClient) -> Result<Value, Failure> {
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Serialize)]
+struct DataEnvelope<T: Serialize> {
+    data: T,
+}
+
+#[derive(Serialize)]
+struct ErrorEnvelope<'a> {
+    error: &'a str,
+    code: &'static str,
+    rejected: bool,
+}
+
+#[derive(Serialize)]
+struct LoginPayload {
+    user: models::UserProfile,
+    secret: String,
+}
+
+#[derive(Serialize)]
+struct HistoryPayload {
+    entries: Vec<models::ServerHistoryEntry>,
+}
+
+#[derive(Serialize)]
+struct RemovedHistoryPayload {
+    media_id: i64,
+}
+
+fn encode_data<T: Serialize>(value: T) -> Result<String, Failure> {
+    serde_json::to_string(&DataEnvelope { data: value })
+        .map_err(|error| Failure::from(error.to_string()))
+}
+
+fn encode_null() -> Result<String, Failure> {
+    Ok(r#"{"data":null}"#.to_string())
+}
+
+async fn invoke_read(command: Command, client: &RezkaClient) -> Result<String, Failure> {
     match command {
         Command::Login { .. } | Command::Restore { .. } | Command::Logout => Err(Failure::from(
             "Account commands are handled before dispatch".to_string(),
@@ -255,87 +304,102 @@ async fn invoke_read(command: Command, client: &RezkaClient) -> Result<Value, Fa
             category,
             filter,
             page,
-        } => Ok(json!(
+        } => encode_data(
             client
                 .fetch_catalog(category, filter.as_deref(), page)
-                .await?
-        )),
+                .await?,
+        ),
         Command::SetHiddenCountries { countries } => {
             client.set_hidden_countries(models::parse_country_list(&countries));
-            Ok(Value::Null)
+            encode_null()
         }
-        Command::Countries => Ok(json!(movo_core::client::countries::entries())),
-        Command::Search { query, page } => Ok(json!(client.search_full(&query, page).await?)),
-        Command::SearchSuggestions { query } => Ok(json!(client.search_suggestions(&query).await?)),
-        Command::Home => Ok(json!(client.home().await?)),
-        Command::SearchFilters => Ok(json!(client.search_filters().await?)),
-        Command::Collections { page } => Ok(json!(client.fetch_collections(page).await?)),
-        Command::Path { path, page } => Ok(json!(client.fetch_path(&path, page).await?)),
-        Command::Details { url } => Ok(json!(client.fetch_details(&url).await?)),
-        Command::Actor { url } => Ok(json!(client.fetch_actor(&url).await?)),
+        Command::Countries => encode_data(movo_core::client::countries::entries()),
+        Command::Search { query, page } => encode_data(client.search_full(&query, page).await?),
+        Command::SearchSuggestions { query } => {
+            encode_data(client.search_suggestions(&query).await?)
+        }
+        Command::Home => encode_data(client.home().await?),
+        Command::SearchFilters => encode_data(client.search_filters().await?),
+        Command::Collections { page } => encode_data(client.fetch_collections(page).await?),
+        Command::Path { path, page } => encode_data(client.fetch_path(&path, page).await?),
+        Command::Details { url } => encode_data(client.fetch_details(&url).await?),
+        Command::Actor { url } => encode_data(client.fetch_actor(&url).await?),
         Command::Comments { post_id, page } => {
-            Ok(json!(client.fetch_comments(post_id, page).await?))
+            encode_data(client.fetch_comments(post_id, page).await?)
         }
-        Command::Trailer { post_id } => Ok(json!(client.fetch_trailer(post_id).await?)),
+        Command::Trailer { post_id } => encode_data(client.fetch_trailer(post_id).await?),
         Command::Rate { post_id, rating } => {
             client.post_rating(post_id, rating).await?;
-            Ok(Value::Null)
+            encode_null()
         }
         Command::LikeComment { id } => {
             client.like_comment(&id).await?;
-            Ok(Value::Null)
+            encode_null()
         }
-        Command::AccountData => Ok(json!(client.account_data().await?)),
+        Command::AccountData => encode_data(client.account_data().await?),
         Command::ToggleScheduleWatched { id } => {
             client.toggle_schedule_watched(&id).await?;
-            Ok(Value::Null)
+            encode_null()
         }
         Command::Episodes {
             post_id,
             translator_id,
             schedules,
-        } => Ok(json!(
+        } => encode_data(
             client
                 .fetch_episodes(post_id, translator_id, &schedules)
-                .await?
-        )),
+                .await?,
+        ),
         Command::MovieStream {
             post_id,
             translator,
-        } => Ok(json!(
-            client.fetch_movie_stream(post_id, &translator).await?
-        )),
+            include_storyboard,
+        } => encode_data(
+            client
+                .fetch_movie_stream_with_options(post_id, &translator, include_storyboard)
+                .await?,
+        ),
         Command::EpisodeStream {
             post_id,
             translator_id,
             season,
             episode,
-        } => Ok(json!(
+            include_storyboard,
+        } => encode_data(
             client
-                .fetch_episode_stream(post_id, translator_id, season, episode)
-                .await?
-        )),
-        Command::FavoriteCategories => Ok(json!(client.fetch_favorites_categories().await?)),
+                .fetch_episode_stream_with_options(
+                    post_id,
+                    translator_id,
+                    season,
+                    episode,
+                    include_storyboard,
+                )
+                .await?,
+        ),
+        Command::Storyboard { url } => encode_data(client.fetch_storyboard(&url).await),
+        Command::FavoriteCategories => encode_data(client.fetch_favorites_categories().await?),
         Command::Favorites { category_id, page } => {
-            Ok(json!(client.fetch_favorites_page(category_id, page).await?))
+            encode_data(client.fetch_favorites_page(category_id, page).await?)
         }
         Command::SetFavorite {
             url,
             post_id,
             category_id,
             favorite,
-        } => Ok(json!(
+        } => encode_data(
             client
                 .set_favorite_details(&url, post_id, category_id, favorite)
-                .await?
-        )),
-        Command::History => Ok(json!({"entries": client.fetch_history().await?})),
-        Command::RemoveHistory { id, media_id } => Ok(json!({
-            "media_id": client.remove_history_remote(&id, media_id).await?
-        })),
+                .await?,
+        ),
+        Command::History => encode_data(HistoryPayload {
+            entries: client.fetch_history().await?,
+        }),
+        Command::RemoveHistory { id, media_id } => encode_data(RemovedHistoryPayload {
+            media_id: client.remove_history_remote(&id, media_id).await?,
+        }),
         Command::SetHistoryWatched { id, watched } => {
             client.set_history_watched(&id, watched).await?;
-            Ok(Value::Null)
+            encode_null()
         }
         Command::SaveWatch {
             post_id,
@@ -346,14 +410,14 @@ async fn invoke_read(command: Command, client: &RezkaClient) -> Result<Value, Fa
             client
                 .save_watch(post_id, translator_id, season, episode)
                 .await?;
-            Ok(Value::Null)
+            encode_null()
         }
     }
 }
 
 /// Runs a command to its reply. A read sent under a request id ends early,
 /// with an error nobody is waiting for, once the app drops it.
-fn invoke(command: Command, request_id: Option<u64>) -> Result<Value, Failure> {
+fn invoke(command: Command, request_id: Option<u64>) -> Result<String, Failure> {
     let droppable = request_id.filter(|_| command.is_read());
     wait(run(command), droppable)
 }
@@ -361,9 +425,9 @@ fn invoke(command: Command, request_id: Option<u64>) -> Result<Value, Failure> {
 /// Waits for `work` to finish or, when it runs under `id`, for the app to
 /// drop it, whichever comes first.
 fn wait(
-    work: impl Future<Output = Result<Value, Failure>>,
+    work: impl Future<Output = Result<String, Failure>>,
     id: Option<u64>,
-) -> Result<Value, Failure> {
+) -> Result<String, Failure> {
     let Some(id) = id else {
         return RUNTIME.block_on(work);
     };
@@ -378,33 +442,36 @@ fn wait(
     outcome
 }
 
-async fn run(command: Command) -> Result<Value, Failure> {
+async fn run(command: Command) -> Result<String, Failure> {
     match command {
         Command::Login { login, password } => {
             let _auth = AUTH.lock().await;
             CLIENT.check_stream_hosts();
             let user = CLIENT.login_session(&login, &password).await?;
-            Ok(json!({"user": user, "secret": CLIENT.export_session()?}))
+            encode_data(LoginPayload {
+                user,
+                secret: CLIENT.export_session()?,
+            })
         }
         Command::Restore { secret } => {
             let _auth = AUTH.lock().await;
             CLIENT.check_stream_hosts();
             // The reply carries whether the session was turned down, so the
             // app only throws the stored secret away when it is worthless.
-            CLIENT
+            let user = CLIENT
                 .import_session(&secret)
                 .await
-                .map(|user| json!(user))
                 .map_err(|error| Failure {
                     message: error.error.message,
                     kind: error.error.kind,
                     session_rejected: error.is_rejected,
-                })
+                })?;
+            encode_data(user)
         }
         Command::Logout => {
             let _auth = AUTH.lock().await;
             CLIENT.logout_session();
-            Ok(Value::Null)
+            encode_null()
         }
         command @ (Command::SetFavorite { .. }
         | Command::RemoveHistory { .. }
@@ -472,15 +539,16 @@ pub extern "system" fn Java_org_movo_app_core_NativeBridge_invoke<'caller>(
                 .map_err(|error| Failure::from(error.to_string()))
                 .and_then(|request| parse(&request))
                 .and_then(|(command, request_id)| invoke(command, request_id))
-                .map(|data| json!({"data": data}))
                 .unwrap_or_else(|failure| {
-                    json!({
-                        "error": failure.message,
-                        "code": failure.kind.code(),
-                        "rejected": failure.session_rejected,
+                    serde_json::to_string(&ErrorEnvelope {
+                        error: &failure.message,
+                        code: failure.kind.code(),
+                        rejected: failure.session_rejected,
+                    })
+                    .unwrap_or_else(|_| {
+                        r#"{"error":"The request stopped unexpectedly","code":"other","rejected":false}"#.to_string()
                     })
                 })
-                .to_string()
         });
         // A failed allocation here must not unwind out of an `extern "system"` function either,
         // so the conversion is fallible all the way down instead of relying on `caught` above it.
@@ -567,10 +635,10 @@ mod tests {
     /// Runs `work` under `id` on a thread of its own and hands back the
     /// outcome, or `None` if it was still waiting after a generous while.
     fn waited(
-        work: impl Future<Output = Result<Value, Failure>> + Send + 'static,
+        work: impl Future<Output = Result<String, Failure>> + Send + 'static,
         id: u64,
         before_drop: Duration,
-    ) -> Option<Result<Value, Failure>> {
+    ) -> Option<Result<String, Failure>> {
         let (sender, outcome) = std::sync::mpsc::channel();
         std::thread::spawn(move || sender.send(wait(work, Some(id))));
         std::thread::sleep(before_drop);
@@ -636,7 +704,7 @@ mod tests {
         let holding = async move {
             let _guard = DropGuard(flag);
             std::future::pending::<()>().await;
-            Ok(Value::Null)
+            encode_null()
         };
 
         assert!(waited(holding, 9_003, Duration::from_millis(50)).is_some());
@@ -649,8 +717,8 @@ mod tests {
     #[test]
     fn a_read_that_answers_leaves_nothing_behind() {
         assert!(matches!(
-            wait(async { Ok(Value::Null) }, Some(9_004)),
-            Ok(Value::Null)
+            wait(async { encode_null() }, Some(9_004)),
+            Ok(ref reply) if reply == r#"{"data":null}"#
         ));
         assert!(!READS.lock().unwrap().contains_key(&9_004));
     }

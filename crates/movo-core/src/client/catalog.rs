@@ -1,6 +1,22 @@
 use super::models::{CatalogCategory, MediaItem};
 use super::session::RezkaSession;
-use scraper::{Html, Selector};
+use scraper::{ElementRef, Html, Selector};
+use std::sync::LazyLock;
+
+static ITEM_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-content__inline_item").expect("static selector"));
+static LINK_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-content__inline_item-link a").expect("static selector"));
+static COVER_SEL: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(".b-content__inline_item-cover img").expect("static selector")
+});
+static MISC_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-content__inline_item-link div").expect("static selector"));
+static CAT_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".cat").expect("static selector"));
+static RATING_SEL: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(".rating, .b-content__inline_item-cover .rating").expect("static selector")
+});
 
 pub(super) fn resolve_item_posters(session: &RezkaSession, items: &mut [MediaItem]) {
     for item in items {
@@ -44,18 +60,22 @@ pub async fn fetch_catalog(
 
 pub fn parse_catalog_html(html: &str) -> Vec<MediaItem> {
     let document = Html::parse_document(html);
-    let item_selector = Selector::parse(".b-content__inline_item").unwrap();
-    let link_selector = Selector::parse(".b-content__inline_item-link a").unwrap();
-    let cover_selector = Selector::parse(".b-content__inline_item-cover img").unwrap();
-    let misc_selector = Selector::parse(".b-content__inline_item-link div").unwrap();
-    let cat_selector = Selector::parse(".cat").unwrap();
-    let rating_selector =
-        Selector::parse(".rating, .b-content__inline_item-cover .rating").unwrap();
+    parse_catalog_document(&document)
+}
 
+pub(super) fn parse_catalog_document(document: &Html) -> Vec<MediaItem> {
+    parse_catalog_elements(document.select(&ITEM_SEL))
+}
+
+pub(super) fn parse_catalog_in(root: ElementRef<'_>) -> Vec<MediaItem> {
+    parse_catalog_elements(root.select(&ITEM_SEL))
+}
+
+fn parse_catalog_elements<'a>(items: impl Iterator<Item = ElementRef<'a>>) -> Vec<MediaItem> {
     let mut results = Vec::new();
 
-    for element in document.select(&item_selector) {
-        let (title, url, id) = if let Some(link) = element.select(&link_selector).next() {
+    for element in items {
+        let (title, url, id) = if let Some(link) = element.select(&LINK_SEL).next() {
             let href = link.value().attr("href").unwrap_or_default().to_string();
             let title = link.text().collect::<String>().trim().to_string();
             let id = extract_id_from_url(&href);
@@ -65,7 +85,7 @@ pub fn parse_catalog_html(html: &str) -> Vec<MediaItem> {
         };
 
         let poster_url = element
-            .select(&cover_selector)
+            .select(&COVER_SEL)
             .next()
             .and_then(|img| {
                 img.value()
@@ -76,18 +96,18 @@ pub fn parse_catalog_html(html: &str) -> Vec<MediaItem> {
             .map(secure_poster_url);
 
         let info = element
-            .select(&misc_selector)
+            .select(&MISC_SEL)
             .next()
             .map(|div| div.text().collect::<String>().trim().to_string());
 
         let year = info.as_ref().and_then(|info_text| extract_year(info_text));
 
         let rating = element
-            .select(&rating_selector)
+            .select(&RATING_SEL)
             .next()
             .and_then(|r| r.text().collect::<String>().trim().parse::<f32>().ok());
 
-        let category = element.select(&cat_selector).next().and_then(|cat| {
+        let category = element.select(&CAT_SEL).next().and_then(|cat| {
             cat.value()
                 .attr("class")
                 .map(|c| c.replace("cat", "").trim().to_string())

@@ -30,6 +30,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import java.security.KeyStore
@@ -61,6 +62,15 @@ internal fun interface CoreTransport {
     fun cancel(id: Long) {}
 }
 
+@Serializable
+@PublishedApi
+internal data class BridgeEnvelope<T>(
+    val data: T? = null,
+    val error: String? = null,
+    val code: String = "other",
+    val rejected: Boolean = false,
+)
+
 object NativeBridge {
     val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -73,7 +83,7 @@ object NativeBridge {
      * mangles the name it gets on the JVM) or moving the file to another package all compile
      * cleanly and then fail with an UnsatisfiedLinkError on the app's first request.
      */
-    private external fun invoke(request: String): String
+    private external fun invoke(request: String): String?
 
     /** Drops a read [invoke] is running under [id]; the same rules as [invoke] hold for its name. */
     private external fun drop(id: Long)
@@ -82,7 +92,8 @@ object NativeBridge {
     private object JniTransport : CoreTransport {
         init { System.loadLibrary("movo_android") }
 
-        override fun send(request: String) = invoke(request)
+        override fun send(request: String) =
+            invoke(request) ?: """{"error":"The request stopped unexpectedly","code":"other","rejected":false}"""
 
         override fun cancel(id: Long) = drop(id)
     }
@@ -107,10 +118,15 @@ object NativeBridge {
     /** Resolves [core], which loads the Rust library on the calling thread. */
     internal fun warmUp() { core }
 
-    suspend fun call(type: String, fields: JsonObject = buildJsonObject {}): String = withContext(dispatcher) {
+    @PublishedApi
+    internal suspend fun rawCall(type: String, fields: JsonObject = buildJsonObject {}): String = withContext(dispatcher) {
         val id = requestIds.incrementAndGet()
         val request = buildJsonObject { put("request_id", id); put("type", type); fields.forEach { (key, value) -> put(key, value) } }
-        val response = json.parseToJsonElement(exchange(id, request.toString())).jsonObject
+        exchange(id, request.toString())
+    }
+
+    suspend fun call(type: String, fields: JsonObject = buildJsonObject {}): String = withContext(dispatcher) {
+        val response = json.parseToJsonElement(rawCall(type, fields)).jsonObject
         response["error"]?.jsonPrimitive?.content?.let {
             throw BridgeException(
                 it,
@@ -158,12 +174,17 @@ object NativeBridge {
     }
 
     /**
-     * Runs [type] on the core and parses its payload, both off the main thread. Callers must use
-     * this rather than decoding the [call] string themselves: catalog pages and media details are
-     * large enough that parsing them on the UI thread drops frames.
+     * Runs [type] on the core and decodes its envelope in a single JSON pass off the main thread,
+     * avoiding intermediate `JsonElement` DOM allocation and string re-serialization.
      */
     suspend inline fun <reified T> decode(type: String, fields: JsonObject = buildJsonObject {}): T =
-        withContext(dispatcher) { json.decodeFromString<T>(call(type, fields)) }
+        withContext(dispatcher) {
+            val envelope = json.decodeFromString<BridgeEnvelope<T>>(rawCall(type, fields))
+            envelope.error?.let { throw BridgeException(it, envelope.code, envelope.rejected) }
+            @Suppress("UNCHECKED_CAST")
+            if (null is T) envelope.data as T
+            else envelope.data ?: throw BridgeException("Missing response payload", "malformed", false)
+        }
 }
 
 /**

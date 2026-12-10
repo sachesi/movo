@@ -39,6 +39,15 @@ pub async fn fetch_movie_stream(
     post_id: i64,
     translator: &Translator,
 ) -> Result<StreamBundle, String> {
+    fetch_movie_stream_with_options(session, post_id, translator, true).await
+}
+
+pub async fn fetch_movie_stream_with_options(
+    session: &RezkaSession,
+    post_id: i64,
+    translator: &Translator,
+    include_storyboard: bool,
+) -> Result<StreamBundle, String> {
     let tr_id = if translator.id <= 0 {
         238
     } else {
@@ -62,9 +71,7 @@ pub async fn fetch_movie_stream(
         .post_ajax("ajax/get_cdn_series/", &form_data)
         .await?;
     let mut bundle = parse_stream_json(&json_resp, post_id, tr_id, None, None)?;
-    cdn::prefer_reachable(session, &mut bundle).await;
-    absolutize_storyboard(session, &mut bundle);
-    load_storyboard(session, &mut bundle).await;
+    finalize_bundle(session, &mut bundle, include_storyboard).await;
     Ok(bundle)
 }
 
@@ -74,6 +81,17 @@ pub async fn fetch_episode_stream(
     translator_id: i64,
     season: i64,
     episode: i64,
+) -> Result<StreamBundle, String> {
+    fetch_episode_stream_with_options(session, post_id, translator_id, season, episode, true).await
+}
+
+pub async fn fetch_episode_stream_with_options(
+    session: &RezkaSession,
+    post_id: i64,
+    translator_id: i64,
+    season: i64,
+    episode: i64,
+    include_storyboard: bool,
 ) -> Result<StreamBundle, String> {
     let tr_id = if translator_id <= 0 {
         238
@@ -97,10 +115,31 @@ pub async fn fetch_episode_stream(
         .post_ajax("ajax/get_cdn_series/", &form_data)
         .await?;
     let mut bundle = parse_stream_json(&json_resp, post_id, tr_id, Some(season), Some(episode))?;
-    cdn::prefer_reachable(session, &mut bundle).await;
-    absolutize_storyboard(session, &mut bundle);
-    load_storyboard(session, &mut bundle).await;
+    finalize_bundle(session, &mut bundle, include_storyboard).await;
     Ok(bundle)
+}
+
+async fn finalize_bundle(
+    session: &RezkaSession,
+    bundle: &mut StreamBundle,
+    include_storyboard: bool,
+) {
+    absolutize_storyboard(session, bundle);
+    if include_storyboard {
+        let storyboard_url = bundle.storyboard_url.clone();
+        let (_, storyboard) = tokio::join!(
+            cdn::prefer_reachable(session, bundle),
+            fetch_storyboard_cues(session, storyboard_url.as_deref()),
+        );
+        bundle.storyboard = storyboard;
+    } else {
+        cdn::prefer_reachable(session, bundle).await;
+    }
+}
+
+pub async fn fetch_storyboard(session: &RezkaSession, url: &str) -> Vec<StoryboardCue> {
+    let resolved = session.resolve_url(url);
+    fetch_storyboard_cues(session, Some(resolved.as_str())).await
 }
 
 pub fn parse_stream_json(
@@ -202,12 +241,14 @@ fn absolutize_storyboard(session: &RezkaSession, bundle: &mut StreamBundle) {
 /// request gives up long before the session's own timeout and retries would.
 const STORYBOARD_TIME_LIMIT: Duration = Duration::from_secs(4);
 
-async fn load_storyboard(session: &RezkaSession, bundle: &mut StreamBundle) {
-    let Some(url) = bundle.storyboard_url.as_deref() else {
-        return;
+async fn fetch_storyboard_cues(session: &RezkaSession, url: Option<&str>) -> Vec<StoryboardCue> {
+    let Some(url) = url else {
+        return Vec::new();
     };
     if let Ok(Ok(vtt)) = tokio::time::timeout(STORYBOARD_TIME_LIMIT, session.get_html(url)).await {
-        bundle.storyboard = parse_storyboard(&vtt, url);
+        parse_storyboard(&vtt, url)
+    } else {
+        Vec::new()
     }
 }
 

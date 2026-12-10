@@ -11,3 +11,10 @@ resolver = "2"
 unsafe_op_in_unsafe_fn = "warn"
 
 [workspace.lints.clippy]
+
+[profile.release]
+# Keep default `panic = "unwind"` because `movo-android` catches panics at the JNI boundary.
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

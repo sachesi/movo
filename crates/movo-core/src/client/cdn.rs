@@ -45,18 +45,24 @@ struct Health {
 
 static HEALTH: LazyLock<Mutex<Health>> = LazyLock::new(Mutex::default);
 
-fn lock(health: &Mutex<Health>) -> MutexGuard<'_, Health> {
-    health.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn client(user_agent: &str) -> Option<reqwest::Client> {
+/// Shared CDN HTTP client with connection pooling and fixed timeouts, built once
+/// instead of re-initializing TLS root certificates on every stream fetch.
+static SHARED_CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
     reqwest::Client::builder()
-        .user_agent(user_agent)
+        .user_agent(super::session::DEFAULT_USER_AGENT)
         .connect_timeout(TIMEOUT)
         .timeout(TIMEOUT)
         .build()
         .map_err(|error| log::warn!("Could not build the CDN client: {}", error))
         .ok()
+});
+
+fn lock(health: &Mutex<Health>) -> MutexGuard<'_, Health> {
+    health.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn shared_client() -> Option<reqwest::Client> {
+    SHARED_CLIENT.clone()
 }
 
 fn url_origin(url: &str) -> String {
@@ -92,14 +98,14 @@ pub(super) fn with_mirrors(urls: Vec<String>) -> Vec<String> {
 
 /// Starts checking every host in the background, unless a check is running
 /// or the last one is recent enough. Does nothing outside a Tokio runtime.
-pub(super) fn check_if_due(user_agent: &str) {
+pub(super) fn check_if_due(_user_agent: &str) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
     };
     if !claim_check(&mut lock(&HEALTH), Instant::now()) {
         return;
     }
-    let Some(client) = client(user_agent) else {
+    let Some(client) = shared_client() else {
         lock(&HEALTH).checking = false;
         return;
     };
@@ -161,7 +167,7 @@ async fn check(client: &reqwest::Client, origins: &[String], health: &Mutex<Heal
 /// Android one walks the rest in order, waiting out each host that is down.
 pub(super) async fn prefer_reachable(session: &RezkaSession, bundle: &mut StreamBundle) {
     check_if_due(session.user_agent());
-    let Some(client) = client(session.user_agent()) else {
+    let Some(client) = shared_client() else {
         return;
     };
     promote_reachable(&client, session.referer(), &HEALTH, &mut bundle.streams).await;
@@ -228,10 +234,32 @@ async fn promote_reachable(
     }
 }
 
+async fn probe_url(client: &reqwest::Client, referer: &str, url: &str) -> bool {
+    // A host blocked on the way answers with a web page, not the file.
+    client
+        .get(url)
+        .header(REFERER, referer)
+        .header(RANGE, "bytes=0-0")
+        .send()
+        .await
+        .is_ok_and(|response| {
+            let is_page = response
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value.starts_with("text/html"));
+            response.status().is_success() && !is_page
+        })
+}
+
 /// Picks the candidate playback should start from: the first one whenever
 /// it answers, since that is the provider's choice, and otherwise whichever
-/// of the rest answered first. A first candidate on a host known to be down
-/// only wins by answering before all the others.
+/// of the rest answered first.
+///
+/// When the first host is not known down, probe it alone first so the common
+/// healthy case sends one keep-alive request instead of opening 11 parallel
+/// TLS connections across every mirror. When it is already marked down (or
+/// fails its probe), race the fallback mirrors in parallel.
 async fn reachable_candidate(
     client: &reqwest::Client,
     referer: &str,
@@ -239,49 +267,39 @@ async fn reachable_candidate(
     candidates: &[String],
 ) -> Option<usize> {
     let first_origin = url_origin(&candidates[0]);
-    let mut first_failed = lock(health).down.contains(&first_origin);
+    let first_known_down = lock(health).down.contains(&first_origin);
 
-    let mut probes = tokio::task::JoinSet::new();
-    for (index, url) in candidates.iter().enumerate() {
-        let request = client
-            .get(url)
-            .header(REFERER, referer)
-            .header(RANGE, "bytes=0-0");
-        probes.spawn(async move {
-            // A host blocked on the way answers with a web page, not the file.
-            let answered = request.send().await.is_ok_and(|response| {
-                let is_page = response
-                    .headers()
-                    .get(CONTENT_TYPE)
-                    .and_then(|value| value.to_str().ok())
-                    .is_some_and(|value| value.starts_with("text/html"));
-                response.status().is_success() && !is_page
-            });
-            (index, answered)
-        });
+    if !first_known_down {
+        if probe_url(client, referer, &candidates[0]).await {
+            return Some(0);
+        }
+        lock(health).down.insert(first_origin.clone());
     }
 
-    let mut first_answer = None;
+    let mut probes = tokio::task::JoinSet::new();
+    let start = if first_known_down { 0 } else { 1 };
+    for (index, url) in candidates.iter().enumerate().skip(start) {
+        let client = client.clone();
+        let referer = referer.to_string();
+        let url = url.clone();
+        probes.spawn(async move { (index, probe_url(&client, &referer, &url).await) });
+    }
+
     while let Some(result) = probes.join_next().await {
         let Ok((index, answered)) = result else {
             continue;
         };
         if index == 0 {
-            let mut health = lock(health);
             if answered {
-                health.down.remove(&first_origin);
+                lock(health).down.remove(&first_origin);
                 return Some(0);
             }
-            health.down.insert(first_origin.clone());
-            first_failed = true;
-        } else if answered && first_answer.is_none() {
-            first_answer = Some(index);
-        }
-        if first_failed && first_answer.is_some() {
-            break;
+            lock(health).down.insert(first_origin.clone());
+        } else if answered {
+            return Some(index);
         }
     }
-    first_answer
+    None
 }
 
 #[cfg(test)]

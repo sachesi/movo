@@ -7,6 +7,65 @@ use super::session::RezkaSession;
 use crate::error::{ClientError, ErrorKind};
 use scraper::{Html, Selector};
 use serde_json::Value;
+use std::sync::LazyLock;
+
+static USER_NAME_SEL: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(".b-users__panel .user_name, .b-topbar__profile .name, .user-name")
+        .expect("static selector")
+});
+static VIP_SEL: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(
+        ".b-users__panel .vip, .vip-badge, .b-topbar__profile .vip, .b-users__panel_vip",
+    )
+    .expect("static selector")
+});
+static PROFILE_MARKER_SEL: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse("#email, .b-userprofile__avatar_holder").expect("static selector")
+});
+static HEAD_TITLE_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("head title").expect("static selector"));
+static EMAIL_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("#email").expect("static selector"));
+static AVATAR_SEL: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(".b-userprofile__avatar_holder img").expect("static selector")
+});
+static NOTIF_BLOCK_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-seriesupdate__block").expect("static selector"));
+static NOTIF_DATE_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-seriesupdate__block_date").expect("static selector"));
+static NOTIF_TRACKED_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".tracked").expect("static selector"));
+static NOTIF_LINK_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-seriesupdate__block_list_link").expect("static selector"));
+static NOTIF_SEASON_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".season").expect("static selector"));
+static NOTIF_CELL_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".cell-2").expect("static selector"));
+static PREM_USER_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-tophead-premuser").expect("static selector"));
+static FAV_CAT_ITEM_SEL: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(".b-favorites_content__cats_list_item[data-cat_id]").expect("static selector")
+});
+static FAV_NAME_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".name").expect("static selector"));
+static FAV_COUNT_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".num-holder, .num").expect("static selector"));
+static HISTORY_PAGE_SEL: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(".b-videosaves, .b-videosaves__list, .b-videosaves__list_item")
+        .expect("static selector")
+});
+static HISTORY_ITEM_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-videosaves__list_item").expect("static selector"));
+static HISTORY_LINK_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".title a").expect("static selector"));
+static HISTORY_DELETE_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".delete[data-id]").expect("static selector"));
+static HISTORY_DATE_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".date").expect("static selector"));
+static HISTORY_INFO_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".info").expect("static selector"));
+static HISTORY_ADD_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".new-episode").expect("static selector"));
 
 pub async fn login_ephemeral(
     session: &RezkaSession,
@@ -86,21 +145,18 @@ pub async fn login(
 
 pub fn extract_logged_in_username(html: &str) -> Option<String> {
     let doc = Html::parse_document(html);
-    let user_sel =
-        Selector::parse(".b-users__panel .user_name, .b-topbar__profile .name, .user-name")
-            .unwrap();
-    doc.select(&user_sel)
+    doc.select(&USER_NAME_SEL)
         .next()
         .map(|el| el.text().collect::<String>().trim().to_string())
 }
 
 pub fn extract_vip_status(html: &str) -> bool {
     let doc = Html::parse_document(html);
-    let vip_sel = Selector::parse(
-        ".b-users__panel .vip, .vip-badge, .b-topbar__profile .vip, .b-users__panel_vip",
-    )
-    .unwrap();
-    if doc.select(&vip_sel).next().is_some() {
+    extract_vip_status_in(&doc, html)
+}
+
+fn extract_vip_status_in(doc: &Html, html: &str) -> bool {
+    if doc.select(&VIP_SEL).next().is_some() {
         return true;
     }
     html.contains("pjs-prem-quality") || html.contains("user-vip") || html.contains("Премиум")
@@ -132,13 +188,11 @@ fn parse_verified_profile_opt(
     user_id: &str,
 ) -> Result<Option<UserProfile>, ClientError> {
     let doc = Html::parse_document(html);
-    let profile_marker = Selector::parse("#email, .b-userprofile__avatar_holder").unwrap();
-    if doc.select(&profile_marker).next().is_none() {
+    if doc.select(&PROFILE_MARKER_SEL).next().is_none() {
         return Ok(None);
     }
-    let title = Selector::parse("head title").unwrap();
     let username = doc
-        .select(&title)
+        .select(&HEAD_TITLE_SEL)
         .next()
         .map(|node| node.text().collect::<String>().trim().to_string())
         .filter(|name| !name.is_empty())
@@ -149,13 +203,13 @@ fn parse_verified_profile_opt(
             )
         })?;
     let email = doc
-        .select(&Selector::parse("#email").unwrap())
+        .select(&EMAIL_SEL)
         .next()
         .and_then(|node| node.value().attr("value"))
         .map(str::to_string)
         .filter(|value| !value.is_empty());
     let avatar_url = doc
-        .select(&Selector::parse(".b-userprofile__avatar_holder img").unwrap())
+        .select(&AVATAR_SEL)
         .next()
         .and_then(|node| node.value().attr("src"))
         .map(str::to_string);
@@ -163,7 +217,7 @@ fn parse_verified_profile_opt(
         user_id: user_id.to_string(),
         username,
         is_logged_in: true,
-        is_vip: extract_vip_status(html),
+        is_vip: extract_vip_status_in(&doc, html),
         email,
         avatar_url,
         premium_days: None,
@@ -188,19 +242,12 @@ pub async fn fetch_notifications(
 
 fn parse_notifications(html: &str) -> (Vec<NotificationGroup>, Option<u32>) {
     let document = Html::parse_document(html);
-    let block_selector = Selector::parse(".b-seriesupdate__block").unwrap();
-    let date_selector = Selector::parse(".b-seriesupdate__block_date").unwrap();
-    let tracked_selector = Selector::parse(".tracked").unwrap();
-    let link_selector = Selector::parse(".b-seriesupdate__block_list_link").unwrap();
-    let info_selectors = [
-        Selector::parse(".season").unwrap(),
-        Selector::parse(".cell-2").unwrap(),
-    ];
+    let info_selectors = [&*NOTIF_SEASON_SEL, &*NOTIF_CELL_SEL];
     let groups = document
-        .select(&block_selector)
+        .select(&NOTIF_BLOCK_SEL)
         .map(|group| NotificationGroup {
             date: group
-                .select(&date_selector)
+                .select(&NOTIF_DATE_SEL)
                 .next()
                 .map(|node| {
                     node.text()
@@ -211,9 +258,9 @@ fn parse_notifications(html: &str) -> (Vec<NotificationGroup>, Option<u32>) {
                 })
                 .unwrap_or_default(),
             items: group
-                .select(&tracked_selector)
+                .select(&NOTIF_TRACKED_SEL)
                 .filter_map(|item| {
-                    let link = item.select(&link_selector).next()?;
+                    let link = item.select(&NOTIF_LINK_SEL).next()?;
                     Some(NotificationItem {
                         title: link.text().collect::<String>().trim().to_string(),
                         url: link.value().attr("href")?.to_string(),
@@ -231,7 +278,7 @@ fn parse_notifications(html: &str) -> (Vec<NotificationGroup>, Option<u32>) {
         .filter(|group| !group.items.is_empty())
         .collect();
     let premium_days = document
-        .select(&Selector::parse(".b-tophead-premuser").unwrap())
+        .select(&PREM_USER_SEL)
         .next()
         .map(|node| node.text().collect::<String>())
         .map(|value| {
@@ -258,13 +305,9 @@ pub async fn fetch_favorites_categories(
 
 pub fn parse_favorites_categories(html_content: &str) -> Vec<FavoritesCollection> {
     let doc = Html::parse_document(html_content);
-    let item_sel = Selector::parse(".b-favorites_content__cats_list_item[data-cat_id]").unwrap();
-    let name_sel = Selector::parse(".name").unwrap();
-    let count_sel = Selector::parse(".num-holder, .num").unwrap();
-
     let mut cats = Vec::new();
 
-    for item in doc.select(&item_sel) {
+    for item in doc.select(&FAV_CAT_ITEM_SEL) {
         let Some(id) = item
             .value()
             .attr("data-cat_id")
@@ -273,12 +316,12 @@ pub fn parse_favorites_categories(html_content: &str) -> Vec<FavoritesCollection
             continue;
         };
         let name = item
-            .select(&name_sel)
+            .select(&FAV_NAME_SEL)
             .next()
             .map(|el| el.text().collect::<String>().trim().to_string())
             .unwrap_or_else(|| "Коллекция".to_string());
         let count_str = item
-            .select(&count_sel)
+            .select(&FAV_COUNT_SEL)
             .next()
             .map(|el| el.text().collect::<String>().trim().to_string())
             .unwrap_or_default();
@@ -342,15 +385,13 @@ pub async fn fetch_history(session: &RezkaSession) -> Result<Vec<ServerHistoryEn
     let html = session.get_html("continue/").await?;
     require_authenticated_html(session, &html)?;
     let doc = Html::parse_document(&html);
-    let history_page =
-        Selector::parse(".b-videosaves, .b-videosaves__list, .b-videosaves__list_item").unwrap();
-    if doc.select(&history_page).next().is_none() {
+    if doc.select(&HISTORY_PAGE_SEL).next().is_none() {
         return Err(ClientError::new(
             ErrorKind::Malformed,
             "The provider returned an invalid history page",
         ));
     }
-    let mut entries = parse_history(&html);
+    let mut entries = parse_history_document(&doc);
     for entry in &mut entries {
         entry.poster_url = entry
             .poster_url
@@ -361,19 +402,16 @@ pub async fn fetch_history(session: &RezkaSession) -> Result<Vec<ServerHistoryEn
 }
 
 pub fn parse_history(html: &str) -> Vec<ServerHistoryEntry> {
-    let doc = Html::parse_document(html);
-    let item_sel = Selector::parse(".b-videosaves__list_item").unwrap();
-    let link_sel = Selector::parse(".title a").unwrap();
-    let delete_sel = Selector::parse(".delete[data-id]").unwrap();
-    let date_sel = Selector::parse(".date").unwrap();
-    let info_sel = Selector::parse(".info").unwrap();
-    let additional_sel = Selector::parse(".new-episode").unwrap();
-    doc.select(&item_sel)
+    parse_history_document(&Html::parse_document(html))
+}
+
+fn parse_history_document(doc: &Html) -> Vec<ServerHistoryEntry> {
+    doc.select(&HISTORY_ITEM_SEL)
         .skip(1)
         .filter_map(|item| {
-            let link = item.select(&link_sel).next()?;
+            let link = item.select(&HISTORY_LINK_SEL).next()?;
             let id = item
-                .select(&delete_sel)
+                .select(&HISTORY_DELETE_SEL)
                 .next()?
                 .value()
                 .attr("data-id")?
@@ -384,17 +422,17 @@ pub fn parse_history(html: &str) -> Vec<ServerHistoryEntry> {
                 url: link.value().attr("href")?.to_string(),
                 poster_url: link.value().attr("data-cover_url").map(str::to_string),
                 info: item
-                    .select(&info_sel)
+                    .select(&HISTORY_INFO_SEL)
                     .next()
                     .map(|node| node.text().collect::<String>().trim().to_string())
                     .filter(|text| !text.is_empty()),
                 additional_info: item
-                    .select(&additional_sel)
+                    .select(&HISTORY_ADD_SEL)
                     .next()
                     .map(|node| node.text().collect::<String>().trim().to_string())
                     .filter(|text| !text.is_empty()),
                 date: item
-                    .select(&date_sel)
+                    .select(&HISTORY_DATE_SEL)
                     .next()
                     .map(|node| node.text().collect::<String>().trim().to_string())
                     .filter(|text| !text.is_empty()),

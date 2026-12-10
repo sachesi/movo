@@ -2,6 +2,26 @@ use super::super::models::{Comment, CommentsPage};
 use super::super::session::RezkaSession;
 use scraper::{Html, Selector};
 use serde_json::Value;
+use std::sync::LazyLock;
+
+static ITEM_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".comments-tree-item").expect("static selector"));
+static NAME_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".name").expect("static selector"));
+static AVATAR_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".ava img").expect("static selector"));
+static DATE_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".date").expect("static selector"));
+static TEXT_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".text div").expect("static selector"));
+static SPOILER_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".text_spoiler").expect("static selector"));
+static LIKE_COUNT_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-comment__like_it").expect("static selector"));
+static LIKED_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".show-likes-comment").expect("static selector"));
+static NAV_LINK_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-navigation a").expect("static selector"));
 
 pub async fn fetch_comments(
     session: &RezkaSession,
@@ -37,27 +57,19 @@ pub async fn fetch_comments(
 
 fn parse_comments(html: &str, navigation: &str, page: usize) -> CommentsPage {
     let document = Html::parse_fragment(html);
-    let item_selector = Selector::parse(".comments-tree-item").unwrap();
-    let name_selector = Selector::parse(".name").unwrap();
-    let avatar_selector = Selector::parse(".ava img").unwrap();
-    let date_selector = Selector::parse(".date").unwrap();
-    let text_selector = Selector::parse(".text div").unwrap();
-    let spoiler_selector = Selector::parse(".text_spoiler").unwrap();
-    let like_count_selector = Selector::parse(".b-comment__like_it").unwrap();
-    let liked_selector = Selector::parse(".show-likes-comment").unwrap();
     let items = document
-        .select(&item_selector)
+        .select(&ITEM_SEL)
         .map(|node| {
             let find = |selector: &Selector| node.select(selector).next();
             Comment {
                 id: node.value().attr("data-id").unwrap_or_default().to_string(),
-                username: find(&name_selector)
+                username: find(&NAME_SEL)
                     .map(|item| item.text().collect::<String>().trim().to_string())
                     .unwrap_or_default(),
-                avatar_url: find(&avatar_selector)
+                avatar_url: find(&AVATAR_SEL)
                     .and_then(|item| item.value().attr("src"))
                     .map(str::to_string),
-                date: find(&date_selector)
+                date: find(&DATE_SEL)
                     .map(|item| {
                         item.text()
                             .collect::<String>()
@@ -66,7 +78,7 @@ fn parse_comments(html: &str, navigation: &str, page: usize) -> CommentsPage {
                             .to_string()
                     })
                     .unwrap_or_default(),
-                text: find(&text_selector)
+                text: find(&TEXT_SEL)
                     .map(|item| {
                         item.text()
                             .collect::<Vec<_>>()
@@ -76,17 +88,17 @@ fn parse_comments(html: &str, navigation: &str, page: usize) -> CommentsPage {
                             .join(" ")
                     })
                     .unwrap_or_default(),
-                has_spoiler: find(&spoiler_selector).is_some(),
+                has_spoiler: find(&SPOILER_SEL).is_some(),
                 indent: node
                     .value()
                     .attr("data-indent")
                     .and_then(|value| value.parse().ok())
                     .unwrap_or(0),
-                likes: find(&like_count_selector)
+                likes: find(&LIKE_COUNT_SEL)
                     .and_then(|item| item.value().attr("data-likes_num"))
                     .and_then(|value| value.parse().ok())
                     .unwrap_or(0),
-                is_liked: find(&liked_selector).is_some_and(|item| {
+                is_liked: find(&LIKED_SEL).is_some_and(|item| {
                     item.value()
                         .attr("class")
                         .unwrap_or_default()
@@ -97,7 +109,7 @@ fn parse_comments(html: &str, navigation: &str, page: usize) -> CommentsPage {
         .collect();
     let nav = Html::parse_fragment(navigation);
     let total_pages = nav
-        .select(&Selector::parse(".b-navigation a").unwrap())
+        .select(&NAV_LINK_SEL)
         .filter_map(|node| node.text().collect::<String>().trim().parse().ok())
         .max()
         .unwrap_or(1);

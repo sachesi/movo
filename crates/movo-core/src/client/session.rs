@@ -16,7 +16,7 @@ mod throttle;
 use cookies::SharedCookieJar;
 use throttle::Throttle;
 
-const DEFAULT_USER_AGENT: &str =
+pub(super) const DEFAULT_USER_AGENT: &str =
     "Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
 pub const OFFICIAL_MIRROR: &str = "https://hdrzk.org";
 

@@ -9,6 +9,8 @@
 //! typed and still matches the listing letter for letter.
 
 use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
 /// One country: its code, its name in each language the app speaks, and the
 /// other spellings the provider or a person might use.
@@ -71,14 +73,24 @@ pub fn entries() -> Vec<CountryEntry> {
         .collect()
 }
 
+static ALIAS_TO_CODE: LazyLock<HashMap<String, &'static str>> = LazyLock::new(|| {
+    let mut map = HashMap::with_capacity(COUNTRIES.len() * 4);
+    for country in COUNTRIES {
+        map.insert(country.code.to_string(), country.code);
+        for name in country.names() {
+            map.insert(name, country.code);
+        }
+    }
+    map
+});
+
 /// The code of the country `name` refers to, or the name itself, trimmed and
 /// lower-cased, when no country is known by it.
 pub fn canonical(name: &str) -> String {
     let name = name.trim().to_lowercase();
-    COUNTRIES
-        .iter()
-        .find(|country| country.code == name || country.names().any(|known| known == name))
-        .map(|country| country.code.to_string())
+    ALIAS_TO_CODE
+        .get(&name)
+        .map(|code| (*code).to_string())
         .unwrap_or(name)
 }
 

@@ -1,6 +1,23 @@
 use super::super::models::{ScheduleGroup, ScheduleItem, Season};
 use scraper::{Html, Selector};
 use std::collections::HashMap;
+use std::sync::LazyLock;
+
+static BLOCK_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".b-post__schedule_block").expect("static selector"));
+static TITLE_SEL: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(".b-post__schedule_block_title .title").expect("static selector")
+});
+static ROW_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("tr").expect("static selector"));
+static CELL_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("td").expect("static selector"));
+static MARKER_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("i[data-id]").expect("static selector"));
+static BOLD_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("b").expect("static selector"));
+static SPAN_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("span").expect("static selector"));
 
 /// Words the provider puts next to a season or an episode number, in the
 /// languages it serves.
@@ -99,25 +116,18 @@ pub fn mark_scheduled(seasons: &mut [Season], schedules: &[ScheduleGroup]) {
 }
 
 pub(super) fn parse_schedules(document: &Html) -> Vec<ScheduleGroup> {
-    let block = Selector::parse(".b-post__schedule_block").unwrap();
-    let title = Selector::parse(".b-post__schedule_block_title .title").unwrap();
-    let row = Selector::parse("tr").unwrap();
-    let cell = Selector::parse("td").unwrap();
-    let marker = Selector::parse("i[data-id]").unwrap();
-    let title_bold = Selector::parse("b").unwrap();
-    let title_span = Selector::parse("span").unwrap();
     document
-        .select(&block)
+        .select(&BLOCK_SEL)
         .map(|table| ScheduleGroup {
             name: table
-                .select(&title)
+                .select(&TITLE_SEL)
                 .next()
                 .map(|node| node.text().collect::<String>().trim().to_string())
                 .unwrap_or_default(),
             items: table
-                .select(&row)
+                .select(&ROW_SEL)
                 .filter_map(|row| {
-                    let cells = row.select(&cell).collect::<Vec<_>>();
+                    let cells = row.select(&CELL_SEL).collect::<Vec<_>>();
                     (cells.len() > 2).then(|| {
                         // The provider marks a released episode with a
                         // check mark inside a span; only its text belongs
@@ -127,7 +137,9 @@ pub(super) fn parse_schedules(document: &Html) -> Vec<ScheduleGroup> {
                             .get(4)
                             .map(|node| node.text().collect::<String>().trim().to_string())
                             .filter(|text| !text.is_empty());
-                        let watch = cells.get(2).and_then(|node| node.select(&marker).next());
+                        let watch = cells
+                            .get(2)
+                            .and_then(|node| node.select(&MARKER_SEL).next());
                         ScheduleItem {
                             id: watch
                                 .and_then(|node| node.value().attr("data-id"))
@@ -135,14 +147,14 @@ pub(super) fn parse_schedules(document: &Html) -> Vec<ScheduleGroup> {
                                 .to_string(),
                             episode: cells[0].text().collect::<String>().trim().to_string(),
                             title: cells[1]
-                                .select(&title_bold)
+                                .select(&BOLD_SEL)
                                 .next()
                                 .map(|node| node.text().collect::<String>().trim().to_string())
                                 .unwrap_or_else(|| {
                                     cells[1].text().collect::<String>().trim().to_string()
                                 }),
                             original_title: cells[1]
-                                .select(&title_span)
+                                .select(&SPAN_SEL)
                                 .next()
                                 .map(|node| node.text().collect::<String>().trim().to_string()),
                             date: cells
