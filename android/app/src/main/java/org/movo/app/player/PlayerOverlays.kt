@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -56,6 +57,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -331,6 +333,7 @@ internal fun GestureHudPill(feedback: GestureFeedback, modifier: Modifier = Modi
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SeekRow(
     positionMs: Long,
@@ -403,6 +406,14 @@ internal fun SeekRow(
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.widthIn(min = 44.dp),
             )
+            val sliderColors = SliderDefaults.colors(
+                thumbColor = accent,
+                activeTrackColor = accent,
+                inactiveTrackColor = Color.White.copy(alpha = 0.28f),
+                disabledThumbColor = Color.White.copy(alpha = 0.5f),
+                disabledActiveTrackColor = Color.White.copy(alpha = 0.25f),
+                disabledInactiveTrackColor = Color.White.copy(alpha = 0.15f),
+            )
             Slider(
                 value = activePosition.coerceIn(0f, duration.toFloat()),
                 onValueChange = { dragging = true; dragPosition = it },
@@ -412,14 +423,23 @@ internal fun SeekRow(
                 },
                 valueRange = 0f..duration.toFloat(),
                 enabled = durationMs > 0,
-                colors = SliderDefaults.colors(
-                    thumbColor = accent,
-                    activeTrackColor = accent,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.24f),
-                    disabledThumbColor = Color.White.copy(alpha = 0.5f),
-                    disabledActiveTrackColor = Color.White.copy(alpha = 0.25f),
-                    disabledInactiveTrackColor = Color.White.copy(alpha = 0.15f),
-                ),
+                colors = sliderColors,
+                thumb = {
+                    Box(
+                        Modifier
+                            .size(if (focused && isTv) 18.dp else 14.dp)
+                            .background(accent, CircleShape),
+                    )
+                },
+                track = { sliderState ->
+                    SliderDefaults.Track(
+                        sliderState = sliderState,
+                        colors = sliderColors,
+                        drawStopIndicator = null,
+                        thumbTrackGapSize = 0.dp,
+                        modifier = Modifier.height(4.dp),
+                    )
+                },
                 modifier = Modifier
                     .weight(1f)
                     .onFocusChanged { focused = it.isFocused }

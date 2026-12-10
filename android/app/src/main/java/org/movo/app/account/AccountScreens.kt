@@ -239,7 +239,11 @@ internal fun LoginScreen(
                                 containerColor = TvMaterialTheme.colorScheme.primary,
                                 contentColor = TvMaterialTheme.colorScheme.onPrimary,
                             ),
-                        ) { TvText(submitLabel) }
+                        ) {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                TvText(submitLabel)
+                            }
+                        }
                     } else {
                         Button(
                             onClick = { login(name, password) },

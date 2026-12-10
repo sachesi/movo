@@ -200,7 +200,7 @@ private fun MovoApp(
 
     val settings = loadedSettings
     if (settings == null) {
-        val systemDark = isSystemInDarkTheme()
+        val systemDark = isSystemInDarkTheme() || isSystemTv
         MaterialTheme(colorScheme = movoStaticColorScheme(systemDark), shapes = MOVO_SHAPES) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Splash { Loading(stringResource(R.string.restoring_session)) }
@@ -224,7 +224,7 @@ private fun MovoApp(
     val useRail = usesNavigationRail(isTv, windowSize.widthSizeClass)
     val compactHeight = windowSize.heightSizeClass == WindowHeightSizeClass.Compact
 
-    val isDark = resolveDarkTheme(settings.theme, isSystemInDarkTheme())
+    val isDark = resolveDarkTheme(settings.theme, isSystemInDarkTheme(), isTv)
     val dynamic = settings.useDynamicColor && Build.VERSION.SDK_INT >= 31
     val colorScheme = when {
         dynamic && isDark -> dynamicDarkColorScheme(context)
@@ -337,17 +337,58 @@ private fun MovoApp(
 private fun movoStaticColorScheme(isDark: Boolean): ColorScheme = if (isDark) {
     darkColorScheme(
         primary = MovoBlue,
-        secondary = MovoBlue,
+        onPrimary = Color(0xFF003258),
+        primaryContainer = Color(0xFF00497D),
+        onPrimaryContainer = Color(0xFFD1E4FF),
+        secondary = Color(0xFFBBC7DB),
+        onSecondary = Color(0xFF253140),
+        secondaryContainer = Color(0xFF253345),
+        onSecondaryContainer = Color(0xFFD7E3F7),
         tertiary = Color(0xFFB9E5FF),
-        background = Color(0xFF0E1014),
-        surface = Color(0xFF101114),
-        surfaceVariant = Color(0xFF1E222B),
+        onTertiary = Color(0xFF003547),
+        tertiaryContainer = Color(0xFF194B63),
+        onTertiaryContainer = Color(0xFFD4F0FF),
+        background = Color(0xFF0E1116),
+        onBackground = Color(0xFFE3E7EE),
+        surface = Color(0xFF11141A),
+        onSurface = Color(0xFFE3E7EE),
+        surfaceVariant = Color(0xFF1C212B),
+        onSurfaceVariant = Color(0xFFB8C0CE),
+        surfaceContainerLowest = Color(0xFF0B0D12),
+        surfaceContainerLow = Color(0xFF151921),
+        surfaceContainer = Color(0xFF191E28),
+        surfaceContainerHigh = Color(0xFF212734),
+        surfaceContainerHighest = Color(0xFF2A3140),
+        outline = Color(0xFF5D6675),
+        outlineVariant = Color(0xFF333B49),
     )
 } else {
     lightColorScheme(
         primary = Color(0xFF0061A4),
-        secondary = Color(0xFF2D70D4),
-        tertiary = Color(0xFF003B6B),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFD1E4FF),
+        onPrimaryContainer = Color(0xFF001D36),
+        secondary = Color(0xFF535F70),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFD7E3F7),
+        onSecondaryContainer = Color(0xFF101C2B),
+        tertiary = Color(0xFF006687),
+        onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFC2E8FF),
+        onTertiaryContainer = Color(0xFF001E2C),
+        background = Color(0xFFF8F9FC),
+        onBackground = Color(0xFF191C20),
+        surface = Color(0xFFF8F9FC),
+        onSurface = Color(0xFF191C20),
+        surfaceVariant = Color(0xFFE0E5EE),
+        onSurfaceVariant = Color(0xFF43474E),
+        surfaceContainerLowest = Color.White,
+        surfaceContainerLow = Color(0xFFF2F4F8),
+        surfaceContainer = Color(0xFFECEFF5),
+        surfaceContainerHigh = Color(0xFFE6E9F0),
+        surfaceContainerHighest = Color(0xFFE0E4EC),
+        outline = Color(0xFF73777F),
+        outlineVariant = Color(0xFFC3C7CF),
     )
 }
 
@@ -360,8 +401,8 @@ private val MOVO_SHAPES = Shapes(
 internal fun usesNavigationRail(isTv: Boolean, width: WindowWidthSizeClass) =
     isTv || width != WindowWidthSizeClass.Compact
 
-internal fun resolveDarkTheme(theme: ThemePref, systemDark: Boolean) = when (theme) {
-    ThemePref.System -> systemDark
+internal fun resolveDarkTheme(theme: ThemePref, systemDark: Boolean, isTv: Boolean = false) = when (theme) {
+    ThemePref.System -> if (isTv) true else systemDark
     ThemePref.Light -> false
     ThemePref.Dark -> true
 }

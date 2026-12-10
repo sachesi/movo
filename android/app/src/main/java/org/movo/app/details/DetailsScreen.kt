@@ -323,28 +323,31 @@ internal fun DetailsScreen(
     ) { padding ->
         CompositionLocalProvider(LocalTvFocusMemory provides (if (isTv) focusMemory else null)) {
             Box(Modifier.padding(padding).fillMaxSize()) {
-                // Soft hero backdrop behind the top of the page.
-                (details.posterHqUrl ?: details.posterUrl)?.let { backdropUrl ->
-                    Box(Modifier.fillMaxWidth().height(if (isTv) 320.dp else 260.dp)) {
-                        AsyncImage(
-                            model = backdropUrl,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize().alpha(0.22f),
-                            contentScale = ContentScale.Crop,
-                        )
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            backgroundColor.copy(alpha = 0.25f),
-                                            backgroundColor.copy(alpha = 0.82f),
-                                            backgroundColor,
+                // Soft hero backdrop on phone and tablet; skipped on TV to avoid full-screen alpha
+                // overdraw on low-fill-rate television GPUs.
+                if (!isTv) {
+                    (details.posterHqUrl ?: details.posterUrl)?.let { backdropUrl ->
+                        Box(Modifier.fillMaxWidth().height(260.dp)) {
+                            AsyncImage(
+                                model = backdropUrl,
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize().alpha(0.22f),
+                                contentScale = ContentScale.Crop,
+                            )
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                backgroundColor.copy(alpha = 0.25f),
+                                                backgroundColor.copy(alpha = 0.82f),
+                                                backgroundColor,
+                                            ),
                                         ),
                                     ),
-                                ),
-                        )
+                            )
+                        }
                     }
                 }
 
@@ -364,7 +367,7 @@ internal fun DetailsScreen(
                             } else {
                                 PaddingValues(if (wideContent) 24.dp else 16.dp)
                             },
-                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 18.dp),
                         ) {
                             item("hero") {
                                 DetailsHeroHeader(
@@ -727,7 +730,7 @@ private fun DetailsHeroHeader(
     val fold = LocalFold.current?.takeIf { it.orientation == FoldingFeature.Orientation.VERTICAL }
     var rowLeft by remember { mutableStateOf<Float?>(null) }
     val density = LocalDensity.current
-    val posterWidth = if (isTv) 210.dp else if (wideContent) 180.dp else 128.dp
+    val posterWidth = if (isTv) 156.dp else if (wideContent) 180.dp else 128.dp
     val leftPane = fold?.let { hinge ->
         rowLeft?.let { left -> with(density) { (hinge.bounds.left - left).toDp() } }
     }?.takeIf { it > posterWidth + 18.dp }
@@ -1157,13 +1160,19 @@ internal fun preferredTranslator(translators: List<Translator>, translatorId: Lo
     translators.firstOrNull { it.id == translatorId } ?: translators.firstOrNull()
 
 @Composable
-internal fun Translator.label(): String = listOfNotNull(
-    name,
-    stringResource(R.string.tag_premium).takeIf { premium },
-    stringResource(R.string.tag_camrip).takeIf { camrip },
-    stringResource(R.string.tag_ads).takeIf { hasAds },
-    stringResource(R.string.tag_director_cut).takeIf { directorCut },
-).joinToString(" · ")
+internal fun Translator.label(): String {
+    val premiumTag = stringResource(R.string.tag_premium)
+    val alreadyNamedPremium = name.contains(premiumTag, ignoreCase = true) ||
+        name.contains("премиум", ignoreCase = true) ||
+        name.contains("premium", ignoreCase = true)
+    return listOfNotNull(
+        name,
+        premiumTag.takeIf { premium && !alreadyNamedPremium },
+        stringResource(R.string.tag_camrip).takeIf { camrip },
+        stringResource(R.string.tag_ads).takeIf { hasAds },
+        stringResource(R.string.tag_director_cut).takeIf { directorCut },
+    ).joinToString(" · ")
+}
 
 @Composable
 private fun RatingRow(details: MediaDetails) {

@@ -193,7 +193,7 @@ private fun TvCatalogSurface(state: AppState, model: MovoViewModel) {
                 start = TV_OVERSCAN_HORIZONTAL,
                 end = TV_OVERSCAN_HORIZONTAL,
                 top = TV_OVERSCAN_VERTICAL,
-                bottom = 8.dp,
+                bottom = 4.dp,
             ),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.focusRestorer().focusGroup(),
@@ -217,7 +217,11 @@ private fun TvCatalogSurface(state: AppState, model: MovoViewModel) {
         }
         if (state.catalogView == CatalogView.Home) {
             if (state.homeSections.isNotEmpty()) {
-                TvHomeScreen(state.homeSections, state.focusedUrl) { url, key ->
+                TvHomeScreen(
+                    sections = state.homeSections,
+                    focusedUrl = state.focusedUrl,
+                    topPadding = 10.dp,
+                ) { url, key ->
                     model.openDetails(url, key)
                 }
             } else {
@@ -471,6 +475,7 @@ private fun ContinueWatchingCard(
 internal fun TvHomeScreen(
     sections: List<HomeSection>,
     focusedUrl: String? = null,
+    topPadding: androidx.compose.ui.unit.Dp = TV_OVERSCAN_VERTICAL,
     open: (String, String) -> Unit,
 ) {
     val shown = sections.filter { it.items.isNotEmpty() }
@@ -479,14 +484,19 @@ internal fun TvHomeScreen(
         LazyColumn(
             Modifier.fillMaxSize().testTag("tv-home-list").focusRestorer().focusGroup(),
             state = rememberLazyListState(initialFirstVisibleItemIndex = railIndex),
-            contentPadding = PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            contentPadding = PaddingValues(
+                start = TV_OVERSCAN_HORIZONTAL,
+                end = TV_OVERSCAN_HORIZONTAL,
+                top = topPadding,
+                bottom = TV_OVERSCAN_VERTICAL,
+            ),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             shown.forEachIndexed { index, section ->
                 item(section.id) {
                     Column(
                         Modifier.testTag("tv-home-rail-${section.id}"),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             stringResource(section.title),
@@ -496,12 +506,12 @@ internal fun TvHomeScreen(
                         )
                         LazyRow(
                             state = rememberLazyListState(initialFirstVisibleItemIndex = if (index == railIndex) cardIndex else 0),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.focusRestorer().focusGroup(),
                         ) {
                             items(section.items, key = { media -> media.url }) { media ->
                                 val key = "${section.id}:${media.url}"
-                                Box(Modifier.width(176.dp).testTag("tv-home-card-$key")) {
+                                Box(Modifier.width(156.dp).testTag("tv-home-card-$key")) {
                                     MediaCard(media, true, focusKey = key) { open(media.url, key) }
                                 }
                             }
@@ -782,9 +792,6 @@ internal fun MediaCard(
 @Composable
 private fun MediaCardContent(item: MediaItem, isTv: Boolean, shape: Shape) {
     val tile = placeholderTile()
-    val scrim = remember {
-        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))
-    }
     Box(
         Modifier
             .fillMaxWidth()
@@ -800,10 +807,11 @@ private fun MediaCardContent(item: MediaItem, isTv: Boolean, shape: Shape) {
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
         )
+        // On TV, keep badges opaque and skip the per-card gradient scrim to save GPU fill-rate.
         item.rating?.takeIf { it > 0f }?.let { score ->
             Surface(
                 modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
-                color = Color.Black.copy(alpha = 0.72f),
+                color = if (isTv) Color(0xFF141820) else Color.Black.copy(alpha = 0.72f),
                 contentColor = Color(0xFFFFD54F),
                 shape = RoundedCornerShape(6.dp),
             ) {
@@ -821,21 +829,26 @@ private fun MediaCardContent(item: MediaItem, isTv: Boolean, shape: Shape) {
                 }
             }
         }
-        item.category?.takeIf { it.isNotBlank() }?.let { slug ->
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .background(scrim)
-                    .padding(horizontal = 6.dp, vertical = 5.dp),
-            ) {
-                Text(
-                    categoryLabel(slug),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.92f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        if (!isTv) {
+            item.category?.takeIf { it.isNotBlank() }?.let { slug ->
+                val scrim = remember {
+                    Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .background(scrim)
+                        .padding(horizontal = 6.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        categoryLabel(slug),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -849,7 +862,8 @@ private fun MediaCardContent(item: MediaItem, isTv: Boolean, shape: Shape) {
         )
         val subtitle = listOfNotNull(
             item.year?.toString(),
-            item.info?.split(',')?.drop(1)?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() },
+            if (isTv) item.category?.takeIf { it.isNotBlank() }?.let { categoryLabel(it) }
+            else item.info?.split(',')?.drop(1)?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() },
         ).joinToString(" • ")
         Text(
             subtitle,

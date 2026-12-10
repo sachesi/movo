@@ -234,6 +234,8 @@ class ModelsTest {
         assertEquals(true, usesNavigationRail(true, WindowWidthSizeClass.Compact))
         assertEquals(true, resolveDarkTheme(ThemePref.System, true))
         assertEquals(false, resolveDarkTheme(ThemePref.System, false))
+        assertEquals(true, resolveDarkTheme(ThemePref.System, false, isTv = true))
+        assertEquals(false, resolveDarkTheme(ThemePref.Light, true, isTv = true))
         assertEquals(false, resolveDarkTheme(ThemePref.Light, true))
         assertEquals(true, resolveDarkTheme(ThemePref.Dark, false))
     }
