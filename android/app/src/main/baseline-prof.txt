@@ -1,6 +1,12 @@
-# Coarse startup profile for the app's own code. The Compose, Media3 and Coil artifacts ship their
-# own profiles, which the build merges alongside this one; this file exists so the app's screens,
-# view model and JNI bridge are AOT-compiled instead of interpreted on first run, which is what a
-# low-power TV box feels most.
+# Startup and hot-path profile for the app and key libraries that do not ship their own baseline
+# profiles (DataStore, kotlinx.serialization, Coil network/compose, OkHttp, Media3). Keeping this
+# AOT-compiled under speed-profile avoids JIT stalls on low-power Android TV hardware.
 HSPLorg/movo/app/**->**(**)**
 Lorg/movo/app/**;
+HSPLandroidx/datastore/preferences/core/**->**(**)**
+HSPLkotlinx/serialization/json/**->**(**)**
+HSPLcoil3/compose/**->**(**)**
+HSPLcoil3/network/okhttp/**->**(**)**
+HSPLokhttp3/**->**(**)**
+HSPLandroidx/media3/exoplayer/**->**(**)**
+HSPLandroidx/media3/ui/**->**(**)**

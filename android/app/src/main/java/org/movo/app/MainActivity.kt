@@ -341,8 +341,7 @@ private fun MovoApp(
                                 routeTransition.AnimatedContent(
                                     transitionSpec = {
                                         when {
-                                            reducedMotion -> EnterTransition.None togetherWith ExitTransition.None
-                                            isTv -> fadeIn(tween(140)) togetherWith fadeOut(tween(120))
+                                            reducedMotion || isTv -> EnterTransition.None togetherWith ExitTransition.None
                                             targetState == Screen.Details ->
                                                 (fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.96f)) togetherWith
                                                     fadeOut(tween(160))

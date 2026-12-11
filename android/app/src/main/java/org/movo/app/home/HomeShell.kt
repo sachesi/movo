@@ -318,6 +318,8 @@ private fun TvHomeFlow(
 }
 
 // Icon rail: safe-area padding, item padding, icon, item padding, safe-area padding.
+private val TOP_DRAWER_TABS = Tab.entries.filter { it != Tab.Account }
+
 private val LocalDrawerExit = compositionLocalOf<FocusRequester?> { null }
 private val RAIL_PADDING = 24.dp
 private val RAIL_WIDTH = RAIL_PADDING * 2 + 14.dp * 2 + 24.dp
@@ -428,7 +430,7 @@ private fun TvDrawerSheet(
             // The open sheet lies over the first cards, so a search to the right would skip them.
             // Right goes back to wherever the focus came from instead.
             CompositionLocalProvider(LocalDrawerExit provides contentFocus) {
-            Tab.entries.filter { it != Tab.Account }.forEach { tab ->
+            TOP_DRAWER_TABS.forEach { tab ->
                 TvDrawerItem(
                     tab = tab,
                     expanded = expanded,

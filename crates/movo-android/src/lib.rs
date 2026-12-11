@@ -25,8 +25,13 @@ static AUTH: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mu
 /// Serializes interactive account mutations against each other without
 /// blocking reads or background playback watch-sync polling.
 static MUTATIONS: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
-static RUNTIME: LazyLock<tokio::runtime::Runtime> =
-    LazyLock::new(|| tokio::runtime::Runtime::new().expect("Android runtime"));
+static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("Android runtime")
+});
 
 /// Reads the app is waiting on, by the id it sent each one under, so it can
 /// drop one it stopped waiting for instead of leaving it to run for nobody:

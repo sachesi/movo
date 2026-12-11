@@ -46,7 +46,6 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,7 +59,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
@@ -89,6 +87,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -101,6 +101,8 @@ import androidx.core.os.ConfigurationCompat
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.SelectableChipScale
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.movo.app.R
@@ -678,6 +680,40 @@ private fun TvContinueWatchingCard(
     }
 }
 
+private val BADGE_SHAPE = RoundedCornerShape(6.dp)
+private val TV_BADGE_BG = Color(0xFF141820)
+private val TOUCH_BADGE_BG = Color(0xB8000000)
+private val STAR_GOLD = Color(0xFFFFD54F)
+
+@Composable
+private fun rememberPosterRequest(url: String?, widthDp: Dp): Any? {
+    if (url.isNullOrEmpty()) return null
+    val context = LocalContext.current
+    val widthPx = with(LocalDensity.current) { widthDp.roundToPx() }
+    val heightPx = (widthPx * 3) / 2
+    return remember(url, widthPx, context) {
+        ImageRequest.Builder(context)
+            .data(url)
+            .size(widthPx, heightPx)
+            .build()
+    }
+}
+
+private fun formatScore(score: Float): String {
+    val tenths = (score * 10f).roundToInt()
+    return "${tenths / 10}.${tenths % 10}"
+}
+
+private fun secondCommaPart(info: String?): String? {
+    if (info.isNullOrEmpty()) return null
+    val first = info.indexOf(',')
+    if (first < 0) return null
+    val start = first + 1
+    val second = info.indexOf(',', start)
+    val slice = if (second < 0) info.substring(start) else info.substring(start, second)
+    return slice.trim().takeIf { it.isNotEmpty() }
+}
+
 @Composable
 private fun ContinueWatchingCardContent(
     entry: HistoryEntry,
@@ -685,10 +721,18 @@ private fun ContinueWatchingCardContent(
     isTv: Boolean,
     shape: Shape,
 ) {
-    Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(shape)) {
+    val request = rememberPosterRequest(entry.posterUrl, if (isTv) 156.dp else 148.dp)
+    // TvCard already clips its outer shape; skipping the redundant inner clip avoids a second
+    // Skia clip layer per poster card on low-fill-rate television GPUs.
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(2f / 3f)
+            .then(if (isTv) Modifier else Modifier.clip(shape)),
+    ) {
         val tile = placeholderTile()
         AsyncImage(
-            model = entry.posterUrl,
+            model = request,
             contentDescription = null,
             placeholder = tile,
             error = tile,
@@ -697,20 +741,16 @@ private fun ContinueWatchingCardContent(
             contentScale = ContentScale.Crop,
         )
         if (progress != null && progress.positionMs > 0L) {
-            Surface(
+            Text(
+                stringResource(R.string.resume_at, formatTime(progress.positionMs)),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = if (progress.fraction > 0f) 9.dp else 6.dp),
-                color = if (isTv) Color(0xFF141820) else Color.Black.copy(alpha = 0.72f),
-                contentColor = Color.White,
-                shape = RoundedCornerShape(6.dp),
-            ) {
-                Text(
-                    stringResource(R.string.resume_at, formatTime(progress.positionMs)),
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            }
+                    .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = if (progress.fraction > 0f) 9.dp else 6.dp)
+                    .background(if (isTv) TV_BADGE_BG else TOUCH_BADGE_BG, BADGE_SHAPE)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
             if (progress.fraction > 0f) {
                 LinearProgressIndicator(
                     progress = { progress.fraction },
@@ -897,8 +937,16 @@ internal fun PathHeader(title: String, isTv: Boolean, back: () -> Unit) {
 @Composable
 private fun CollectionCardContent(collection: CollectionItem) {
     val tile = placeholderTile()
+    val context = LocalContext.current
+    val widthPx = with(LocalDensity.current) { 260.dp.roundToPx() }
+    val heightPx = (widthPx * 9) / 16
+    val request = remember(collection.imageUrl, widthPx, context) {
+        collection.imageUrl?.takeIf { it.isNotEmpty() }?.let { url ->
+            ImageRequest.Builder(context).data(url).size(widthPx, heightPx).build()
+        }
+    }
     AsyncImage(
-        collection.imageUrl,
+        request,
         null,
         Modifier.fillMaxWidth().aspectRatio(16f / 9f),
         placeholder = tile,
@@ -1061,14 +1109,15 @@ internal fun MediaCard(
 @Composable
 private fun MediaCardContent(item: MediaItem, isTv: Boolean, shape: Shape) {
     val tile = placeholderTile()
+    val request = rememberPosterRequest(item.posterUrl, if (isTv) 156.dp else 126.dp)
     Box(
         Modifier
             .fillMaxWidth()
             .aspectRatio(2f / 3f)
-            .clip(shape),
+            .then(if (isTv) Modifier else Modifier.clip(shape)),
     ) {
         AsyncImage(
-            model = item.posterUrl,
+            model = request,
             contentDescription = null,
             placeholder = tile,
             error = tile,
@@ -1076,26 +1125,24 @@ private fun MediaCardContent(item: MediaItem, isTv: Boolean, shape: Shape) {
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
         )
-        // On TV, keep badges opaque and skip the per-card gradient scrim to save GPU fill-rate.
+        // Opaque lightweight badge (no nested Surface or per-card VectorPainter) to keep card
+        // composition and GPU fill-rate minimal on low-power TVs.
         item.rating?.takeIf { it > 0f }?.let { score ->
-            Surface(
-                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
-                color = if (isTv) Color(0xFF141820) else Color.Black.copy(alpha = 0.72f),
-                contentColor = Color(0xFFFFD54F),
-                shape = RoundedCornerShape(6.dp),
+            Row(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .background(if (isTv) TV_BADGE_BG else TOUCH_BADGE_BG, BADGE_SHAPE)
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Row(
-                    Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Icon(Icons.Default.Star, null, Modifier.size(11.dp))
-                    Text(
-                        "%.1f".format(score),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                    )
-                }
+                Text("★", style = MaterialTheme.typography.labelSmall, color = STAR_GOLD)
+                Text(
+                    formatScore(score),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                )
             }
         }
         if (!isTv) {
@@ -1132,7 +1179,7 @@ private fun MediaCardContent(item: MediaItem, isTv: Boolean, shape: Shape) {
         val subtitle = listOfNotNull(
             item.year?.toString(),
             if (isTv) item.category?.takeIf { it.isNotBlank() }?.let { categoryLabel(it) }
-            else item.info?.split(',')?.drop(1)?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() },
+            else secondCommaPart(item.info),
         ).joinToString(" • ")
         Text(
             subtitle,

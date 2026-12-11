@@ -128,7 +128,8 @@ fn parse_catalog_elements<'a>(items: impl Iterator<Item = ElementRef<'a>>) -> Ve
         let category = element.select(&CAT_SEL).next().and_then(|cat| {
             cat.value()
                 .attr("class")
-                .map(|c| c.replace("cat", "").trim().to_string())
+                .and_then(|c| c.split_whitespace().find(|token| *token != "cat"))
+                .map(str::to_string)
         });
 
         results.push(MediaItem {
@@ -175,14 +176,23 @@ fn secure_poster_url(url: &str) -> String {
 }
 
 fn extract_year(info: &str) -> Option<i32> {
-    let parts: Vec<&str> = info.split(',').collect();
-    if let Some(first) = parts.first() {
-        let year_str: String = first.chars().filter(|c| c.is_ascii_digit()).collect();
-        if year_str.len() == 4 {
-            return year_str.parse::<i32>().ok();
+    let first = info.split(',').next()?;
+    let mut digits = [0u8; 4];
+    let mut count = 0usize;
+    for byte in first.bytes() {
+        if byte.is_ascii_digit() {
+            if count == 4 {
+                return None;
+            }
+            digits[count] = byte;
+            count += 1;
         }
     }
-    None
+    if count == 4 {
+        std::str::from_utf8(&digits).ok()?.parse::<i32>().ok()
+    } else {
+        None
+    }
 }
 #[cfg(test)]
 mod tests {

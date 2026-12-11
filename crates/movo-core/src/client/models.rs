@@ -70,10 +70,23 @@ impl MediaItem {
     /// matched as a whole comma- or slash-separated part, reduced to its code
     /// the way [`parse_country_list`] reduces the names it is given.
     pub fn is_from(&self, countries: &[String]) -> bool {
+        self.is_from_except(countries, None)
+    }
+
+    pub(crate) fn is_from_except(&self, countries: &[String], allowed: Option<&str>) -> bool {
         self.info.as_deref().is_some_and(|info| {
-            info.split([',', '/'])
-                .map(super::countries::canonical)
-                .any(|part| countries.contains(&part))
+            info.split([',', '/']).any(|raw| {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() || trimmed.bytes().next().is_some_and(|b| b.is_ascii_digit())
+                {
+                    return false;
+                }
+                let code = super::countries::canonical_cow(trimmed);
+                if allowed == Some(code.as_ref()) {
+                    return false;
+                }
+                countries.iter().any(|entry| entry == code.as_ref())
+            })
         })
     }
 }

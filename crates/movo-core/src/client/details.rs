@@ -11,16 +11,17 @@ use std::sync::LazyLock;
 
 /// The numeric score in a rating line such as "IMDb: 7.8 (12 345)".
 static RATING_VALUE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\d+(?:[.,]\d+)?").expect("static regex"));
+    LazyLock::new(|| Regex::new(r"[0-9]+(?:[.,][0-9]+)?").expect("static regex"));
 /// The vote count in parentheses in the same line.
 static RATING_VOTES: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\(([\d\s]+)\)").expect("static regex"));
+    LazyLock::new(|| Regex::new(r"\(([0-9 \t\u{00a0}]+)\)").expect("static regex"));
 
 static TRAILER_URL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"https://[^\"'\s<]+"#).expect("static regex"));
+    LazyLock::new(|| Regex::new(r#"https://[^\"' \t\r\n<]+"#).expect("static regex"));
 
 static SCRIPT_TRANSLATOR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"initCDN(?:Movies|Series)Events\s*\(\s*\d+\s*,\s*(\d+)"#).expect("static regex")
+    Regex::new(r#"initCDN(?:Movies|Series)Events[ \t\r\n]*\([ \t\r\n]*[0-9]+[ \t\r\n]*,[ \t\r\n]*([0-9]+)"#)
+        .expect("static regex")
 });
 
 static TITLE_SEL: LazyLock<Selector> = LazyLock::new(|| {

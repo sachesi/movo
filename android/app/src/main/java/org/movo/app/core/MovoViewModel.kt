@@ -171,6 +171,7 @@ class MovoViewModel(
     private var pathReturnFocus: String? = null
     private val listings = HashMap<Tab, Listing>()
     private var favoriteGroupsCurrent = false
+    private var desiredHiddenCountries: String = ""
     private var appliedHiddenCountries: String? = null
     private var pendingHiddenCountries: String? = null
     private var hiddenCountriesJob: Job? = null
@@ -183,6 +184,7 @@ class MovoViewModel(
                 .map { it.hiddenCountries }
                 .distinctUntilChanged()
                 .collect { hidden ->
+                    desiredHiddenCountries = hidden
                     if (hidden == appliedHiddenCountries || hidden == pendingHiddenCountries) return@collect
                     applyAndReloadHiddenCountries(hidden)
                 }
@@ -196,6 +198,7 @@ class MovoViewModel(
 
     /** Saves and immediately pushes hidden countries to the core, purging every stale listing. */
     fun updateHiddenCountries(hidden: String) {
+        desiredHiddenCountries = hidden
         viewModelScope.launch { getApplication<Application>().save(Keys.HIDDEN_COUNTRIES, hidden) }
         if (hidden != appliedHiddenCountries && hidden != pendingHiddenCountries) {
             hiddenCountriesJob?.cancel()
@@ -262,9 +265,8 @@ class MovoViewModel(
     }
 
     private suspend fun ensureHiddenCountriesSynced() {
-        if (appliedHiddenCountries != null) return
-        val hidden = runCatching { getApplication<Application>().settings.first().hiddenCountries }.getOrDefault("")
-        applyHiddenCountries(hidden)
+        val desired = desiredHiddenCountries
+        if (appliedHiddenCountries != desired) applyHiddenCountries(desired)
     }
 
     private suspend fun applyAndReloadHiddenCountries(hidden: String) {
@@ -375,10 +377,22 @@ class MovoViewModel(
     }
 
     private fun restore() = run {
-        warmUpNativeBridge()
-        applyHiddenCountries(getApplication<Application>().settings.first().hiddenCountries)
-        val secret = store.secret() ?: return@run
-        val known = store.profile()
+        // Overlap native library load with DataStore and AndroidKeyStore reads so cold start pays
+        // the longest of them rather than their sum.
+        val (secret, known) = coroutineScope {
+            val bridgeReady = async { warmUpNativeBridge() }
+            val hiddenDeferred = async {
+                runCatching { getApplication<Application>().settings.first().hiddenCountries }.getOrDefault("")
+            }
+            val secretDeferred = async { store.secret() }
+            val profileDeferred = async { store.profile() }
+            bridgeReady.await()
+            val hidden = hiddenDeferred.await()
+            desiredHiddenCountries = hidden
+            applyHiddenCountries(hidden)
+            secretDeferred.await() to profileDeferred.await()
+        }
+        if (secret == null) return@run
         val restoring = viewModelScope.async {
             NativeBridge.decode<UserProfile>("restore", buildJsonObject { put("secret", secret) })
         }

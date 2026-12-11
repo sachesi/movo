@@ -9,6 +9,7 @@
 //! typed and still matches the listing letter for letter.
 
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -88,20 +89,28 @@ static ALIAS_TO_CODE: LazyLock<HashMap<String, &'static str>> = LazyLock::new(||
 /// lower-cased, when no country is known by it. Handles parenthetical
 /// qualifiers such as `"Германия (ФРГ)"`.
 pub fn canonical(name: &str) -> String {
-    let normalized = name.trim().to_lowercase();
+    canonical_cow(name).into_owned()
+}
+
+pub(crate) fn canonical_cow(name: &str) -> Cow<'static, str> {
+    let trimmed = name.trim();
+    if let Some(code) = ALIAS_TO_CODE.get(trimmed) {
+        return Cow::Borrowed(code);
+    }
+    let normalized = trimmed.to_lowercase();
     if let Some(code) = ALIAS_TO_CODE.get(&normalized) {
-        return (*code).to_string();
+        return Cow::Borrowed(code);
     }
     if let Some((base, rest)) = normalized.split_once('(') {
         if let Some(code) = ALIAS_TO_CODE.get(base.trim()) {
-            return (*code).to_string();
+            return Cow::Borrowed(code);
         }
         let inner = rest.trim_end_matches(')').trim();
         if let Some(code) = ALIAS_TO_CODE.get(inner) {
-            return (*code).to_string();
+            return Cow::Borrowed(code);
         }
     }
-    normalized
+    Cow::Owned(normalized)
 }
 
 /// The provider's `/country/<name>/` path for `code_or_name`, using `+` for

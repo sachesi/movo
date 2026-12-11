@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.MaterialTheme as TvMaterialTheme
@@ -30,6 +31,7 @@ import androidx.tv.material3.CardScale
 import androidx.tv.material3.ClickableChipScale
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.FilterChipDefaults
+import androidx.tv.material3.Glow
 import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.ListItemScale
 import androidx.tv.material3.SelectableChipScale
@@ -138,7 +140,7 @@ internal fun TvListItem(
 internal fun TvCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    scale: CardScale = CardDefaults.scale(focusedScale = 1.04f),
+    scale: CardScale = CardScale.None,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = MaterialTheme.shapes.medium
@@ -146,10 +148,15 @@ internal fun TvCard(
         onClick,
         modifier.tapToClick(true, onClick),
         shape = CardDefaults.shape(shape),
+        colors = CardDefaults.colors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ),
         scale = scale,
         border = CardDefaults.border(
             focusedBorder = Border(BorderStroke(3.dp, TvMaterialTheme.colorScheme.primary), shape = shape),
         ),
+        glow = CardDefaults.glow(Glow.None, Glow.None, Glow.None),
         content = content,
     )
 }
@@ -157,11 +164,12 @@ internal fun TvCard(
 /**
  * A tap on a tv-material surface takes its focus and runs its click. Focus first, so the
  * highlight follows the finger the way it follows the remote and the focus memory records the
- * row the user left from. Pure pointer input: adding `clickable` would put a second focus target
- * and a second click action on the same node.
+ * row the user left from. Skipped on real televisions, which have no touchscreen and would
+ * otherwise allocate hundreds of unused pointer-input coroutines and ripple draw nodes.
  */
 @Composable
 private fun Modifier.tapToClick(enabled: Boolean, onClick: () -> Unit): Modifier {
+    if (LocalConfiguration.current.isTelevision) return this
     val focusRequester = remember { FocusRequester() }
     val interactionSource = remember { MutableInteractionSource() }
     val latestEnabled by rememberUpdatedState(enabled)

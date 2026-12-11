@@ -4,9 +4,11 @@ import org.movo.app.core.CoreTransport
 import org.movo.app.core.MovoViewModel
 import org.movo.app.core.NativeBridge
 import org.movo.app.core.Tab
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -57,16 +59,22 @@ class MovoViewModelTest {
         ),
     )
 
+    private val createdModels = mutableListOf<MovoViewModel>()
+
+    private fun track(model: MovoViewModel): MovoViewModel = model.also { createdModels += it }
+
     private fun model(scheduler: kotlinx.coroutines.test.TestCoroutineScheduler): MovoViewModel {
         val dispatcher = StandardTestDispatcher(scheduler)
         Dispatchers.setMain(dispatcher)
         NativeBridge.transport = core
         NativeBridge.dispatcher = dispatcher
-        return MovoViewModel(ApplicationProvider.getApplicationContext())
+        return track(MovoViewModel(ApplicationProvider.getApplicationContext()))
     }
 
     @After
     fun tearDown() {
+        createdModels.forEach { it.viewModelScope.cancel() }
+        createdModels.clear()
         Dispatchers.resetMain()
         NativeBridge.dispatcher = Dispatchers.IO
     }
@@ -217,7 +225,7 @@ class MovoViewModelTest {
         Dispatchers.setMain(dispatcher)
         NativeBridge.transport = failing
         NativeBridge.dispatcher = dispatcher
-        val model = MovoViewModel(ApplicationProvider.getApplicationContext())
+        val model = track(MovoViewModel(ApplicationProvider.getApplicationContext()))
         model.openDetails("/films/dune")
         advanceUntilIdle()
         assertEquals(emptyList<Long>(), model.state.value.details?.favoriteCategoryIds)
@@ -258,7 +266,7 @@ class MovoViewModelTest {
         NativeBridge.dispatcher = dispatcher
 
         val savedState = androidx.lifecycle.SavedStateHandle(mapOf("nav.tab" to Tab.Catalog.name))
-        val restored = MovoViewModel(ApplicationProvider.getApplicationContext(), savedState)
+        val restored = track(MovoViewModel(ApplicationProvider.getApplicationContext(), savedState))
         restored.ensureHomeLoaded(Tab.Catalog, isTv = false)
         advanceUntilIdle()
 
@@ -277,7 +285,7 @@ class MovoViewModelTest {
         Dispatchers.setMain(dispatcher)
         NativeBridge.transport = twoTitles
         NativeBridge.dispatcher = dispatcher
-        val model = MovoViewModel(ApplicationProvider.getApplicationContext())
+        val model = track(MovoViewModel(ApplicationProvider.getApplicationContext()))
         model.openDetails("/films/dune")
         advanceUntilIdle()
         model.openDetails("/films/dune-two")
@@ -305,7 +313,7 @@ class MovoViewModelTest {
         Dispatchers.setMain(dispatcher)
         NativeBridge.transport = bridge
         NativeBridge.dispatcher = dispatcher
-        val model = MovoViewModel(ApplicationProvider.getApplicationContext())
+        val model = track(MovoViewModel(ApplicationProvider.getApplicationContext()))
         model.loadHome()
         advanceUntilIdle()
         assertEquals(1, model.state.value.homeSections.size)
@@ -319,6 +327,8 @@ class MovoViewModelTest {
 
         assertEquals(true, "set_hidden_countries" in bridge.requested)
         assertEquals(emptyList<org.movo.app.core.HomeSection>(), model.state.value.homeSections)
+        model.updateHiddenCountries("")
+        advanceUntilIdle()
     }
 
     @Test
@@ -333,7 +343,7 @@ class MovoViewModelTest {
         Dispatchers.setMain(dispatcher)
         NativeBridge.transport = bridge
         NativeBridge.dispatcher = dispatcher
-        val model = MovoViewModel(ApplicationProvider.getApplicationContext())
+        val model = track(MovoViewModel(ApplicationProvider.getApplicationContext()))
 
         model.openCountryCatalog("jp")
         advanceUntilIdle()

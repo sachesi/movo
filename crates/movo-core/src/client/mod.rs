@@ -124,7 +124,11 @@ impl RezkaClient {
         self.shown_except(items, None)
     }
 
-    fn shown_except(&self, items: Vec<MediaItem>, allowed_country: Option<&str>) -> Vec<MediaItem> {
+    fn shown_except(
+        &self,
+        mut items: Vec<MediaItem>,
+        allowed_country: Option<&str>,
+    ) -> Vec<MediaItem> {
         let hidden = self
             .hidden_countries
             .read()
@@ -133,23 +137,11 @@ impl RezkaClient {
             return items;
         }
         let allowed = allowed_country
-            .map(countries::canonical)
-            .filter(|code| !code.is_empty());
-        let active: Vec<String> = match allowed.as_deref() {
-            Some(code) => hidden
-                .iter()
-                .filter(|entry| entry.as_str() != code)
-                .cloned()
-                .collect(),
-            None => hidden.clone(),
-        };
-        if active.is_empty() {
-            return items;
-        }
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(countries::canonical_cow);
+        items.retain(|item| !item.is_from_except(&hidden, allowed.as_deref()));
         items
-            .into_iter()
-            .filter(|item| !item.is_from(&active))
-            .collect()
     }
 
     fn set_account(&self, user: Option<UserProfile>) {
@@ -195,10 +187,11 @@ impl RezkaClient {
         let raw =
             catalog::fetch_catalog_for_country(&self.session, country, category, filter, page)
                 .await?;
-        let mut items = self.shown_except(raw.clone(), country);
+        let raw_has_items = !raw.is_empty();
+        let mut items = self.shown_except(raw, country);
         // When hidden countries drop an entire first page, peek up to two
         // subsequent pages so listings do not appear empty while matches exist.
-        if page == 1 && !raw.is_empty() && items.is_empty() {
+        if page == 1 && raw_has_items && items.is_empty() {
             for next in 2..=3 {
                 let extra = catalog::fetch_catalog_for_country(
                     &self.session,

@@ -15,6 +15,10 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowRgb565
 import coil3.request.crossfade
+import coil3.size.Precision
+import kotlinx.coroutines.Dispatchers
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -25,7 +29,8 @@ private const val DISK_CACHE_BYTES = 128L * 1024L * 1024L
 
 /**
  * Configures the shared Coil image loader with provider headers, bounded memory/disk caches
- * (tighter on memory-constrained TV boxes) and RGB_565 decoding on TV.
+ * (tighter on memory-constrained TV boxes), capped decode parallelism so image decodes do not
+ * starve the Compose main thread on quad-core TVs, and RGB_565 decoding on TV.
  */
 class MovoApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
@@ -41,11 +46,21 @@ class MovoApplication : Application(), SingletonImageLoader.Factory {
         return ImageLoader.Builder(context)
             .crossfade(!tv)
             .allowRgb565(tv)
+            .precision(Precision.INEXACT)
+            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(if (tv) 2 else 4))
+            .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(if (tv) 4 else 8))
             .components {
                 add(
                     OkHttpNetworkFetcherFactory(
                         callFactory = {
                             OkHttpClient.Builder()
+                                .dispatcher(
+                                    Dispatcher().apply {
+                                        maxRequests = if (tv) 12 else 32
+                                        maxRequestsPerHost = if (tv) 4 else 8
+                                    },
+                                )
+                                .connectionPool(ConnectionPool(if (tv) 4 else 8, 5, TimeUnit.MINUTES))
                                 .connectTimeout(15, TimeUnit.SECONDS)
                                 .readTimeout(20, TimeUnit.SECONDS)
                                 .addInterceptor { chain ->
