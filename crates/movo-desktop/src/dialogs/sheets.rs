@@ -19,7 +19,10 @@ pub fn sign_in(modal: &SignInModal) -> View<Message> {
             .on_input(Message::SignInUsername)
             .on_submit(Message::SubmitSignIn)
             .enabled(!modal.busy)
-            .autofocus(),
+            .when(
+                modal.error.is_none() && modal.username.is_empty(),
+                Entry::autofocus,
+            ),
     );
     let pass_row = entry_row(
         tr!("account-password"),
@@ -27,7 +30,8 @@ pub fn sign_in(modal: &SignInModal) -> View<Message> {
             .revealable()
             .on_password_input(Message::SignInPassword)
             .on_submit(Message::SubmitSignIn)
-            .enabled(!modal.busy),
+            .enabled(!modal.busy)
+            .key("signin-password"),
     );
     let error = modal.error.as_ref().map(|message| {
         label(message)
@@ -396,7 +400,7 @@ fn comment_card(comment: &Comment, revealed: bool) -> View<Message> {
 
     let body: View<Message> = if comment.has_spoiler && !revealed {
         button(tr!("comments-show-spoiler"))
-            .flat()
+            .small()
             .on_press(Message::CommentsRevealSpoiler(comment.id.clone()))
             .align(Align::Start, Align::Center)
             .into()

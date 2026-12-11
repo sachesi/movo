@@ -124,7 +124,7 @@ sign_in() {
 expect_signed_in() {
     local deadline=$((SECONDS + 15))
     while [ "$SECONDS" -lt "$deadline" ]; do
-        if has_text "Signed in for this session only" || has_text "Sign Out" || has_text "Signed in as"; then
+        if has_text "Signed In for This Session Only" || has_text "Sign Out" || has_text "Signed in as"; then
             return 0
         fi
         sleep 0.2
@@ -134,7 +134,7 @@ expect_signed_in() {
 
 close_modals() {
     local deadline=$((SECONDS + 10))
-    while (has_text "Sign Out" || has_text "Signed in for this session only" || has_text "HDRezka Account") && [ "$SECONDS" -lt "$deadline" ]; do
+    while (has_text "Sign Out" || has_text "Signed In for This Session Only" || has_text "HDRezka Account") && [ "$SECONDS" -lt "$deadline" ]; do
         if has_text "Done"; then
             activate "Done"
         else

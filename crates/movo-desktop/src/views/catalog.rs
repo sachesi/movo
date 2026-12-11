@@ -53,10 +53,9 @@ pub fn page(state: &CatalogState, posters: &PosterStore, narrow: bool) -> Page<M
         empty_state("folder-videos-symbolic", tr!("catalog-empty")).into()
     } else {
         poster_grid(
-            &state.paged.cards,
+            &state.paged,
             posters.ready_paths(),
-            state.paged.loading_more,
-            state.paged.can_load_more(),
+            narrow,
             clearance,
             Message::OpenMedia,
             Message::CatalogScroll,

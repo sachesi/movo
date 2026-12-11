@@ -25,7 +25,7 @@ impl ListingState {
     }
 }
 
-pub fn page(state: &ListingState, posters: &PosterStore) -> Page<Message> {
+pub fn page(state: &ListingState, posters: &PosterStore, narrow: bool) -> Page<Message> {
     let page_id = state.id;
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
@@ -38,10 +38,9 @@ pub fn page(state: &ListingState, posters: &PosterStore) -> Page<Message> {
         empty_state("folder-videos-symbolic", tr!("list-empty")).into()
     } else {
         poster_grid(
-            &state.paged.cards,
+            &state.paged,
             posters.ready_paths(),
-            state.paged.loading_more,
-            state.paged.can_load_more(),
+            narrow,
             0.0,
             Message::OpenMedia,
             move |bounds| Message::ListingScroll { page_id, bounds },

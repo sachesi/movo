@@ -1,4 +1,5 @@
 use crate::ui::localized_category_tag;
+use crate::views::PagedItems;
 use meridian_toolkit::{paint, prelude::*, style::DIM};
 use movo_core::client::models::MediaItem;
 use std::collections::HashMap;
@@ -10,6 +11,51 @@ pub const POSTER_HEIGHT: f32 = 240.0;
 pub const CARD_HEIGHT: f32 = 324.0;
 pub const GRID_GAP_X: f32 = 16.0;
 pub const GRID_GAP_Y: f32 = 20.0;
+
+const NARROW_CARD_WIDTH: f32 = 150.0;
+const NARROW_POSTER_HEIGHT: f32 = 220.0;
+const NARROW_CARD_HEIGHT: f32 = 304.0;
+const NARROW_GRID_GAP_X: f32 = 8.0;
+const NARROW_GRID_GAP_Y: f32 = 14.0;
+const NARROW_GRID_MARGIN_X: f32 = 10.0;
+
+#[derive(Debug, Clone, Copy)]
+struct CardMetrics {
+    poster_width: f32,
+    poster_height: f32,
+    card_height: f32,
+    gap_x: f32,
+    gap_y: f32,
+    margin_x: f32,
+}
+
+impl CardMetrics {
+    const fn for_layout(narrow: bool) -> Self {
+        if narrow {
+            Self {
+                poster_width: NARROW_CARD_WIDTH,
+                poster_height: NARROW_POSTER_HEIGHT,
+                card_height: NARROW_CARD_HEIGHT,
+                gap_x: NARROW_GRID_GAP_X,
+                gap_y: NARROW_GRID_GAP_Y,
+                margin_x: NARROW_GRID_MARGIN_X,
+            }
+        } else {
+            Self {
+                poster_width: CARD_WIDTH,
+                poster_height: POSTER_HEIGHT,
+                card_height: CARD_HEIGHT,
+                gap_x: GRID_GAP_X,
+                gap_y: GRID_GAP_Y,
+                margin_x: crate::ui::PAGE_MARGIN - 6.0,
+            }
+        }
+    }
+
+    const fn card_outer_width(self) -> f32 {
+        self.poster_width + 12.0
+    }
+}
 
 /// Pre-formatted card metadata built once when items arrive so view rebuilds
 /// avoid cloning `MediaItem` fields or formatting rating floats every frame.
@@ -40,10 +86,19 @@ pub fn poster_card<M: Clone + 'static>(
     poster_path: Option<&Path>,
     on_open: M,
 ) -> View<M> {
+    poster_card_sized(entry, poster_path, on_open, CardMetrics::for_layout(false))
+}
+
+fn poster_card_sized<M: Clone + 'static>(
+    entry: &CardEntry,
+    poster_path: Option<&Path>,
+    on_open: M,
+    metrics: CardMetrics,
+) -> View<M> {
     let poster = poster_box_text(
         poster_path,
-        CARD_WIDTH,
-        POSTER_HEIGHT,
+        metrics.poster_width,
+        metrics.poster_height,
         entry.rating.as_deref(),
     );
     let title = label(entry.item.title.clone())
@@ -61,11 +116,11 @@ pub fn poster_card<M: Clone + 'static>(
             .expand_width()
     });
 
-    let card_outer_width = CARD_WIDTH + 12.0;
+    let card_outer_width = metrics.card_outer_width();
     col![poster, title, ..subtitle]
         .spacing(6.0)
         .padding(Insets::all(6.0))
-        .min_size(card_outer_width, CARD_HEIGHT)
+        .min_size(card_outer_width, metrics.card_height)
         .max_width(card_outer_width)
         .radius(14.0)
         .hover_background(paint::LIST_ROW_HOVER)
@@ -172,46 +227,51 @@ pub fn poster_rail<M: Clone + 'static>(
 }
 
 pub fn poster_grid<M: Clone + 'static>(
-    cards: &Arc<[CardEntry]>,
+    paged: &PagedItems,
     poster_paths: &Arc<HashMap<String, PathBuf>>,
-    loading_more: bool,
-    can_load_more: bool,
+    narrow: bool,
     bottom_clearance: f32,
     on_open: impl Fn(Arc<MediaItem>) -> M + 'static,
     on_scroll: impl Fn(ScrollBounds) -> M + 'static,
 ) -> View<M> {
-    let cards = Arc::clone(cards);
+    let cards = Arc::clone(&paged.cards);
     let poster_paths = Arc::clone(poster_paths);
     let count = cards.len();
-    let grid = lazy_grid(4, count, (CARD_WIDTH + 12.0, CARD_HEIGHT), move |index| {
-        let entry = &cards[index];
-        let path = entry
-            .item
-            .poster_url
-            .as_deref()
-            .and_then(|url| poster_paths.get(url))
-            .map(Path::new);
-        poster_card(entry, path, on_open(Arc::clone(&entry.item)))
-            .key((index, entry.item.url.clone()))
-    })
+    let metrics = CardMetrics::for_layout(narrow);
+    let grid = lazy_grid(
+        4,
+        count,
+        (metrics.card_outer_width(), metrics.card_height),
+        move |index| {
+            let entry = &cards[index];
+            let path = entry
+                .item
+                .poster_url
+                .as_deref()
+                .and_then(|url| poster_paths.get(url))
+                .map(Path::new);
+            poster_card_sized(entry, path, on_open(Arc::clone(&entry.item)), metrics)
+                .key((index, entry.item.url.clone()))
+        },
+    )
     .fit_columns(2, 8)
     .keep_cell_width()
-    .grid_spacing(GRID_GAP_X, GRID_GAP_Y)
+    .grid_spacing(metrics.gap_x, metrics.gap_y)
     .margin(Insets {
         top: 12.0,
-        right: crate::ui::PAGE_MARGIN - 6.0,
+        right: metrics.margin_x,
         bottom: 12.0 + bottom_clearance,
-        left: crate::ui::PAGE_MARGIN - 6.0,
+        left: metrics.margin_x,
     });
 
-    let footer = loading_more.then(|| {
+    let footer = paged.loading_more.then(|| {
         row![spinner().min_size(20.0, 20.0)]
             .align(Align::Center, Align::Center)
             .margin(Insets::y(16.0))
     });
 
     let scroller = scroll(Axis::Down, col![grid, ..footer]);
-    let scroller = if can_load_more {
+    let scroller = if paged.can_load_more() {
         scroller.on_scrolled_bounds(on_scroll)
     } else {
         scroller
@@ -234,4 +294,19 @@ fn card_subtitle(item: &MediaItem) -> String {
         parts.push(year.to_string());
     }
     parts.join(" · ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CardMetrics;
+
+    #[test]
+    fn narrow_two_column_grid_fits_minimum_window_width() {
+        let narrow = CardMetrics::for_layout(true);
+        let two_col_width = 2.0 * narrow.card_outer_width() + narrow.gap_x + 2.0 * narrow.margin_x;
+        assert!(
+            two_col_width <= 360.0,
+            "narrow two-column poster grid ({two_col_width} px) overflows 360 px minimum width"
+        );
+    }
 }

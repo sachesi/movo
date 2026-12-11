@@ -44,10 +44,9 @@ pub fn page(state: &CollectionsState, posters: &PosterStore, narrow: bool) -> Pa
         empty_state("view-grid-symbolic", tr!("collections-empty")).into()
     } else {
         poster_grid(
-            &state.paged.cards,
+            &state.paged,
             posters.ready_paths(),
-            state.paged.loading_more,
-            state.paged.can_load_more(),
+            narrow,
             clearance,
             |item| Message::OpenPath {
                 title: item.title.clone(),

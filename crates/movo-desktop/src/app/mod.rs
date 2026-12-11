@@ -201,7 +201,7 @@ impl MovoApp {
         for pushed in &self.stack {
             let page = match pushed {
                 PushedPage::Details(state) => details_view::page(state, &self.posters, narrow),
-                PushedPage::Listing(state) => listing::page(state, &self.posters),
+                PushedPage::Listing(state) => listing::page(state, &self.posters, narrow),
                 PushedPage::Actor(state) => actor::page(state, &self.posters),
             };
             pages.push(page);
@@ -410,6 +410,7 @@ impl App for MovoApp {
 }
 
 fn attach_shortcuts(body: Body<Message>) -> Body<Message> {
+    let general = tr!("shortcuts-general");
     let nav = tr!("shortcuts-navigation");
     let area_shortcuts = [
         (tr!("shortcuts-home"), "<Alt>1", Area::Home),
@@ -425,9 +426,9 @@ fn attach_shortcuts(body: Body<Message>) -> Body<Message> {
         ),
     ];
     let body = body
-        .shortcut("<Control>q", Message::Quit)
+        .shortcut_in(&general, tr!("quit"), "<Control>q", Message::Quit)
         .shortcut_in(
-            "General",
+            &general,
             tr!("shortcuts-preferences"),
             "<Control>comma",
             Message::OpenSettings,

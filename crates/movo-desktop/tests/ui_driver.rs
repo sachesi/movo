@@ -161,7 +161,7 @@ fn settings_dialog_and_country_picker_flows() {
 
     app.shortcut("<Control>comma");
     assert!(app.shows("HDRezka Account"));
-    assert!(app.shows("Not signed in"));
+    assert!(app.shows("Not Signed In"));
 
     app.press("Playback");
     assert!(app.shows("Default Quality"));
@@ -214,4 +214,22 @@ fn update_changed_skips_noop_poster_and_pop_messages() {
     assert!(!state.update_changed(Message::PostersLoaded));
     assert!(!state.update_changed(Message::PopTo(1)));
     assert!(state.update_changed(Message::OpenSettings));
+}
+
+#[test]
+fn failed_sign_in_keeps_focus_on_password_for_retry() {
+    let provider = FakeProvider::start().expect("fake provider");
+    let mut app = driver_against(&provider);
+    app.run_until("Home rails", |d| d.shows("Hot Now"));
+
+    app.shortcut("<Control>comma");
+    app.press("Sign In");
+    app.type_into("Username or Email", "tester");
+    app.type_into("Password", "wrong");
+    app.press("Sign In");
+    app.run_until("Invalid credentials error", |d| {
+        d.shows("Неверный логин или пароль")
+    });
+    assert_eq!(app.focused().as_deref(), Some("Password"));
+    assert_eq!(app.value_of("Username or Email").as_deref(), Some("tester"));
 }

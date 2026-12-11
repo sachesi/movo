@@ -71,7 +71,7 @@ fn account_section(user: Option<&UserProfile>, posters: &PosterStore) -> Section
                 )
         }
         None => list_row(tr!("account-not-signed-in"))
-            .subtitle(tr!("account-not-signed-in-hint"))
+            .subtitle(tr!("account-sign-in-row-hint"))
             .prefix(icon("avatar-default-symbolic", 24.0).opacity(DIM))
             .suffix(
                 button(tr!("account-sign-in"))
@@ -80,9 +80,11 @@ fn account_section(user: Option<&UserProfile>, posters: &PosterStore) -> Section
             ),
     };
 
-    section(tr!("account-hdrezka"))
-        .description(tr!("account-hdrezka-desc"))
-        .rows([row])
+    let mut sec = section(tr!("account-hdrezka"));
+    if user.is_none() {
+        sec = sec.description(tr!("account-hdrezka-desc"));
+    }
+    sec.rows([row])
 }
 
 fn appearance_section(settings: &AppSettings) -> Section<Message> {

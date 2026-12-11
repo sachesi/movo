@@ -20,7 +20,7 @@ pub struct SearchState {
 
 pub fn page(state: &SearchState, posters: &PosterStore, narrow: bool) -> Page<Message> {
     let title = tr!("nav-search");
-    let pinned = search_header(state);
+    let pinned = search_header(state, narrow);
     let clearance = if narrow { NARROW_BAR_CLEARANCE } else { 0.0 };
 
     let content: View<Message> = if state.submitted_query.is_empty() {
@@ -30,13 +30,15 @@ pub fn page(state: &SearchState, posters: &PosterStore, narrow: bool) -> Page<Me
     } else if let Some(error) = &state.paged.error {
         error_view(tr!("search-failed"), error, Message::SearchSubmit)
     } else if state.paged.items.is_empty() && state.paged.loaded_once {
-        empty_state("system-search-symbolic", tr!("search-empty")).into()
+        empty_state("system-search-symbolic", tr!("search-empty"))
+            .description(tr!("search-empty-hint"))
+            .margin(Insets::x(20.0))
+            .into()
     } else {
         poster_grid(
-            &state.paged.cards,
+            &state.paged,
             posters.ready_paths(),
-            state.paged.loading_more,
-            state.paged.can_load_more(),
+            narrow,
             clearance,
             Message::OpenMedia,
             Message::SearchScroll,
@@ -46,7 +48,7 @@ pub fn page(state: &SearchState, posters: &PosterStore, narrow: bool) -> Page<Me
     Page::new(content).title(title).pinned(pinned)
 }
 
-fn search_header(state: &SearchState) -> View<Message> {
+fn search_header(state: &SearchState, narrow: bool) -> View<Message> {
     let field = search_entry(
         &state.query,
         tr!("search-placeholder"),
@@ -73,19 +75,27 @@ fn search_header(state: &SearchState) -> View<Message> {
                 .max_width(CONTENT_MAX_WIDTH)
         });
 
-    col![
+    let controls: View<Message> = if narrow {
+        col![field, row![filters_btn, country_btn].spacing(8.0)]
+            .spacing(8.0)
+            .into()
+    } else {
         row![field, filters_btn, country_btn]
             .spacing(8.0)
-            .align(Align::Fill, Align::Center),
-        ..suggestions,
-    ]
-    .margin(Insets::xy(PAGE_MARGIN, 8.0))
-    .into()
+            .align(Align::Fill, Align::Center)
+            .into()
+    };
+    let margin_x = if narrow { 16.0 } else { PAGE_MARGIN };
+
+    col![controls, ..suggestions]
+        .margin(Insets::xy(margin_x, 8.0))
+        .into()
 }
 
 fn idle_body(state: &SearchState, clearance: f32) -> View<Message> {
     let prompt = empty_state("system-search-symbolic", tr!("search-prompt"))
-        .description(tr!("search-prompt-hint"));
+        .description(tr!("search-prompt-hint"))
+        .margin(Insets::x(20.0));
     if state.recent.is_empty() {
         return prompt.into();
     }

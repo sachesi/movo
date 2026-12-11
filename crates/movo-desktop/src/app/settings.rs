@@ -261,6 +261,7 @@ impl MovoApp {
                 if let Some(Modal::SignIn(state)) = &mut self.modal {
                     state.busy = false;
                     state.error = Some(message);
+                    self.sender.focus("signin-password");
                 } else {
                     self.toast(message);
                 }
