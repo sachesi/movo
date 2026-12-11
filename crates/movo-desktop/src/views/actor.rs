@@ -39,7 +39,6 @@ pub fn page(state: &ActorState, posters: &PosterStore) -> Page<Message> {
     match &state.data {
         LoadState::Idle | LoadState::Loading => Page::new(loading_view(tr!("loading")))
             .title(title)
-            .back(Message::PopPage)
             .key(("actor", state.id)),
         LoadState::Error(message) => Page::new(error_view(
             tr!("actor-profile"),
@@ -47,14 +46,10 @@ pub fn page(state: &ActorState, posters: &PosterStore) -> Page<Message> {
             Message::RefreshActive,
         ))
         .title(title)
-        .back(Message::PopPage)
         .key(("actor", state.id)),
         LoadState::Ready(actor) => {
             let body = actor_body(actor, posters);
-            Page::scrolled(body)
-                .title(title)
-                .back(Message::PopPage)
-                .key(("actor", state.id))
+            Page::scrolled(body).title(title).key(("actor", state.id))
         }
     }
 }

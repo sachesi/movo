@@ -1,7 +1,7 @@
 use crate::i18n::tr;
 use crate::message::Message;
 use crate::posters::PosterStore;
-use crate::ui::cards::{poster_box, poster_rail};
+use crate::ui::cards::{ScrollTrack, poster_box, poster_rail};
 use crate::ui::states::{error_view, loading_view};
 use crate::ui::{CONTENT_MAX_WIDTH, PAGE_MARGIN};
 use crate::views::LoadState;
@@ -25,6 +25,8 @@ pub struct DetailsState {
     pub selected_translator: usize,
     pub selected_season: usize,
     pub loading_episodes: bool,
+    pub page_scroll: ScrollTrack,
+    pub related_scroll: ScrollTrack,
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +47,8 @@ impl DetailsState {
             selected_translator: 0,
             selected_season: 0,
             loading_episodes: false,
+            page_scroll: ScrollTrack::default(),
+            related_scroll: ScrollTrack::default(),
         }
     }
 
@@ -116,28 +120,31 @@ pub fn page(state: &DetailsState, posters: &PosterStore, narrow: bool) -> Page<M
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
 
+    let page_id = state.id;
     match &state.data {
         LoadState::Idle | LoadState::Loading => Page::new(loading_view(tr!("loading")))
             .title(title)
-            .back(Message::PopPage)
             .action(refresh)
-            .key(("details", state.id)),
+            .key(("details", page_id)),
         LoadState::Error(message) => Page::new(error_view(
             tr!("details-failed"),
             message,
             Message::RefreshActive,
         ))
         .title(title)
-        .back(Message::PopPage)
         .action(refresh)
-        .key(("details", state.id)),
+        .key(("details", page_id)),
         LoadState::Ready(loaded) => {
             let body = details_body(state, loaded, posters, narrow);
-            Page::scrolled(body)
+            let scrolled = state
+                .page_scroll
+                .apply(scroll(Axis::Down, body))
+                .on_scrolled_bounds(move |bounds| Message::DetailsPageScroll { page_id, bounds })
+                .expand();
+            Page::new(scrolled)
                 .title(title)
-                .back(Message::PopPage)
                 .action(refresh)
-                .key(("details", state.id))
+                .key(("details", page_id))
         }
     }
 }
@@ -177,12 +184,23 @@ fn details_body(
         return inner.into();
     }
 
+    let page_id = state.id;
     let related = col![
         label(tr!("details-related"))
             .font(Font::TITLE)
             .align(Align::Start, Align::Start)
             .margin(Insets::x(PAGE_MARGIN)),
-        poster_rail(&details.related, posters, Message::OpenMedia),
+        poster_rail(
+            &details.related,
+            posters,
+            &state.related_scroll,
+            Message::OpenMedia,
+            move |bounds| Message::DetailsRelatedScroll { page_id, bounds },
+            move |delta| Message::DetailsRelatedWheel {
+                page_id,
+                delta: Box::new(delta),
+            },
+        ),
     ]
     .spacing(8.0)
     .margin(Insets::default().bottom(PAGE_MARGIN));
@@ -197,12 +215,14 @@ fn hero_section(
     narrow: bool,
 ) -> View<Message> {
     let details = &loaded.details;
-    let poster_path = details
-        .poster_hq_url
-        .as_deref()
-        .or(details.poster_url.as_deref())
-        .and_then(|url| posters.path(url))
-        .map(Path::new);
+    let poster_path = [
+        details.poster_hq_url.as_deref(),
+        details.poster_url.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|url| posters.path(url))
+    .map(Path::new);
     let poster = poster_box(poster_path, 200.0, 300.0, details.rating_rezka);
     let info = hero_info(state, loaded);
 

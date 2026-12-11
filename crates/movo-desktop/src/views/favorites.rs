@@ -3,6 +3,7 @@ use crate::message::Message;
 use crate::posters::PosterStore;
 use crate::ui::PAGE_MARGIN;
 use crate::ui::cards::poster_grid;
+use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view, signed_out_view};
 use crate::views::PagedItems;
 use meridian_toolkit::prelude::*;
@@ -27,10 +28,16 @@ impl FavoritesState {
     }
 }
 
-pub fn page(state: &FavoritesState, signed_in: bool, posters: &PosterStore) -> Page<Message> {
+pub fn page(
+    state: &FavoritesState,
+    signed_in: bool,
+    posters: &PosterStore,
+    narrow: bool,
+) -> Page<Message> {
     let title = tr!("nav-favorites");
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
+    let clearance = if narrow { NARROW_BAR_CLEARANCE } else { 0.0 };
 
     if !signed_in {
         return Page::new(signed_out_view(
@@ -70,6 +77,7 @@ pub fn page(state: &FavoritesState, signed_in: bool, posters: &PosterStore) -> P
                 &state.paged.items,
                 posters,
                 state.paged.loading_more,
+                clearance,
                 Message::OpenMedia,
                 Message::FavoritesScroll,
             )

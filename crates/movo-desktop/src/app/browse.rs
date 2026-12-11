@@ -4,6 +4,7 @@ use crate::dialogs::{CountryPickerModal, Modal, SearchFiltersModal};
 use crate::i18n::tr;
 use crate::message::{Area, CountryPickerTarget, Message};
 use crate::runtime::{self, Guarded, accepts, account_of};
+use crate::ui::cards::route_rail_wheel;
 use crate::ui::{country_label_for_code, home_section_path, home_section_title};
 use crate::views::LoadState;
 use crate::views::actor::ActorState;
@@ -31,13 +32,29 @@ impl MovoApp {
             Message::OpenMedia(item) => self.push_details(item.title.clone(), item.url.clone()),
             Message::OpenPath { title, path } => self.push_listing(title, path),
             Message::OpenActor { name, url } => self.push_actor(name, url),
-            Message::PopPage => {
-                self.stack.pop();
+            Message::PopTo(remaining) => {
+                self.stack.truncate(remaining.saturating_sub(1));
             }
             Message::HomeLoaded {
                 sections,
                 continue_watching,
             } => self.on_home_loaded(sections, continue_watching),
+            Message::HomePageScroll(bounds) => self.home.page_scroll.sync(bounds),
+            Message::HomeRailScroll { rail, bounds } => {
+                self.home.rail_track_mut(rail).sync(bounds);
+            }
+            Message::HomeRailWheel { rail, delta } => {
+                if self.home.rail_scrolls.len() <= rail {
+                    self.home
+                        .rail_scrolls
+                        .resize_with(rail + 1, Default::default);
+                }
+                route_rail_wheel(
+                    &mut self.home.page_scroll,
+                    &mut self.home.rail_scrolls[rail],
+                    &delta,
+                );
+            }
             Message::OpenHomeSection(id) => {
                 if let Some(path) = home_section_path(&id) {
                     self.push_listing(home_section_title(&id), path.to_owned());
@@ -182,6 +199,7 @@ impl MovoApp {
     }
 
     fn refresh_active(&mut self) {
+        self.posters.retry_failed();
         if let Some(pushed) = self.stack.last_mut() {
             match pushed {
                 PushedPage::Details(state) => {
@@ -288,9 +306,18 @@ impl MovoApp {
         }
         match &sections.result {
             Ok(list) => {
+                // Queue the visible leading cards of every rail first so lower
+                // rails do not wait behind off-screen cards in the first rail.
+                const PRIORITY_CARDS: usize = 8;
+                let mut priority: Vec<&str> = Vec::new();
+                let mut rest: Vec<&str> = Vec::new();
                 for sec in list {
-                    self.ensure_media_posters(&sec.items);
+                    let (head, tail) = sec.items.split_at(sec.items.len().min(PRIORITY_CARDS));
+                    priority.extend(head.iter().filter_map(|item| item.poster_url.as_deref()));
+                    rest.extend(tail.iter().filter_map(|item| item.poster_url.as_deref()));
                 }
+                self.posters.ensure(priority, &self.remote);
+                self.posters.ensure(rest, &self.remote);
                 self.home.sections = LoadState::Ready(list.clone());
             }
             Err(error) => {

@@ -8,7 +8,7 @@ use crate::i18n::tr;
 use crate::message::{Area, Message};
 use crate::posters::PosterStore;
 use crate::runtime;
-use crate::ui::sidebar::build_sidebar;
+use crate::ui::navigation::{apply_root_chrome, narrow_bottom_bar};
 use crate::views::{
     actor::{self, ActorState},
     catalog::{self, CatalogState},
@@ -179,24 +179,34 @@ impl MovoApp {
         }
     }
 
-    fn active_page(&self, narrow: bool) -> Page<Message> {
+    fn page_stack(&self, narrow: bool) -> Vec<Page<Message>> {
         let signed_in = self.client.user().is_some();
-        if let Some(pushed) = self.stack.last() {
-            return match pushed {
+        let root_base = match self.area {
+            Area::Home => home::page(&self.home, &self.posters, narrow),
+            Area::Catalog => catalog::page(&self.catalog, &self.posters, narrow),
+            Area::Collections => collections::page(&self.collections, &self.posters, narrow),
+            Area::Search => search::page(&self.search, &self.posters, narrow),
+            Area::Favorites => favorites::page(&self.favorites, signed_in, &self.posters, narrow),
+            Area::History => history::page(&self.history, signed_in, &self.posters, narrow),
+            Area::Notifications => notifications::page(&self.notifications, signed_in, narrow),
+        };
+        let root = apply_root_chrome(
+            root_base,
+            self.area,
+            self.notifications.unread_count(),
+            narrow,
+        );
+        let mut pages = Vec::with_capacity(1 + self.stack.len());
+        pages.push(root);
+        for pushed in &self.stack {
+            let page = match pushed {
                 PushedPage::Details(state) => details_view::page(state, &self.posters, narrow),
                 PushedPage::Listing(state) => listing::page(state, &self.posters),
                 PushedPage::Actor(state) => actor::page(state, &self.posters),
             };
+            pages.push(page);
         }
-        match self.area {
-            Area::Home => home::page(&self.home, &self.posters),
-            Area::Catalog => catalog::page(&self.catalog, &self.posters),
-            Area::Collections => collections::page(&self.collections, &self.posters),
-            Area::Search => search::page(&self.search, &self.posters),
-            Area::Favorites => favorites::page(&self.favorites, signed_in, &self.posters),
-            Area::History => history::page(&self.history, signed_in, &self.posters),
-            Area::Notifications => notifications::page(&self.notifications, signed_in),
-        }
+        pages
     }
 
     fn handle_tray_event(&mut self, event: TrayEvent) {
@@ -262,8 +272,11 @@ impl App for MovoApp {
             | Message::OpenMedia(_)
             | Message::OpenPath { .. }
             | Message::OpenActor { .. }
-            | Message::PopPage
+            | Message::PopTo(_)
             | Message::HomeLoaded { .. }
+            | Message::HomePageScroll(_)
+            | Message::HomeRailScroll { .. }
+            | Message::HomeRailWheel { .. }
             | Message::OpenHomeSection(_)
             | Message::CatalogCategory(_)
             | Message::CatalogSort(_)
@@ -307,6 +320,9 @@ impl App for MovoApp {
             | Message::CountryPickerPick(_) => self.handle_browse(message),
 
             Message::DetailsLoaded { .. }
+            | Message::DetailsPageScroll { .. }
+            | Message::DetailsRelatedScroll { .. }
+            | Message::DetailsRelatedWheel { .. }
             | Message::DetailsSelectTranslator { .. }
             | Message::DetailsEpisodesLoaded { .. }
             | Message::DetailsSelectSeason { .. }
@@ -371,8 +387,7 @@ impl App for MovoApp {
 
     fn body(&self, cx: &Context) -> Body<Message> {
         let user = self.client.user();
-        let page = self.active_page(cx.narrow());
-        let nav = build_sidebar(self.area, self.notifications.unread_count());
+        let pages = self.page_stack(cx.narrow());
         let modal = self
             .modal
             .as_ref()
@@ -381,11 +396,15 @@ impl App for MovoApp {
         let prefs_item =
             MenuItem::new(tr!("preferences"), Message::OpenSettings).shortcut("<Control>comma");
 
+        let narrow_nav =
+            (cx.narrow() && self.stack.is_empty()).then(|| narrow_bottom_bar(self.area));
+
         attach_shortcuts(
-            Body::sidebar(nav, page)
+            Body::pages(pages, Message::PopTo)
                 .menu([[prefs_item]])
                 .on_close(Message::WindowCloseRequested),
         )
+        .when_some(narrow_nav, |body, bar| body.over([bar]))
         .when_some(modal, |body, sheet| body.over([sheet]))
     }
 }

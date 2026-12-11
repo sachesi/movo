@@ -1,7 +1,8 @@
 use crate::i18n::tr;
 use crate::message::Message;
 use crate::posters::PosterStore;
-use crate::ui::cards::poster_rail;
+use crate::ui::cards::{ScrollTrack, poster_rail};
+use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view};
 use crate::ui::{PAGE_MARGIN, home_section_path, home_section_title};
 use crate::views::LoadState;
@@ -12,11 +13,25 @@ use movo_core::client::models::{HomeSection, MediaItem, ServerHistoryEntry};
 pub struct HomeState {
     pub sections: LoadState<Vec<HomeSection>>,
     pub continue_watching: Vec<MediaItem>,
+    pub page_scroll: ScrollTrack,
+    pub rail_scrolls: Vec<ScrollTrack>,
 }
 
 impl HomeState {
     pub fn is_unloaded(&self) -> bool {
         matches!(self.sections, LoadState::Idle)
+    }
+
+    pub fn rail_track(&self, index: usize) -> ScrollTrack {
+        self.rail_scrolls.get(index).cloned().unwrap_or_default()
+    }
+
+    pub fn rail_track_mut(&mut self, index: usize) -> &mut ScrollTrack {
+        if self.rail_scrolls.len() <= index {
+            self.rail_scrolls
+                .resize_with(index + 1, ScrollTrack::default);
+        }
+        &mut self.rail_scrolls[index]
     }
 }
 
@@ -47,7 +62,7 @@ pub fn history_to_continue_items(entries: Vec<ServerHistoryEntry>) -> Vec<MediaI
         .collect()
 }
 
-pub fn page(state: &HomeState, posters: &PosterStore) -> Page<Message> {
+pub fn page(state: &HomeState, posters: &PosterStore, narrow: bool) -> Page<Message> {
     let title = tr!("nav-home");
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
@@ -64,37 +79,60 @@ pub fn page(state: &HomeState, posters: &PosterStore) -> Page<Message> {
         .action(refresh),
         LoadState::Ready(sections) => {
             let mut blocks: Vec<View<Message>> = Vec::new();
+            let mut rail_index = 0usize;
             if !state.continue_watching.is_empty() {
                 blocks.push(rail_section(
+                    rail_index,
+                    &state.rail_track(rail_index),
                     tr!("home-continue-watching"),
                     None,
                     &state.continue_watching,
                     posters,
                 ));
+                rail_index += 1;
             }
             for section in sections.iter().filter(|sec| !sec.items.is_empty()) {
                 let open_all = home_section_path(&section.id)
                     .map(|_| Message::OpenHomeSection(section.id.clone()));
                 blocks.push(rail_section(
+                    rail_index,
+                    &state.rail_track(rail_index),
                     home_section_title(&section.id),
                     open_all,
                     &section.items,
                     posters,
                 ));
+                rail_index += 1;
             }
             if blocks.is_empty() {
                 Page::new(empty_state("user-home-symbolic", tr!("home-empty")))
                     .title(title)
                     .action(refresh)
             } else {
-                let body = column(blocks).spacing(24.0).margin(Insets::y(16.0));
-                Page::scrolled(body).title(title).action(refresh)
+                let bottom_pad = if narrow {
+                    16.0 + NARROW_BAR_CLEARANCE
+                } else {
+                    16.0
+                };
+                let body = column(blocks).spacing(24.0).margin(Insets {
+                    top: 12.0,
+                    bottom: bottom_pad,
+                    ..Insets::default()
+                });
+                let scrolled = state
+                    .page_scroll
+                    .apply(scroll(Axis::Down, body))
+                    .on_scrolled_bounds(Message::HomePageScroll)
+                    .expand();
+                Page::new(scrolled).title(title).action(refresh)
             }
         }
     }
 }
 
 fn rail_section(
+    rail: usize,
+    track: &ScrollTrack,
     heading: String,
     view_all: Option<Message>,
     items: &[MediaItem],
@@ -111,7 +149,16 @@ fn rail_section(
     .spacing(12.0)
     .margin(Insets::x(PAGE_MARGIN));
 
-    col![header, poster_rail(items, posters, Message::OpenMedia)]
-        .spacing(8.0)
-        .into()
+    let strip = poster_rail(
+        items,
+        posters,
+        track,
+        Message::OpenMedia,
+        move |bounds| Message::HomeRailScroll { rail, bounds },
+        move |delta| Message::HomeRailWheel {
+            rail,
+            delta: Box::new(delta),
+        },
+    );
+    col![header, strip].spacing(8.0).into()
 }

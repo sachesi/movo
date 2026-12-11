@@ -1,6 +1,6 @@
 use crate::posters::PosterStore;
 use crate::ui::localized_category_tag;
-use meridian_toolkit::{paint, prelude::*, style::DIM};
+use meridian_toolkit::{Scroll, ScrollDelta, paint, prelude::*, style::DIM};
 use movo_core::client::models::MediaItem;
 use std::path::Path;
 use std::sync::Arc;
@@ -10,6 +10,87 @@ pub const POSTER_HEIGHT: f32 = 240.0;
 pub const CARD_HEIGHT: f32 = 324.0;
 pub const GRID_GAP_X: f32 = 16.0;
 pub const GRID_GAP_Y: f32 = 20.0;
+
+#[derive(Debug, Clone, Default)]
+pub struct ScrollTrack {
+    pub offset: f32,
+    pub viewport: f32,
+    pub max_offset: f32,
+    pub target: f32,
+    pub generation: u64,
+    pub smooth: bool,
+}
+
+impl ScrollTrack {
+    pub fn sync(&mut self, bounds: ScrollBounds) {
+        self.sync_metrics(bounds.offset, bounds.viewport, bounds.max_offset);
+    }
+
+    fn sync_metrics(&mut self, offset: f32, viewport: f32, max_offset: f32) {
+        self.offset = offset;
+        self.viewport = viewport;
+        self.max_offset = max_offset;
+        self.target = offset;
+    }
+
+    pub fn advance(&mut self, delta: f32, notches: bool) {
+        let step = if notches {
+            let shown = self.viewport.max(1.0);
+            delta * shown.powf(2.0 / 3.0)
+        } else {
+            delta
+        };
+        let next = (self.target + step).clamp(0.0, self.max_offset);
+        if (next - self.target).abs() < 0.01 && (next - self.offset).abs() < 0.01 {
+            return;
+        }
+        self.target = next;
+        self.smooth = notches;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    pub fn apply<M>(&self, scroll: Scroll<M>) -> Scroll<M> {
+        if self.generation == 0 {
+            return scroll;
+        }
+        if self.smooth {
+            scroll.scroll_to(self.target, self.generation)
+        } else {
+            scroll.jump_to(self.target, self.generation)
+        }
+    }
+}
+
+/// Routes wheel and touchpad scroll events received over a horizontal rail:
+/// horizontal input (`Shift` + wheel or horizontal dominant delta) scrolls the
+/// rail, while vertical input scrolls the enclosing vertical page.
+pub fn route_rail_wheel(page: &mut ScrollTrack, rail: &mut ScrollTrack, delta: &ScrollDelta) {
+    route_rail_wheel_values(
+        page,
+        rail,
+        delta.dx,
+        delta.dy,
+        delta.keys.shift,
+        delta.notches,
+    );
+}
+
+fn route_rail_wheel_values(
+    page: &mut ScrollTrack,
+    rail: &mut ScrollTrack,
+    dx: f32,
+    dy: f32,
+    shift: bool,
+    notches: bool,
+) {
+    let horizontal = shift || dx.abs() > dy.abs();
+    if horizontal {
+        let amount = if dx != 0.0 { dx } else { dy };
+        rail.advance(amount, notches);
+    } else if dy != 0.0 {
+        page.advance(dy, notches);
+    }
+}
 
 pub fn poster_card<M: Clone + 'static>(
     item: &MediaItem,
@@ -101,7 +182,10 @@ pub fn poster_box<M: 'static>(
 pub fn poster_rail<M: Clone + 'static>(
     items: &[MediaItem],
     posters: &PosterStore,
+    track: &ScrollTrack,
     on_open: impl Fn(Arc<MediaItem>) -> M,
+    on_bounds: impl Fn(ScrollBounds) -> M + 'static,
+    on_wheel: impl Fn(ScrollDelta) -> M + 'static,
 ) -> View<M> {
     let cards = items.iter().enumerate().map(|(idx, item)| {
         let path = item
@@ -111,21 +195,25 @@ pub fn poster_rail<M: Clone + 'static>(
             .map(Path::new);
         poster_card(item, path, on_open(Arc::new(item.clone()))).key((idx, item.url.clone()))
     });
-    scroll(
-        Axis::Across,
-        row(cards)
-            .spacing(10.0)
-            .align(Align::Start, Align::Start)
-            .padding(Insets::xy(crate::ui::PAGE_MARGIN - 6.0, 4.0)),
-    )
-    .min_size(0.0, CARD_HEIGHT + 12.0)
-    .into()
+    track
+        .apply(scroll(
+            Axis::Across,
+            row(cards)
+                .spacing(10.0)
+                .align(Align::Start, Align::Start)
+                .padding(Insets::xy(crate::ui::PAGE_MARGIN - 6.0, 4.0)),
+        ))
+        .on_scrolled_bounds(on_bounds)
+        .on_scroll(on_wheel)
+        .min_size(0.0, CARD_HEIGHT + 12.0)
+        .into()
 }
 
 pub fn poster_grid<M: Clone + 'static>(
     items: &[MediaItem],
     posters: &PosterStore,
     loading_more: bool,
+    bottom_clearance: f32,
     on_open: impl Fn(Arc<MediaItem>) -> M + 'static,
     on_scroll: impl Fn(ScrollBounds) -> M + 'static,
 ) -> View<M> {
@@ -148,7 +236,12 @@ pub fn poster_grid<M: Clone + 'static>(
     .fit_columns(2, 8)
     .keep_cell_width()
     .grid_spacing(GRID_GAP_X, GRID_GAP_Y)
-    .margin(Insets::xy(crate::ui::PAGE_MARGIN - 6.0, 12.0));
+    .margin(Insets {
+        top: 12.0,
+        right: crate::ui::PAGE_MARGIN - 6.0,
+        bottom: 12.0 + bottom_clearance,
+        left: crate::ui::PAGE_MARGIN - 6.0,
+    });
 
     let footer = loading_more.then(|| {
         row![spinner().min_size(20.0, 20.0)]
@@ -177,4 +270,54 @@ fn card_subtitle(item: &MediaItem) -> String {
         parts.push(year.to_string());
     }
     parts.join(" · ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ScrollTrack, route_rail_wheel_values};
+
+    fn track(viewport: f32, max_offset: f32) -> ScrollTrack {
+        let mut t = ScrollTrack::default();
+        t.sync_metrics(0.0, viewport, max_offset);
+        t
+    }
+
+    #[test]
+    fn plain_wheel_over_rail_scrolls_page_vertically_only() {
+        let mut page = track(600.0, 1200.0);
+        let mut rail = track(900.0, 2000.0);
+
+        route_rail_wheel_values(&mut page, &mut rail, 0.0, 1.0, false, true);
+
+        assert!(page.target > 0.0 && page.generation == 1);
+        assert_eq!(rail.target, 0.0);
+        assert_eq!(rail.generation, 0);
+    }
+
+    #[test]
+    fn shift_wheel_and_horizontal_swipe_scroll_rail_only() {
+        let mut page = track(600.0, 1200.0);
+        let mut rail = track(900.0, 2000.0);
+
+        route_rail_wheel_values(&mut page, &mut rail, 0.0, 1.0, true, true);
+        assert!(rail.target > 0.0 && rail.generation == 1);
+        assert_eq!(page.target, 0.0);
+        assert_eq!(page.generation, 0);
+
+        let before = rail.target;
+        route_rail_wheel_values(&mut page, &mut rail, 40.0, 4.0, false, false);
+        assert!((rail.target - (before + 40.0)).abs() < 0.01);
+        assert_eq!(page.target, 0.0);
+    }
+
+    #[test]
+    fn vertical_touchpad_swipe_over_rail_scrolls_page_only() {
+        let mut page = track(600.0, 1200.0);
+        let mut rail = track(900.0, 2000.0);
+
+        route_rail_wheel_values(&mut page, &mut rail, 2.0, 35.0, false, false);
+
+        assert!((page.target - 35.0).abs() < 0.01);
+        assert_eq!(rail.target, 0.0);
+    }
 }

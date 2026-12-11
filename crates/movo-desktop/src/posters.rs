@@ -73,6 +73,11 @@ impl PosterStore {
         self.entries.insert(url, state);
     }
 
+    pub fn retry_failed(&mut self) {
+        self.entries
+            .retain(|_, state| !matches!(state, PosterState::Failed));
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
     }
@@ -84,8 +89,11 @@ fn is_http_url(url: &str) -> bool {
 
 async fn fetch_and_cache(url: &str) -> Option<PathBuf> {
     let _permit = permits().acquire().await.ok()?;
-    let bytes = download_bounded(url).await?;
-    validate_image_header(&bytes)?;
+    let bytes = download_with_retry(url).await?;
+    if validate_image_header(&bytes).is_none() {
+        tracing::warn!("rejected invalid poster image header from {url}");
+        return None;
+    }
     let key = url.to_owned();
     tokio::task::spawn_blocking(move || ImageCache::put_path(&key, &bytes))
         .await
@@ -93,30 +101,68 @@ async fn fetch_and_cache(url: &str) -> Option<PathBuf> {
         .flatten()
 }
 
-async fn download_bounded(url: &str) -> Option<Vec<u8>> {
+async fn download_with_retry(url: &str) -> Option<Vec<u8>> {
+    for attempt in 0..2 {
+        match download_bounded(url).await {
+            Ok(bytes) => return Some(bytes),
+            Err(DownloadFailure::Retryable(reason)) if attempt == 0 => {
+                tracing::debug!("poster download transient failure ({reason}) for {url}; retrying");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            Err(DownloadFailure::Retryable(reason) | DownloadFailure::Fatal(reason)) => {
+                tracing::warn!("poster download failed ({reason}) for {url}");
+                return None;
+            }
+        }
+    }
+    None
+}
+
+enum DownloadFailure {
+    Retryable(String),
+    Fatal(String),
+}
+
+async fn download_bounded(url: &str) -> Result<Vec<u8>, DownloadFailure> {
     let mut response = client()
         .get(url)
         .header("User-Agent", USER_AGENT)
         .send()
         .await
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
+        .map_err(|error| DownloadFailure::Retryable(error.without_url().to_string()))?;
+    let status = response.status();
+    if !status.is_success() {
+        let reason = format!("HTTP {}", status.as_u16());
+        if status.is_server_error() || status.as_u16() == 429 || status.as_u16() == 408 {
+            return Err(DownloadFailure::Retryable(reason));
+        }
+        return Err(DownloadFailure::Fatal(reason));
     }
     if response
         .content_length()
         .is_some_and(|len| len as usize > MAX_IMAGE_BYTES)
     {
-        return None;
+        return Err(DownloadFailure::Fatal(
+            "image exceeds size limit".to_owned(),
+        ));
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| DownloadFailure::Retryable(error.without_url().to_string()))?
+    {
         if bytes.len().saturating_add(chunk.len()) > MAX_IMAGE_BYTES {
-            return None;
+            return Err(DownloadFailure::Fatal(
+                "image exceeds size limit".to_owned(),
+            ));
         }
         bytes.extend_from_slice(&chunk);
     }
-    (!bytes.is_empty()).then_some(bytes)
+    if bytes.is_empty() {
+        return Err(DownloadFailure::Retryable("empty body".to_owned()));
+    }
+    Ok(bytes)
 }
 
 fn validate_image_header(bytes: &[u8]) -> Option<(u32, u32)> {

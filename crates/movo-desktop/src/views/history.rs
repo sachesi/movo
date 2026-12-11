@@ -2,6 +2,7 @@ use crate::i18n::tr;
 use crate::message::Message;
 use crate::posters::PosterStore;
 use crate::ui::cards::poster_box;
+use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view, signed_out_view};
 use crate::views::LoadState;
 use meridian_toolkit::{paint, prelude::*, style::DIM};
@@ -33,7 +34,12 @@ impl HistoryState {
     }
 }
 
-pub fn page(state: &HistoryState, signed_in: bool, posters: &PosterStore) -> Page<Message> {
+pub fn page(
+    state: &HistoryState,
+    signed_in: bool,
+    posters: &PosterStore,
+    narrow: bool,
+) -> Page<Message> {
     let title = tr!("nav-history");
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
@@ -65,9 +71,12 @@ pub fn page(state: &HistoryState, signed_in: bool, posters: &PosterStore) -> Pag
                 .iter()
                 .map(|entry| history_row(entry, &state.local, posters))
                 .collect::<Vec<_>>();
-            Page::scrolled(sections([section("").rows(rows)]))
-                .title(title)
-                .action(refresh)
+            let list = sections([section("").rows(rows)]).margin(Insets {
+                top: 12.0,
+                bottom: if narrow { NARROW_BAR_CLEARANCE } else { 0.0 },
+                ..Insets::default()
+            });
+            Page::scrolled(list).title(title).action(refresh)
         }
     }
 }

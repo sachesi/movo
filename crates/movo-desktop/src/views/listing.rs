@@ -41,6 +41,7 @@ pub fn page(state: &ListingState, posters: &PosterStore) -> Page<Message> {
             &state.paged.items,
             posters,
             state.paged.loading_more,
+            0.0,
             Message::OpenMedia,
             move |bounds| Message::ListingScroll { page_id, bounds },
         )
@@ -48,7 +49,6 @@ pub fn page(state: &ListingState, posters: &PosterStore) -> Page<Message> {
 
     Page::new(content)
         .title(&state.title)
-        .back(Message::PopPage)
         .action(refresh)
         .key(("listing", state.id))
 }

@@ -1,5 +1,6 @@
 use crate::i18n::tr;
 use crate::message::Message;
+use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view, signed_out_view};
 use crate::views::LoadState;
 use meridian_toolkit::{paint, prelude::*};
@@ -40,7 +41,7 @@ impl NotificationsState {
     }
 }
 
-pub fn page(state: &NotificationsState, signed_in: bool) -> Page<Message> {
+pub fn page(state: &NotificationsState, signed_in: bool, narrow: bool) -> Page<Message> {
     let title = tr!("nav-notifications");
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
@@ -76,9 +77,10 @@ pub fn page(state: &NotificationsState, signed_in: bool) -> Page<Message> {
                 .title(title)
                 .action(refresh)
             } else {
-                Page::scrolled(sections(group_sections))
-                    .title(title)
-                    .action(refresh)
+                let list = sections(group_sections).when(narrow, |view| {
+                    view.margin(Insets::default().bottom(NARROW_BAR_CLEARANCE))
+                });
+                Page::scrolled(list).title(title).action(refresh)
             }
         }
     }

@@ -25,7 +25,7 @@ fn message_size_stays_compact() {
 }
 
 #[test]
-fn wide_and_narrow_sidebar_navigation_and_home_cache() {
+fn wide_and_narrow_tab_navigation_and_home_cache() {
     let provider = FakeProvider::start().expect("fake provider");
     let mut app = driver_against(&provider);
 
@@ -40,7 +40,6 @@ fn wide_and_narrow_sidebar_navigation_and_home_cache() {
 
     let announce_before = provider.requests_to("/announce").len();
     app.resize(420.0, 680.0);
-    app.press("Show Sidebar");
     app.press("Home");
     assert!(app.shows("Hot Now"));
     assert_eq!(
@@ -49,16 +48,13 @@ fn wide_and_narrow_sidebar_navigation_and_home_cache() {
         "returning to Home should reuse loaded sections"
     );
 
-    // Library areas show signed-out prompts cleanly.
-    app.press("Show Sidebar");
+    // Library areas show signed-out prompts cleanly from the narrow bar and toolbar.
     app.press("Favorites");
     assert!(app.shows("Sign In to See Your Favorites"));
 
-    app.press("Show Sidebar");
     app.press("History");
     assert!(app.shows("Sign In to See Your History"));
 
-    app.press("Show Sidebar");
     app.press("Notifications");
     assert!(app.shows("Sign In to See Notifications"));
 }

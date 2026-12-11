@@ -2,6 +2,7 @@ use crate::i18n::tr;
 use crate::message::Message;
 use crate::posters::PosterStore;
 use crate::ui::cards::poster_grid;
+use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view};
 use crate::views::PagedItems;
 use meridian_toolkit::prelude::*;
@@ -29,10 +30,11 @@ pub fn collections_to_media(collections: Vec<Collection>) -> Vec<MediaItem> {
         .collect()
 }
 
-pub fn page(state: &CollectionsState, posters: &PosterStore) -> Page<Message> {
+pub fn page(state: &CollectionsState, posters: &PosterStore, narrow: bool) -> Page<Message> {
     let title = tr!("nav-collections");
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
+    let clearance = if narrow { NARROW_BAR_CLEARANCE } else { 0.0 };
 
     let content: View<Message> = if state.paged.loading && state.paged.items.is_empty() {
         loading_view(tr!("collections-loading"))
@@ -45,6 +47,7 @@ pub fn page(state: &CollectionsState, posters: &PosterStore) -> Page<Message> {
             &state.paged.items,
             posters,
             state.paged.loading_more,
+            clearance,
             |item| Message::OpenPath {
                 title: item.title.clone(),
                 path: item.url.clone(),

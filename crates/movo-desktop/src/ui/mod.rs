@@ -1,5 +1,5 @@
 pub mod cards;
-pub mod sidebar;
+pub mod navigation;
 pub mod states;
 
 use crate::i18n::{country_name, tr};
@@ -88,10 +88,10 @@ pub fn home_section_title(id: &str) -> String {
 
 pub fn home_section_path(id: &str) -> Option<&'static str> {
     match id {
-        "new" => Some("new"),
-        "watching" => Some("new?filter=watching"),
-        "popular" => Some("new?filter=popular"),
-        "awaiting" => Some("announce"),
+        "new" => Some("new/"),
+        "watching" => Some("new/?filter=watching"),
+        "popular" => Some("new/?filter=popular"),
+        "awaiting" => Some("announce/"),
         _ => None,
     }
 }

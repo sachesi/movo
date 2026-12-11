@@ -1,6 +1,6 @@
 use crate::playback::{PlayRequest, PlaybackEvent};
 use crate::runtime::Guarded;
-use meridian_toolkit::{ScrollBounds, Secret, tray::TrayEvent};
+use meridian_toolkit::{ScrollBounds, ScrollDelta, Secret, tray::TrayEvent};
 use movo_core::client::SyncedHistory;
 use movo_core::client::models::{
     AccountData, ActorDetails, CatalogCategory, Collection, CommentsPage, FavoritesCollection,
@@ -89,7 +89,7 @@ pub enum Message {
         name: String,
         url: String,
     },
-    PopPage,
+    PopTo(usize),
 
     SessionRestored(Result<Option<String>, String>),
     OpenSettings,
@@ -111,6 +111,15 @@ pub enum Message {
     HomeLoaded {
         sections: Arc<Guarded<Vec<HomeSection>>>,
         continue_watching: Arc<Guarded<Vec<ServerHistoryEntry>>>,
+    },
+    HomePageScroll(ScrollBounds),
+    HomeRailScroll {
+        rail: usize,
+        bounds: ScrollBounds,
+    },
+    HomeRailWheel {
+        rail: usize,
+        delta: Box<ScrollDelta>,
     },
     OpenHomeSection(String),
 
@@ -210,6 +219,18 @@ pub enum Message {
     DetailsLoaded {
         page_id: u64,
         loaded: Arc<Guarded<DetailsPayload>>,
+    },
+    DetailsPageScroll {
+        page_id: u64,
+        bounds: ScrollBounds,
+    },
+    DetailsRelatedScroll {
+        page_id: u64,
+        bounds: ScrollBounds,
+    },
+    DetailsRelatedWheel {
+        page_id: u64,
+        delta: Box<ScrollDelta>,
     },
     DetailsSelectTranslator {
         page_id: u64,

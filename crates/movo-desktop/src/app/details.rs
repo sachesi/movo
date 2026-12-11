@@ -5,6 +5,7 @@ use crate::i18n::tr;
 use crate::message::{Area, DetailsPayload, Message};
 use crate::playback::PlayRequest;
 use crate::runtime::{self, Guarded, accepts, account_of};
+use crate::ui::cards::route_rail_wheel;
 use crate::views::LoadState;
 use crate::views::details::{DetailsLoaded, DetailsState};
 use crate::views::details_logic::sort_by_voice_rating;
@@ -26,6 +27,21 @@ impl MovoApp {
             | Message::RatingSubmitted { .. }
             | Message::ActorLoaded { .. } => self.handle_details_modals(message),
             Message::DetailsLoaded { page_id, loaded } => self.on_details_loaded(page_id, loaded),
+            Message::DetailsPageScroll { page_id, bounds } => {
+                if let Some(state) = self.details_mut(page_id) {
+                    state.page_scroll.sync(bounds);
+                }
+            }
+            Message::DetailsRelatedScroll { page_id, bounds } => {
+                if let Some(state) = self.details_mut(page_id) {
+                    state.related_scroll.sync(bounds);
+                }
+            }
+            Message::DetailsRelatedWheel { page_id, delta } => {
+                if let Some(state) = self.details_mut(page_id) {
+                    route_rail_wheel(&mut state.page_scroll, &mut state.related_scroll, &delta);
+                }
+            }
             Message::DetailsSelectTranslator { page_id, index } => {
                 self.on_select_translator(page_id, index);
             }
@@ -193,11 +209,10 @@ impl MovoApp {
 
     fn queue_details_posters(&mut self, details: &movo_core::client::models::MediaDetails) {
         let mut urls: Vec<&str> = Vec::new();
-        if let Some(url) = details
-            .poster_hq_url
-            .as_deref()
-            .or(details.poster_url.as_deref())
-        {
+        if let Some(url) = details.poster_hq_url.as_deref() {
+            urls.push(url);
+        }
+        if let Some(url) = details.poster_url.as_deref() {
             urls.push(url);
         }
         for item in &details.related {

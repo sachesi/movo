@@ -2,6 +2,7 @@ use crate::i18n::tr;
 use crate::message::{CountryPickerTarget, Message};
 use crate::posters::PosterStore;
 use crate::ui::cards::poster_grid;
+use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view};
 use crate::ui::{PAGE_MARGIN, catalog_category_label, catalog_sort_label, country_label_for_code};
 use crate::views::PagedItems;
@@ -37,11 +38,12 @@ impl Default for CatalogState {
     }
 }
 
-pub fn page(state: &CatalogState, posters: &PosterStore) -> Page<Message> {
+pub fn page(state: &CatalogState, posters: &PosterStore, narrow: bool) -> Page<Message> {
     let title = tr!("nav-catalog");
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
     let bar = filter_bar(state);
+    let clearance = if narrow { NARROW_BAR_CLEARANCE } else { 0.0 };
 
     let content: View<Message> = if state.paged.loading && state.paged.items.is_empty() {
         loading_view(tr!("catalog-loading"))
@@ -54,6 +56,7 @@ pub fn page(state: &CatalogState, posters: &PosterStore) -> Page<Message> {
             &state.paged.items,
             posters,
             state.paged.loading_more,
+            clearance,
             Message::OpenMedia,
             Message::CatalogScroll,
         )
