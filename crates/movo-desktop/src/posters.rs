@@ -4,33 +4,53 @@ use meridian_toolkit::RemoteSender;
 use movo_core::storage::cache::ImageCache;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
 const MAX_PARALLEL_DOWNLOADS: usize = 6;
 const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_IMAGE_SIDE: u32 = 8192;
+const COALESCE_WINDOW: Duration = Duration::from_millis(35);
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0";
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 enum PosterState {
     Loading,
-    Ready(PathBuf),
+    Ready,
     Failed,
 }
 
 #[derive(Default)]
+struct ReadyInbox {
+    batch: Mutex<Vec<(String, Option<PathBuf>)>>,
+    scheduled: AtomicBool,
+}
+
 pub struct PosterStore {
     entries: HashMap<String, PosterState>,
+    ready_paths: Arc<HashMap<String, PathBuf>>,
+    inbox: Arc<ReadyInbox>,
+}
+
+impl Default for PosterStore {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            ready_paths: Arc::new(HashMap::new()),
+            inbox: Arc::new(ReadyInbox::default()),
+        }
+    }
 }
 
 impl PosterStore {
     pub fn path(&self, url: &str) -> Option<&PathBuf> {
-        match self.entries.get(url) {
-            Some(PosterState::Ready(path)) => Some(path),
-            _ => None,
-        }
+        self.ready_paths.get(url)
+    }
+
+    pub fn ready_paths(&self) -> &Arc<HashMap<String, PathBuf>> {
+        &self.ready_paths
     }
 
     pub fn ensure<'a>(
@@ -38,6 +58,7 @@ impl PosterStore {
         urls: impl IntoIterator<Item = &'a str>,
         remote: &RemoteSender<Message>,
     ) {
+        let mut new_ready: Vec<(String, PathBuf)> = Vec::new();
         for raw in urls {
             let url = raw.trim();
             if url.is_empty() || self.entries.contains_key(url) {
@@ -48,29 +69,57 @@ impl PosterStore {
                 continue;
             }
             if let Some(cached) = ImageCache::cached_path(url) {
-                self.entries
-                    .insert(url.to_owned(), PosterState::Ready(cached));
+                self.entries.insert(url.to_owned(), PosterState::Ready);
+                new_ready.push((url.to_owned(), cached));
                 continue;
             }
             self.entries.insert(url.to_owned(), PosterState::Loading);
             let url_owned = url.to_owned();
             let remote = remote.clone();
+            let inbox = Arc::clone(&self.inbox);
             runtime::runtime().spawn(async move {
                 let path = fetch_and_cache(&url_owned).await;
-                let _ = remote.send(Message::PosterLoaded {
-                    url: url_owned,
-                    path,
-                });
+                enqueue_completion(inbox, remote, url_owned, path);
             });
+        }
+        if !new_ready.is_empty() {
+            let map = Arc::make_mut(&mut self.ready_paths);
+            for (url, path) in new_ready {
+                map.insert(url, path);
+            }
         }
     }
 
-    pub fn record(&mut self, url: String, path: Option<PathBuf>) {
-        let state = match path {
-            Some(path) => PosterState::Ready(path),
-            None => PosterState::Failed,
+    pub fn drain_completions(&mut self) {
+        let batch = {
+            let mut guard = self
+                .inbox
+                .batch
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            std::mem::take(&mut *guard)
         };
-        self.entries.insert(url, state);
+        if batch.is_empty() {
+            return;
+        }
+        let mut ready_added: Vec<(String, PathBuf)> = Vec::new();
+        for (url, path) in batch {
+            match path {
+                Some(path) => {
+                    self.entries.insert(url.clone(), PosterState::Ready);
+                    ready_added.push((url, path));
+                }
+                None => {
+                    self.entries.insert(url, PosterState::Failed);
+                }
+            }
+        }
+        if !ready_added.is_empty() {
+            let map = Arc::make_mut(&mut self.ready_paths);
+            for (url, path) in ready_added {
+                map.insert(url, path);
+            }
+        }
     }
 
     pub fn retry_failed(&mut self) {
@@ -80,6 +129,35 @@ impl PosterStore {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.ready_paths = Arc::new(HashMap::new());
+    }
+}
+
+fn enqueue_completion(
+    inbox: Arc<ReadyInbox>,
+    remote: RemoteSender<Message>,
+    url: String,
+    path: Option<PathBuf>,
+) {
+    {
+        let mut guard = inbox
+            .batch
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.push((url, path));
+    }
+    if inbox
+        .scheduled
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        // Coalesce burst arrivals so loading a page of posters triggers a
+        // handful of UI updates rather than one full rebuild per image.
+        runtime::runtime().spawn(async move {
+            tokio::time::sleep(COALESCE_WINDOW).await;
+            inbox.scheduled.store(false, Ordering::Release);
+            let _ = remote.send(Message::PostersLoaded);
+        });
     }
 }
 

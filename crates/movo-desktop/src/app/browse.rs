@@ -4,13 +4,12 @@ use crate::dialogs::{CountryPickerModal, Modal, SearchFiltersModal};
 use crate::i18n::tr;
 use crate::message::{Area, CountryPickerTarget, Message};
 use crate::runtime::{self, Guarded, accepts, account_of};
-use crate::ui::cards::route_rail_wheel;
 use crate::ui::{country_label_for_code, home_section_path, home_section_title};
 use crate::views::LoadState;
 use crate::views::actor::ActorState;
 use crate::views::collections::collections_to_media;
 use crate::views::details::DetailsState;
-use crate::views::home::history_to_continue_items;
+use crate::views::home::history_to_continue_cards;
 use crate::views::listing::ListingState;
 use movo_core::client::SyncedHistory;
 use movo_core::client::countries;
@@ -39,21 +38,12 @@ impl MovoApp {
                 sections,
                 continue_watching,
             } => self.on_home_loaded(sections, continue_watching),
-            Message::HomePageScroll(bounds) => self.home.page_scroll.sync(bounds),
-            Message::HomeRailScroll { rail, bounds } => {
-                self.home.rail_track_mut(rail).sync(bounds);
+            Message::HomePageScroll(bounds) => {
+                self.home.page_scroll.sync(bounds);
+                self.ensure_visible_home_posters();
             }
-            Message::HomeRailWheel { rail, delta } => {
-                if self.home.rail_scrolls.len() <= rail {
-                    self.home
-                        .rail_scrolls
-                        .resize_with(rail + 1, Default::default);
-                }
-                route_rail_wheel(
-                    &mut self.home.page_scroll,
-                    &mut self.home.rail_scrolls[rail],
-                    &delta,
-                );
+            Message::HomePageWheel(delta) => {
+                self.home.page_scroll.advance(delta.dy, delta.notches);
             }
             Message::OpenHomeSection(id) => {
                 if let Some(path) = home_section_path(&id) {
@@ -306,31 +296,29 @@ impl MovoApp {
         }
         match &sections.result {
             Ok(list) => {
-                // Queue the visible leading cards of every rail first so lower
-                // rails do not wait behind off-screen cards in the first rail.
-                const PRIORITY_CARDS: usize = 8;
-                let mut priority: Vec<&str> = Vec::new();
-                let mut rest: Vec<&str> = Vec::new();
-                for sec in list {
-                    let (head, tail) = sec.items.split_at(sec.items.len().min(PRIORITY_CARDS));
-                    priority.extend(head.iter().filter_map(|item| item.poster_url.as_deref()));
-                    rest.extend(tail.iter().filter_map(|item| item.poster_url.as_deref()));
-                }
-                self.posters.ensure(priority, &self.remote);
-                self.posters.ensure(rest, &self.remote);
-                self.home.sections = LoadState::Ready(list.clone());
+                self.home.set_sections(list.clone());
             }
             Err(error) => {
                 self.home.sections = LoadState::Error(api::describe(error));
             }
         }
         if let Ok(history) = &continue_watching.result {
-            let items = history_to_continue_items(history.clone());
-            self.ensure_media_posters(&items);
-            self.home.continue_watching = items;
+            self.home.continue_watching = history_to_continue_cards(history.clone());
         } else {
             self.home.continue_watching.clear();
         }
+        self.ensure_visible_home_posters();
+    }
+
+    fn ensure_visible_home_posters(&mut self) {
+        let urls: Vec<String> = self
+            .home
+            .visible_poster_urls()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        self.posters
+            .ensure(urls.iter().map(String::as_str), &self.remote);
     }
 
     pub(super) fn reload_catalog(&mut self) {
@@ -899,7 +887,7 @@ impl MovoApp {
                     .filter_map(|entry| entry.poster_url.as_deref())
                     .collect();
                 self.posters.ensure(urls, &self.remote);
-                self.home.continue_watching = history_to_continue_items(synced.entries.clone());
+                self.home.continue_watching = history_to_continue_cards(synced.entries.clone());
                 self.history.set_synced(synced);
             }
             Err(error) => {
@@ -936,7 +924,7 @@ impl MovoApp {
                     if let Some(entry) = entries.iter_mut().find(|item| item.id == id) {
                         entry.is_watched = watched;
                     }
-                    self.home.continue_watching = history_to_continue_items(entries.clone());
+                    self.home.continue_watching = history_to_continue_cards(entries.clone());
                 }
             }
             Err(error) => self.toast(api::describe(error)),
@@ -968,7 +956,7 @@ impl MovoApp {
             Ok(()) => {
                 if let LoadState::Ready(entries) = &mut self.history.entries {
                     entries.retain(|item| item.id != id);
-                    self.home.continue_watching = history_to_continue_items(entries.clone());
+                    self.home.continue_watching = history_to_continue_cards(entries.clone());
                 }
             }
             Err(error) => self.toast(api::describe(error)),

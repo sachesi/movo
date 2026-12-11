@@ -38,9 +38,10 @@ pub fn page(state: &ListingState, posters: &PosterStore) -> Page<Message> {
         empty_state("folder-videos-symbolic", tr!("list-empty")).into()
     } else {
         poster_grid(
-            &state.paged.items,
-            posters,
+            &state.paged.cards,
+            posters.ready_paths(),
             state.paged.loading_more,
+            state.paged.can_load_more(),
             0.0,
             Message::OpenMedia,
             move |bounds| Message::ListingScroll { page_id, bounds },

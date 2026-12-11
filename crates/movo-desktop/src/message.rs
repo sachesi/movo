@@ -8,7 +8,6 @@ use movo_core::client::models::{
     UserProfile,
 };
 use movo_core::storage::history::WatchHistoryEntry;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -103,24 +102,14 @@ pub enum Message {
     ConfirmSignOut,
     SignOutFinished(Result<bool, String>),
 
-    PosterLoaded {
-        url: String,
-        path: Option<PathBuf>,
-    },
+    PostersLoaded,
 
     HomeLoaded {
         sections: Arc<Guarded<Vec<HomeSection>>>,
         continue_watching: Arc<Guarded<Vec<ServerHistoryEntry>>>,
     },
     HomePageScroll(ScrollBounds),
-    HomeRailScroll {
-        rail: usize,
-        bounds: ScrollBounds,
-    },
-    HomeRailWheel {
-        rail: usize,
-        delta: Box<ScrollDelta>,
-    },
+    HomePageWheel(Box<ScrollDelta>),
     OpenHomeSection(String),
 
     CatalogCategory(CatalogCategory),
@@ -224,11 +213,7 @@ pub enum Message {
         page_id: u64,
         bounds: ScrollBounds,
     },
-    DetailsRelatedScroll {
-        page_id: u64,
-        bounds: ScrollBounds,
-    },
-    DetailsRelatedWheel {
+    DetailsPageWheel {
         page_id: u64,
         delta: Box<ScrollDelta>,
     },

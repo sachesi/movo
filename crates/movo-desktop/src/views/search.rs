@@ -33,9 +33,10 @@ pub fn page(state: &SearchState, posters: &PosterStore, narrow: bool) -> Page<Me
         empty_state("system-search-symbolic", tr!("search-empty")).into()
     } else {
         poster_grid(
-            &state.paged.items,
-            posters,
+            &state.paged.cards,
+            posters.ready_paths(),
             state.paged.loading_more,
+            state.paged.can_load_more(),
             clearance,
             Message::OpenMedia,
             Message::SearchScroll,

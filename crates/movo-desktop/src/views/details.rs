@@ -1,7 +1,7 @@
 use crate::i18n::tr;
 use crate::message::Message;
 use crate::posters::PosterStore;
-use crate::ui::cards::{ScrollTrack, poster_box, poster_rail};
+use crate::ui::cards::{CardEntry, ScrollTrack, poster_box, poster_rail};
 use crate::ui::states::{error_view, loading_view};
 use crate::ui::{CONTENT_MAX_WIDTH, PAGE_MARGIN};
 use crate::views::LoadState;
@@ -29,12 +29,12 @@ pub struct DetailsState {
     pub expanded_season: Option<usize>,
     pub loading_episodes: bool,
     pub page_scroll: ScrollTrack,
-    pub related_scroll: ScrollTrack,
 }
 
 #[derive(Debug, Clone)]
 pub struct DetailsLoaded {
     pub details: MediaDetails,
+    pub related_cards: Vec<CardEntry>,
     pub favorite_categories: Vec<FavoritesCollection>,
     pub resume: Option<WatchHistoryEntry>,
     pub account_point: Option<(i64, i64)>,
@@ -51,7 +51,6 @@ impl DetailsState {
             expanded_season: Some(0),
             loading_episodes: false,
             page_scroll: ScrollTrack::default(),
-            related_scroll: ScrollTrack::default(),
         }
     }
 
@@ -124,7 +123,12 @@ impl DetailsState {
     }
 }
 
-pub fn page(state: &DetailsState, posters: &PosterStore, narrow: bool) -> Page<Message> {
+pub fn page(
+    state: &DetailsState,
+    posters: &PosterStore,
+    sender: &Sender<Message>,
+    narrow: bool,
+) -> Page<Message> {
     let title = state
         .loaded()
         .map(|loaded| loaded.details.title.clone())
@@ -147,7 +151,7 @@ pub fn page(state: &DetailsState, posters: &PosterStore, narrow: bool) -> Page<M
         .action(refresh)
         .key(("details", page_id)),
         LoadState::Ready(loaded) => {
-            let body = details_body(state, loaded, posters, narrow);
+            let body = details_body(state, loaded, posters, sender, narrow);
             let scrolled = state
                 .page_scroll
                 .apply(scroll(Axis::Down, body))
@@ -165,6 +169,7 @@ fn details_body(
     state: &DetailsState,
     loaded: &DetailsLoaded,
     posters: &PosterStore,
+    sender: &Sender<Message>,
     narrow: bool,
 ) -> View<Message> {
     let details = &loaded.details;
@@ -192,7 +197,7 @@ fn details_body(
         .margin(Insets::all(PAGE_MARGIN))
         .align(Align::Center, Align::Start);
 
-    if details.related.is_empty() {
+    if loaded.related_cards.is_empty() {
         return inner.into();
     }
 
@@ -203,12 +208,12 @@ fn details_body(
             .align(Align::Start, Align::Start)
             .margin(Insets::x(PAGE_MARGIN)),
         poster_rail(
-            &details.related,
-            posters,
-            &state.related_scroll,
+            &loaded.related_cards,
+            posters.ready_paths(),
+            true,
+            sender.clone(),
             Message::OpenMedia,
-            move |bounds| Message::DetailsRelatedScroll { page_id, bounds },
-            move |delta| Message::DetailsRelatedWheel {
+            move |delta| Message::DetailsPageWheel {
                 page_id,
                 delta: Box::new(delta),
             },

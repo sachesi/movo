@@ -182,7 +182,7 @@ impl MovoApp {
     fn page_stack(&self, narrow: bool) -> Vec<Page<Message>> {
         let signed_in = self.client.user().is_some();
         let root_base = match self.area {
-            Area::Home => home::page(&self.home, &self.posters, narrow),
+            Area::Home => home::page(&self.home, &self.posters, &self.sender, narrow),
             Area::Catalog => catalog::page(&self.catalog, &self.posters, narrow),
             Area::Collections => collections::page(&self.collections, &self.posters, narrow),
             Area::Search => search::page(&self.search, &self.posters, narrow),
@@ -200,7 +200,9 @@ impl MovoApp {
         pages.push(root);
         for pushed in &self.stack {
             let page = match pushed {
-                PushedPage::Details(state) => details_view::page(state, &self.posters, narrow),
+                PushedPage::Details(state) => {
+                    details_view::page(state, &self.posters, &self.sender, narrow)
+                }
                 PushedPage::Listing(state) => listing::page(state, &self.posters),
                 PushedPage::Actor(state) => actor::page(state, &self.posters),
             };
@@ -265,7 +267,7 @@ impl App for MovoApp {
             Message::WindowCloseRequested => self.window_visible = false,
             Message::Quit => self.sender.quit(),
             Message::Tray(event) => self.handle_tray_event(*event),
-            Message::PosterLoaded { url, path } => self.posters.record(url, path),
+            Message::PostersLoaded => self.posters.drain_completions(),
 
             Message::SelectArea(_)
             | Message::RefreshActive
@@ -275,8 +277,7 @@ impl App for MovoApp {
             | Message::PopTo(_)
             | Message::HomeLoaded { .. }
             | Message::HomePageScroll(_)
-            | Message::HomeRailScroll { .. }
-            | Message::HomeRailWheel { .. }
+            | Message::HomePageWheel(_)
             | Message::OpenHomeSection(_)
             | Message::CatalogCategory(_)
             | Message::CatalogSort(_)
@@ -321,8 +322,7 @@ impl App for MovoApp {
 
             Message::DetailsLoaded { .. }
             | Message::DetailsPageScroll { .. }
-            | Message::DetailsRelatedScroll { .. }
-            | Message::DetailsRelatedWheel { .. }
+            | Message::DetailsPageWheel { .. }
             | Message::DetailsSelectTranslator { .. }
             | Message::DetailsEpisodesLoaded { .. }
             | Message::DetailsToggleSeason { .. }

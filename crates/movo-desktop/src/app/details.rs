@@ -5,7 +5,7 @@ use crate::i18n::tr;
 use crate::message::{Area, DetailsPayload, Message};
 use crate::playback::PlayRequest;
 use crate::runtime::{self, Guarded, accepts, account_of};
-use crate::ui::cards::route_rail_wheel;
+use crate::ui::cards::CardEntry;
 use crate::views::LoadState;
 use crate::views::details::{DetailsLoaded, DetailsState};
 use crate::views::details_logic::sort_by_voice_rating;
@@ -32,14 +32,9 @@ impl MovoApp {
                     state.page_scroll.sync(bounds);
                 }
             }
-            Message::DetailsRelatedScroll { page_id, bounds } => {
+            Message::DetailsPageWheel { page_id, delta } => {
                 if let Some(state) = self.details_mut(page_id) {
-                    state.related_scroll.sync(bounds);
-                }
-            }
-            Message::DetailsRelatedWheel { page_id, delta } => {
-                if let Some(state) = self.details_mut(page_id) {
-                    route_rail_wheel(&mut state.page_scroll, &mut state.related_scroll, &delta);
+                    state.page_scroll.advance(delta.dy, delta.notches);
                 }
             }
             Message::DetailsSelectTranslator { page_id, index } => {
@@ -186,10 +181,17 @@ impl MovoApp {
         let fav_ids = details.favorite_category_ids.clone();
         let fav_cats = payload.favorite_categories.clone();
 
+        let related_cards: Vec<CardEntry> = details
+            .related
+            .iter()
+            .cloned()
+            .map(CardEntry::new)
+            .collect();
         if let Some(state) = self.details_mut(page_id) {
             state.selected_translator = selected_translator;
             state.data = LoadState::Ready(DetailsLoaded {
                 details,
+                related_cards,
                 favorite_categories: fav_cats.clone(),
                 resume: payload.resume.clone(),
                 account_point: payload.account_point,

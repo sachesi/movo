@@ -1,8 +1,8 @@
-use crate::posters::PosterStore;
 use crate::ui::localized_category_tag;
-use meridian_toolkit::{Scroll, ScrollDelta, paint, prelude::*, style::DIM};
+use meridian_toolkit::{Scroll, ScrollDelta, Sender, paint, prelude::*, style::DIM};
 use movo_core::client::models::MediaItem;
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub const CARD_WIDTH: f32 = 164.0;
@@ -10,6 +10,30 @@ pub const POSTER_HEIGHT: f32 = 240.0;
 pub const CARD_HEIGHT: f32 = 324.0;
 pub const GRID_GAP_X: f32 = 16.0;
 pub const GRID_GAP_Y: f32 = 20.0;
+
+/// Pre-formatted card metadata built once when items arrive so view rebuilds
+/// avoid cloning `MediaItem` fields or formatting rating floats every frame.
+#[derive(Debug, Clone)]
+pub struct CardEntry {
+    pub item: Arc<MediaItem>,
+    pub subtitle: String,
+    pub rating: Option<String>,
+}
+
+impl CardEntry {
+    pub fn new(item: MediaItem) -> Self {
+        let subtitle = card_subtitle(&item);
+        let rating = item
+            .rating
+            .filter(|score| *score > 0.0)
+            .map(|score| format!("{score:.1}"));
+        Self {
+            item: Arc::new(item),
+            subtitle,
+            rating,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct ScrollTrack {
@@ -61,52 +85,33 @@ impl ScrollTrack {
     }
 }
 
-/// Routes wheel and touchpad scroll events received over a horizontal rail:
-/// horizontal input (`Shift` + wheel or horizontal dominant delta) scrolls the
-/// rail, while vertical input scrolls the enclosing vertical page.
-pub fn route_rail_wheel(page: &mut ScrollTrack, rail: &mut ScrollTrack, delta: &ScrollDelta) {
-    route_rail_wheel_values(
-        page,
-        rail,
-        delta.dx,
-        delta.dy,
-        delta.keys.shift,
-        delta.notches,
-    );
+pub fn is_horizontal_scroll(delta: &ScrollDelta) -> bool {
+    is_horizontal_scroll_values(delta.dx, delta.dy, delta.keys.shift)
 }
 
-fn route_rail_wheel_values(
-    page: &mut ScrollTrack,
-    rail: &mut ScrollTrack,
-    dx: f32,
-    dy: f32,
-    shift: bool,
-    notches: bool,
-) {
-    let horizontal = shift || dx.abs() > dy.abs();
-    if horizontal {
-        let amount = if dx != 0.0 { dx } else { dy };
-        rail.advance(amount, notches);
-    } else if dy != 0.0 {
-        page.advance(dy, notches);
-    }
+fn is_horizontal_scroll_values(dx: f32, dy: f32, shift: bool) -> bool {
+    shift || dx.abs() > dy.abs()
 }
 
 pub fn poster_card<M: Clone + 'static>(
-    item: &MediaItem,
+    entry: &CardEntry,
     poster_path: Option<&Path>,
     on_open: M,
 ) -> View<M> {
-    let poster = poster_box(poster_path, CARD_WIDTH, POSTER_HEIGHT, item.rating);
-    let title = label(item.title.clone())
+    let poster = poster_box_text(
+        poster_path,
+        CARD_WIDTH,
+        POSTER_HEIGHT,
+        entry.rating.as_deref(),
+    );
+    let title = label(entry.item.title.clone())
         .font(Font::BODY.bold())
         .wrap_words()
         .max_lines(2)
         .align(Align::Start, Align::Start)
         .expand_width();
-    let subtitle_text = card_subtitle(item);
-    let subtitle = (!subtitle_text.is_empty()).then(|| {
-        label(subtitle_text.clone())
+    let subtitle = (!entry.subtitle.is_empty()).then(|| {
+        label(entry.subtitle.clone())
             .font(Font::SMALL)
             .ellipsize()
             .opacity(DIM)
@@ -127,9 +132,9 @@ pub fn poster_card<M: Clone + 'static>(
         .press_scale()
         .on_press(on_open)
         .role(Role::Button)
-        .accessible_name(item.title.clone())
-        .when(!subtitle_text.is_empty(), |card| {
-            card.accessible_description(subtitle_text)
+        .accessible_name(entry.item.title.clone())
+        .when(!entry.subtitle.is_empty(), |card| {
+            card.accessible_description(entry.subtitle.clone())
         })
         .into()
 }
@@ -140,8 +145,23 @@ pub fn poster_box<M: 'static>(
     height: f32,
     rating: Option<f32>,
 ) -> View<M> {
+    let rating_text = rating
+        .filter(|score| *score > 0.0)
+        .map(|score| format!("{score:.1}"));
+    poster_box_text(poster_path, width, height, rating_text.as_deref())
+}
+
+fn poster_box_text<M: 'static>(
+    poster_path: Option<&Path>,
+    width: f32,
+    height: f32,
+    rating: Option<&str>,
+) -> View<M> {
+    // Rounding the image directly avoids a clipped group layer per poster,
+    // which otherwise allocates an offscreen GPU tile texture for every card.
     let art: View<M> = match poster_path {
         Some(path) => picture(path)
+            .radius(10.0)
             .min_size(width, height)
             .max_width(width)
             .max_height(height),
@@ -155,9 +175,9 @@ pub fn poster_box<M: 'static>(
         .max_height(height)
         .into(),
     };
-    let rating_pill = rating.filter(|score| *score > 0.0).map(|score| {
+    let rating_pill = rating.map(|score| {
         overlay![
-            label(format!("{score:.1}"))
+            label(score)
                 .font(Font::SMALL.bold().tabular())
                 .color(Paint::Color([1.0, 1.0, 1.0, 0.96]))
                 .margin(Insets::xy(7.0, 2.0))
@@ -173,65 +193,77 @@ pub fn poster_box<M: 'static>(
         .max_width(width)
         .max_height(height)
         .radius(10.0)
-        .clip()
         .background(paint::CARD)
         .border(1.0, paint::CARD_RIM)
         .into()
 }
 
 pub fn poster_rail<M: Clone + 'static>(
-    items: &[MediaItem],
-    posters: &PosterStore,
-    track: &ScrollTrack,
+    cards: &[CardEntry],
+    poster_paths: &HashMap<String, PathBuf>,
+    mount_posters: bool,
+    sender: Sender<M>,
     on_open: impl Fn(Arc<MediaItem>) -> M,
-    on_bounds: impl Fn(ScrollBounds) -> M + 'static,
-    on_wheel: impl Fn(ScrollDelta) -> M + 'static,
+    on_vertical_wheel: impl Fn(ScrollDelta) -> M + 'static,
 ) -> View<M> {
-    let cards = items.iter().enumerate().map(|(idx, item)| {
-        let path = item
-            .poster_url
-            .as_deref()
-            .and_then(|url| posters.path(url))
-            .map(Path::new);
-        poster_card(item, path, on_open(Arc::new(item.clone()))).key((idx, item.url.clone()))
+    let views = cards.iter().enumerate().map(|(idx, entry)| {
+        let path = mount_posters
+            .then(|| {
+                entry
+                    .item
+                    .poster_url
+                    .as_deref()
+                    .and_then(|url| poster_paths.get(url))
+                    .map(Path::new)
+            })
+            .flatten();
+        poster_card(entry, path, on_open(Arc::clone(&entry.item)))
+            .key((idx, entry.item.url.clone()))
     });
-    track
-        .apply(scroll(
-            Axis::Across,
-            row(cards)
-                .spacing(10.0)
-                .align(Align::Start, Align::Start)
-                .padding(Insets::xy(crate::ui::PAGE_MARGIN - 6.0, 4.0)),
-        ))
-        .on_scrolled_bounds(on_bounds)
-        .on_scroll(on_wheel)
-        .min_size(0.0, CARD_HEIGHT + 12.0)
-        .into()
+    scroll(
+        Axis::Across,
+        row(views)
+            .spacing(10.0)
+            .align(Align::Start, Align::Start)
+            .padding(Insets::xy(crate::ui::PAGE_MARGIN - 6.0, 4.0)),
+    )
+    .on_scroll_direct(move |delta| {
+        // Horizontal input falls through to native toolkit scrolling (zero rebuilds);
+        // vertical input is redirected to the enclosing page scroll track.
+        if is_horizontal_scroll(&delta) {
+            return false;
+        }
+        if delta.dy != 0.0 {
+            sender.send(on_vertical_wheel(delta));
+        }
+        true
+    })
+    .min_size(0.0, CARD_HEIGHT + 12.0)
+    .into()
 }
 
 pub fn poster_grid<M: Clone + 'static>(
-    items: &[MediaItem],
-    posters: &PosterStore,
+    cards: &Arc<[CardEntry]>,
+    poster_paths: &Arc<HashMap<String, PathBuf>>,
     loading_more: bool,
+    can_load_more: bool,
     bottom_clearance: f32,
     on_open: impl Fn(Arc<MediaItem>) -> M + 'static,
     on_scroll: impl Fn(ScrollBounds) -> M + 'static,
 ) -> View<M> {
-    let cards: Vec<(Arc<MediaItem>, Option<std::path::PathBuf>)> = items
-        .iter()
-        .map(|item| {
-            let path = item
-                .poster_url
-                .as_deref()
-                .and_then(|url| posters.path(url))
-                .cloned();
-            (Arc::new(item.clone()), path)
-        })
-        .collect();
+    let cards = Arc::clone(cards);
+    let poster_paths = Arc::clone(poster_paths);
     let count = cards.len();
     let grid = lazy_grid(4, count, (CARD_WIDTH + 12.0, CARD_HEIGHT), move |index| {
-        let (item, path) = &cards[index];
-        poster_card(item, path.as_deref(), on_open(Arc::clone(item))).key((index, item.url.clone()))
+        let entry = &cards[index];
+        let path = entry
+            .item
+            .poster_url
+            .as_deref()
+            .and_then(|url| poster_paths.get(url))
+            .map(Path::new);
+        poster_card(entry, path, on_open(Arc::clone(&entry.item)))
+            .key((index, entry.item.url.clone()))
     })
     .fit_columns(2, 8)
     .keep_cell_width()
@@ -249,10 +281,13 @@ pub fn poster_grid<M: Clone + 'static>(
             .margin(Insets::y(16.0))
     });
 
-    scroll(Axis::Down, col![grid, ..footer])
-        .on_scrolled_bounds(on_scroll)
-        .expand()
-        .into()
+    let scroller = scroll(Axis::Down, col![grid, ..footer]);
+    let scroller = if can_load_more {
+        scroller.on_scrolled_bounds(on_scroll)
+    } else {
+        scroller
+    };
+    scroller.expand().into()
 }
 
 fn card_subtitle(item: &MediaItem) -> String {
@@ -274,7 +309,7 @@ fn card_subtitle(item: &MediaItem) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ScrollTrack, route_rail_wheel_values};
+    use super::{ScrollTrack, is_horizontal_scroll_values};
 
     fn track(viewport: f32, max_offset: f32) -> ScrollTrack {
         let mut t = ScrollTrack::default();
@@ -283,41 +318,19 @@ mod tests {
     }
 
     #[test]
-    fn plain_wheel_over_rail_scrolls_page_vertically_only() {
+    fn classifies_horizontal_vs_vertical_scroll_intent() {
+        assert!(!is_horizontal_scroll_values(0.0, 1.0, false));
+        assert!(!is_horizontal_scroll_values(2.0, 35.0, false));
+        assert!(is_horizontal_scroll_values(0.0, 1.0, true));
+        assert!(is_horizontal_scroll_values(40.0, 4.0, false));
+    }
+
+    #[test]
+    fn scroll_track_advances_and_clamps() {
         let mut page = track(600.0, 1200.0);
-        let mut rail = track(900.0, 2000.0);
-
-        route_rail_wheel_values(&mut page, &mut rail, 0.0, 1.0, false, true);
-
+        page.advance(1.0, true);
         assert!(page.target > 0.0 && page.generation == 1);
-        assert_eq!(rail.target, 0.0);
-        assert_eq!(rail.generation, 0);
-    }
-
-    #[test]
-    fn shift_wheel_and_horizontal_swipe_scroll_rail_only() {
-        let mut page = track(600.0, 1200.0);
-        let mut rail = track(900.0, 2000.0);
-
-        route_rail_wheel_values(&mut page, &mut rail, 0.0, 1.0, true, true);
-        assert!(rail.target > 0.0 && rail.generation == 1);
-        assert_eq!(page.target, 0.0);
-        assert_eq!(page.generation, 0);
-
-        let before = rail.target;
-        route_rail_wheel_values(&mut page, &mut rail, 40.0, 4.0, false, false);
-        assert!((rail.target - (before + 40.0)).abs() < 0.01);
-        assert_eq!(page.target, 0.0);
-    }
-
-    #[test]
-    fn vertical_touchpad_swipe_over_rail_scrolls_page_only() {
-        let mut page = track(600.0, 1200.0);
-        let mut rail = track(900.0, 2000.0);
-
-        route_rail_wheel_values(&mut page, &mut rail, 2.0, 35.0, false, false);
-
-        assert!((page.target - 35.0).abs() < 0.01);
-        assert_eq!(rail.target, 0.0);
+        page.advance(50_000.0, false);
+        assert_eq!(page.target, 1200.0);
     }
 }

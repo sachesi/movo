@@ -74,9 +74,10 @@ pub fn page(
             empty_state("starred-symbolic", tr!("favorites-empty")).into()
         } else {
             poster_grid(
-                &state.paged.items,
-                posters,
+                &state.paged.cards,
+                posters.ready_paths(),
                 state.paged.loading_more,
+                state.paged.can_load_more(),
                 clearance,
                 Message::OpenMedia,
                 Message::FavoritesScroll,

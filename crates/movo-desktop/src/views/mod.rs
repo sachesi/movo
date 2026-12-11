@@ -10,9 +10,11 @@ pub mod listing;
 pub mod notifications;
 pub mod search;
 
+use crate::ui::cards::CardEntry;
 use meridian_toolkit::ScrollBounds;
 use movo_core::client::models::MediaItem;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Default)]
 pub enum LoadState<T> {
@@ -25,9 +27,10 @@ pub enum LoadState<T> {
 
 /// Shared state for paginated poster grids (Catalog, Collections, Search,
 /// Favorites, and generic path listings).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct PagedItems {
     pub items: Vec<MediaItem>,
+    pub cards: Arc<[CardEntry]>,
     seen_urls: HashSet<String>,
     pub request_id: u64,
     pub next_page: usize,
@@ -38,10 +41,32 @@ pub struct PagedItems {
     pub loaded_once: bool,
 }
 
+impl Default for PagedItems {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            cards: Arc::from([]),
+            seen_urls: HashSet::new(),
+            request_id: 0,
+            next_page: 0,
+            loading: false,
+            loading_more: false,
+            has_more: false,
+            error: None,
+            loaded_once: false,
+        }
+    }
+}
+
 impl PagedItems {
+    pub fn can_load_more(&self) -> bool {
+        !self.loading && !self.loading_more && self.has_more && !self.items.is_empty()
+    }
+
     pub fn begin_reload(&mut self) -> (u64, usize) {
         self.request_id = self.request_id.wrapping_add(1);
         self.items.clear();
+        self.cards = Arc::from([]);
         self.seen_urls.clear();
         self.next_page = 1;
         self.loading = true;
@@ -83,8 +108,10 @@ impl PagedItems {
         match result {
             Ok(batch) => {
                 let mut added = 0;
+                let mut cards: Vec<CardEntry> = self.cards.iter().cloned().collect();
                 for item in batch {
                     if self.seen_urls.insert(item.url.clone()) {
+                        cards.push(CardEntry::new(item.clone()));
                         self.items.push(item);
                         added += 1;
                     }
@@ -92,6 +119,7 @@ impl PagedItems {
                 if added == 0 {
                     self.has_more = false;
                 } else {
+                    self.cards = Arc::from(cards);
                     self.next_page = page + 1;
                 }
                 self.error = None;
@@ -112,6 +140,7 @@ impl PagedItems {
     pub fn reset_idle(&mut self) {
         self.request_id = self.request_id.wrapping_add(1);
         self.items.clear();
+        self.cards = Arc::from([]);
         self.seen_urls.clear();
         self.next_page = 1;
         self.loading = false;

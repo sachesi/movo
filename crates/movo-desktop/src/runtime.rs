@@ -26,7 +26,8 @@ pub fn runtime() -> &'static Runtime {
     static RT: OnceLock<Runtime> = OnceLock::new();
     RT.get_or_init(|| {
         Builder::new_multi_thread()
-            .worker_threads(3)
+            .worker_threads(2)
+            .max_blocking_threads(4)
             .thread_name("movo-core")
             .enable_all()
             .build()
