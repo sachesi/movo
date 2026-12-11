@@ -1,5 +1,5 @@
 use crate::ui::localized_category_tag;
-use meridian_toolkit::{Scroll, ScrollDelta, Sender, paint, prelude::*, style::DIM};
+use meridian_toolkit::{paint, prelude::*, style::DIM};
 use movo_core::client::models::MediaItem;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -33,64 +33,6 @@ impl CardEntry {
             rating,
         }
     }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct ScrollTrack {
-    pub offset: f32,
-    pub viewport: f32,
-    pub max_offset: f32,
-    pub target: f32,
-    pub generation: u64,
-    pub smooth: bool,
-}
-
-impl ScrollTrack {
-    pub fn sync(&mut self, bounds: ScrollBounds) {
-        self.sync_metrics(bounds.offset, bounds.viewport, bounds.max_offset);
-    }
-
-    fn sync_metrics(&mut self, offset: f32, viewport: f32, max_offset: f32) {
-        self.offset = offset;
-        self.viewport = viewport;
-        self.max_offset = max_offset;
-        self.target = offset;
-    }
-
-    pub fn advance(&mut self, delta: f32, notches: bool) {
-        let step = if notches {
-            let shown = self.viewport.max(1.0);
-            delta * shown.powf(2.0 / 3.0)
-        } else {
-            delta
-        };
-        let next = (self.target + step).clamp(0.0, self.max_offset);
-        if (next - self.target).abs() < 0.01 && (next - self.offset).abs() < 0.01 {
-            return;
-        }
-        self.target = next;
-        self.smooth = notches;
-        self.generation = self.generation.wrapping_add(1);
-    }
-
-    pub fn apply<M>(&self, scroll: Scroll<M>) -> Scroll<M> {
-        if self.generation == 0 {
-            return scroll;
-        }
-        if self.smooth {
-            scroll.scroll_to(self.target, self.generation)
-        } else {
-            scroll.jump_to(self.target, self.generation)
-        }
-    }
-}
-
-pub fn is_horizontal_scroll(delta: &ScrollDelta) -> bool {
-    is_horizontal_scroll_values(delta.dx, delta.dy, delta.keys.shift)
-}
-
-fn is_horizontal_scroll_values(dx: f32, dy: f32, shift: bool) -> bool {
-    shift || dx.abs() > dy.abs()
 }
 
 pub fn poster_card<M: Clone + 'static>(
@@ -202,9 +144,7 @@ pub fn poster_rail<M: Clone + 'static>(
     cards: &[CardEntry],
     poster_paths: &HashMap<String, PathBuf>,
     mount_posters: bool,
-    sender: Sender<M>,
     on_open: impl Fn(Arc<MediaItem>) -> M,
-    on_vertical_wheel: impl Fn(ScrollDelta) -> M + 'static,
 ) -> View<M> {
     let views = cards.iter().enumerate().map(|(idx, entry)| {
         let path = mount_posters
@@ -227,17 +167,6 @@ pub fn poster_rail<M: Clone + 'static>(
             .align(Align::Start, Align::Start)
             .padding(Insets::xy(crate::ui::PAGE_MARGIN - 6.0, 4.0)),
     )
-    .on_scroll_direct(move |delta| {
-        // Horizontal input falls through to native toolkit scrolling (zero rebuilds);
-        // vertical input is redirected to the enclosing page scroll track.
-        if is_horizontal_scroll(&delta) {
-            return false;
-        }
-        if delta.dy != 0.0 {
-            sender.send(on_vertical_wheel(delta));
-        }
-        true
-    })
     .min_size(0.0, CARD_HEIGHT + 12.0)
     .into()
 }
@@ -305,32 +234,4 @@ fn card_subtitle(item: &MediaItem) -> String {
         parts.push(year.to_string());
     }
     parts.join(" · ")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{ScrollTrack, is_horizontal_scroll_values};
-
-    fn track(viewport: f32, max_offset: f32) -> ScrollTrack {
-        let mut t = ScrollTrack::default();
-        t.sync_metrics(0.0, viewport, max_offset);
-        t
-    }
-
-    #[test]
-    fn classifies_horizontal_vs_vertical_scroll_intent() {
-        assert!(!is_horizontal_scroll_values(0.0, 1.0, false));
-        assert!(!is_horizontal_scroll_values(2.0, 35.0, false));
-        assert!(is_horizontal_scroll_values(0.0, 1.0, true));
-        assert!(is_horizontal_scroll_values(40.0, 4.0, false));
-    }
-
-    #[test]
-    fn scroll_track_advances_and_clamps() {
-        let mut page = track(600.0, 1200.0);
-        page.advance(1.0, true);
-        assert!(page.target > 0.0 && page.generation == 1);
-        page.advance(50_000.0, false);
-        assert_eq!(page.target, 1200.0);
-    }
 }

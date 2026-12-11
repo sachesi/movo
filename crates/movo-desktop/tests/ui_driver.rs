@@ -203,3 +203,15 @@ fn window_close_hides_to_tray_and_quit_exits() {
     app.send(Message::Quit);
     assert!(app.quit_requested());
 }
+
+#[test]
+fn update_changed_skips_noop_poster_and_pop_messages() {
+    let provider = FakeProvider::start().expect("fake provider");
+    let driver = driver_against(&provider);
+    let client = Arc::new(RezkaClient::against(&provider.base_url()));
+    let mut state = MovoApp::with_client(driver.sender(), client, AppSettings::default(), false);
+
+    assert!(!state.update_changed(Message::PostersLoaded));
+    assert!(!state.update_changed(Message::PopTo(1)));
+    assert!(state.update_changed(Message::OpenSettings));
+}

@@ -57,7 +57,7 @@ impl PosterStore {
         &mut self,
         urls: impl IntoIterator<Item = &'a str>,
         remote: &RemoteSender<Message>,
-    ) {
+    ) -> bool {
         let mut new_ready: Vec<(String, PathBuf)> = Vec::new();
         for raw in urls {
             let url = raw.trim();
@@ -87,10 +87,12 @@ impl PosterStore {
             for (url, path) in new_ready {
                 map.insert(url, path);
             }
+            return true;
         }
+        false
     }
 
-    pub fn drain_completions(&mut self) {
+    pub fn drain_completions(&mut self) -> bool {
         let batch = {
             let mut guard = self
                 .inbox
@@ -100,7 +102,7 @@ impl PosterStore {
             std::mem::take(&mut *guard)
         };
         if batch.is_empty() {
-            return;
+            return false;
         }
         let mut ready_added: Vec<(String, PathBuf)> = Vec::new();
         for (url, path) in batch {
@@ -119,7 +121,9 @@ impl PosterStore {
             for (url, path) in ready_added {
                 map.insert(url, path);
             }
+            return true;
         }
+        false
     }
 
     pub fn retry_failed(&mut self) {

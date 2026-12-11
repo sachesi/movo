@@ -27,16 +27,6 @@ impl MovoApp {
             | Message::RatingSubmitted { .. }
             | Message::ActorLoaded { .. } => self.handle_details_modals(message),
             Message::DetailsLoaded { page_id, loaded } => self.on_details_loaded(page_id, loaded),
-            Message::DetailsPageScroll { page_id, bounds } => {
-                if let Some(state) = self.details_mut(page_id) {
-                    state.page_scroll.sync(bounds);
-                }
-            }
-            Message::DetailsPageWheel { page_id, delta } => {
-                if let Some(state) = self.details_mut(page_id) {
-                    state.page_scroll.advance(delta.dy, delta.notches);
-                }
-            }
             Message::DetailsSelectTranslator { page_id, index } => {
                 self.on_select_translator(page_id, index);
             }

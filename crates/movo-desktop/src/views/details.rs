@@ -1,7 +1,7 @@
 use crate::i18n::tr;
 use crate::message::Message;
 use crate::posters::PosterStore;
-use crate::ui::cards::{CardEntry, ScrollTrack, poster_box, poster_rail};
+use crate::ui::cards::{CardEntry, poster_box, poster_rail};
 use crate::ui::states::{error_view, loading_view};
 use crate::ui::{CONTENT_MAX_WIDTH, PAGE_MARGIN};
 use crate::views::LoadState;
@@ -28,7 +28,6 @@ pub struct DetailsState {
     pub selected_translator: usize,
     pub expanded_season: Option<usize>,
     pub loading_episodes: bool,
-    pub page_scroll: ScrollTrack,
 }
 
 #[derive(Debug, Clone)]
@@ -50,7 +49,6 @@ impl DetailsState {
             selected_translator: 0,
             expanded_season: Some(0),
             loading_episodes: false,
-            page_scroll: ScrollTrack::default(),
         }
     }
 
@@ -123,12 +121,7 @@ impl DetailsState {
     }
 }
 
-pub fn page(
-    state: &DetailsState,
-    posters: &PosterStore,
-    sender: &Sender<Message>,
-    narrow: bool,
-) -> Page<Message> {
+pub fn page(state: &DetailsState, posters: &PosterStore, narrow: bool) -> Page<Message> {
     let title = state
         .loaded()
         .map(|loaded| loaded.details.title.clone())
@@ -151,13 +144,8 @@ pub fn page(
         .action(refresh)
         .key(("details", page_id)),
         LoadState::Ready(loaded) => {
-            let body = details_body(state, loaded, posters, sender, narrow);
-            let scrolled = state
-                .page_scroll
-                .apply(scroll(Axis::Down, body))
-                .on_scrolled_bounds(move |bounds| Message::DetailsPageScroll { page_id, bounds })
-                .expand();
-            Page::new(scrolled)
+            let body = details_body(state, loaded, posters, narrow);
+            Page::scrolled(body)
                 .title(title)
                 .action(refresh)
                 .key(("details", page_id))
@@ -169,7 +157,6 @@ fn details_body(
     state: &DetailsState,
     loaded: &DetailsLoaded,
     posters: &PosterStore,
-    sender: &Sender<Message>,
     narrow: bool,
 ) -> View<Message> {
     let details = &loaded.details;
@@ -201,7 +188,6 @@ fn details_body(
         return inner.into();
     }
 
-    let page_id = state.id;
     let related = col![
         label(tr!("details-related"))
             .font(Font::TITLE)
@@ -211,12 +197,7 @@ fn details_body(
             &loaded.related_cards,
             posters.ready_paths(),
             true,
-            sender.clone(),
             Message::OpenMedia,
-            move |delta| Message::DetailsPageWheel {
-                page_id,
-                delta: Box::new(delta),
-            },
         ),
     ]
     .spacing(8.0)

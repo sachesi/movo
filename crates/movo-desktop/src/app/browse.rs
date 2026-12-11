@@ -24,7 +24,7 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
 const MIN_SUGGESTION_CHARS: usize = 2;
 
 impl MovoApp {
-    pub(super) fn handle_browse(&mut self, message: Message) {
+    pub(super) fn handle_browse(&mut self, message: Message) -> bool {
         match message {
             Message::SelectArea(area) => self.select_area(area),
             Message::RefreshActive => self.refresh_active(),
@@ -32,18 +32,22 @@ impl MovoApp {
             Message::OpenPath { title, path } => self.push_listing(title, path),
             Message::OpenActor { name, url } => self.push_actor(name, url),
             Message::PopTo(remaining) => {
-                self.stack.truncate(remaining.saturating_sub(1));
+                let target = remaining.saturating_sub(1);
+                if self.stack.len() == target {
+                    return false;
+                }
+                self.stack.truncate(target);
             }
             Message::HomeLoaded {
                 sections,
                 continue_watching,
             } => self.on_home_loaded(sections, continue_watching),
             Message::HomePageScroll(bounds) => {
-                self.home.page_scroll.sync(bounds);
-                self.ensure_visible_home_posters();
-            }
-            Message::HomePageWheel(delta) => {
-                self.home.page_scroll.advance(delta.dy, delta.notches);
+                if self.home.update_scroll(bounds) {
+                    self.ensure_visible_home_posters();
+                    return true;
+                }
+                return false;
             }
             Message::OpenHomeSection(id) => {
                 if let Some(path) = home_section_path(&id) {
@@ -61,7 +65,7 @@ impl MovoApp {
             | Message::ListingPageLoaded { .. }
             | Message::OpenCountryPicker(_)
             | Message::CountryPickerQuery(_)
-            | Message::CountryPickerPick(_) => self.handle_catalog_and_lists(message),
+            | Message::CountryPickerPick(_) => return self.handle_catalog_and_lists(message),
             Message::SearchQueryChanged(_)
             | Message::SearchDebounceFired { .. }
             | Message::SearchSubmit
@@ -77,12 +81,13 @@ impl MovoApp {
             | Message::SearchFilterCategory(_)
             | Message::SearchFilterGenre(_)
             | Message::SearchFilterYear(_)
-            | Message::ApplySearchFilters => self.handle_search(message),
-            _ => self.handle_library(message),
+            | Message::ApplySearchFilters => return self.handle_search(message),
+            _ => return self.handle_library(message),
         }
+        true
     }
 
-    fn handle_catalog_and_lists(&mut self, message: Message) {
+    fn handle_catalog_and_lists(&mut self, message: Message) -> bool {
         match message {
             Message::CatalogCategory(category) => {
                 self.catalog.category = category;
@@ -101,7 +106,9 @@ impl MovoApp {
                     && let Some((request_id, page)) = self.catalog.paged.begin_next_page()
                 {
                     self.request_catalog_page(request_id, page);
+                    return true;
                 }
+                return false;
             }
             Message::CatalogPageLoaded {
                 request_id,
@@ -113,14 +120,18 @@ impl MovoApp {
                     && let Some((request_id, page)) = self.collections.paged.begin_next_page()
                 {
                     self.request_collections_page(request_id, page);
+                    return true;
                 }
+                return false;
             }
             Message::CollectionsPageLoaded {
                 request_id,
                 page,
                 loaded,
             } => self.on_collections_page(request_id, page, loaded),
-            Message::ListingScroll { page_id, bounds } => self.on_listing_scroll(page_id, bounds),
+            Message::ListingScroll { page_id, bounds } => {
+                return self.on_listing_scroll(page_id, bounds);
+            }
             Message::ListingPageLoaded {
                 page_id,
                 request_id,
@@ -146,6 +157,7 @@ impl MovoApp {
             Message::CountryPickerPick(code) => self.on_country_picked(code),
             _ => {}
         }
+        true
     }
 
     fn select_area(&mut self, area: Area) {
@@ -415,7 +427,7 @@ impl MovoApp {
         }
     }
 
-    fn handle_search(&mut self, message: Message) {
+    fn handle_search(&mut self, message: Message) -> bool {
         match message {
             Message::SearchQueryChanged(query) => self.on_search_query_changed(query),
             Message::SearchDebounceFired { query_id, query } => {
@@ -461,7 +473,9 @@ impl MovoApp {
                     && let Some((request_id, page)) = self.search.paged.begin_next_page()
                 {
                     self.request_search_page(request_id, page);
+                    return true;
                 }
+                return false;
             }
             Message::SearchPageLoaded {
                 request_id,
@@ -470,6 +484,7 @@ impl MovoApp {
             } => self.on_search_page(request_id, page, loaded),
             _ => self.handle_search_filters(message),
         }
+        true
     }
 
     fn on_search_query_changed(&mut self, query: String) {
@@ -725,7 +740,7 @@ impl MovoApp {
         }
     }
 
-    fn handle_library(&mut self, message: Message) {
+    fn handle_library(&mut self, message: Message) -> bool {
         match message {
             Message::FavoritesCategory(idx) => {
                 let selected = self.favorites.categories.get(idx).and_then(|cat| cat.id);
@@ -740,7 +755,9 @@ impl MovoApp {
                     && let Some((request_id, page)) = self.favorites.paged.begin_next_page()
                 {
                     self.request_favorites_page(request_id, page);
+                    return true;
                 }
+                return false;
             }
             Message::FavoritesCategoriesLoaded(loaded) => self.on_favorites_categories(loaded),
             Message::FavoritesPageLoaded {
@@ -771,6 +788,7 @@ impl MovoApp {
             Message::NotificationOpen { title, url } => self.on_notification_open(title, url),
             _ => {}
         }
+        true
     }
 
     pub(super) fn load_favorites_categories(&mut self) {
@@ -1052,7 +1070,7 @@ impl MovoApp {
         );
     }
 
-    fn on_listing_scroll(&mut self, page_id: u64, bounds: meridian_toolkit::ScrollBounds) {
+    fn on_listing_scroll(&mut self, page_id: u64, bounds: meridian_toolkit::ScrollBounds) -> bool {
         let next = self.stack.iter_mut().find_map(|page| match page {
             PushedPage::Listing(state)
                 if state.id == page_id && state.paged.should_load_more(bounds) =>
@@ -1066,7 +1084,9 @@ impl MovoApp {
         });
         if let Some((request_id, path, page)) = next {
             self.request_listing_page(page_id, request_id, path, page);
+            return true;
         }
+        false
     }
 
     fn on_listing_page(
