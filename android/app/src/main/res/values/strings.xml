@@ -199,6 +199,29 @@
     <string name="scroll_to_top">Scroll to top</string>
     <string name="offline_banner">Offline: showing cached data</string>
 
+    <!-- Updates -->
+    <string name="settings_group_updates">Updates</string>
+    <string name="auto_update_check">Check for updates automatically</string>
+    <string name="auto_update_check_hint">Checks GitHub Releases on launch</string>
+    <string name="check_for_updates">Check for updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_up_to_date">You are on the latest version</string>
+    <string name="update_available_title">Update available</string>
+    <string name="update_version_transition">%1$s → %2$s</string>
+    <string name="update_download">Update</string>
+    <string name="update_later">Later</string>
+    <string name="update_skip_version">Skip version</string>
+    <string name="update_downloading">Downloading update…</string>
+    <string name="update_verifying">Verifying checksum…</string>
+    <string name="update_permission_title">Allow app installs</string>
+    <string name="update_permission_message">Allow Movo to install packages in Android settings to finish updating to %1$s.</string>
+    <string name="update_open_settings">Open settings</string>
+    <string name="update_install">Install</string>
+    <string name="update_failed">Update failed: %1$s</string>
+    <string name="update_checksum_failed">Downloaded APK failed SHA-256 verification</string>
+    <string name="update_missing_checksum">Release is missing a SHA-256 checksum</string>
+    <string name="update_installer_unavailable">No package installer is available on this device</string>
+
     <!-- History actions -->
     <string name="mark_watched">Mark watched</string>
     <string name="mark_unwatched">Mark unwatched</string>

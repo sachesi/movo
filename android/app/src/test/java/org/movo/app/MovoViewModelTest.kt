@@ -353,4 +353,16 @@ class MovoViewModelTest {
         val catalogPayload = bridge.payloads.last { (it["type"] as kotlinx.serialization.json.JsonPrimitive).content == "catalog" }
         assertEquals("jp", (catalogPayload["country"] as kotlinx.serialization.json.JsonPrimitive).content)
     }
+
+    @Test
+    fun autoUpdateCheckStaysIdleWhenOptOutAndRespectsSkippedVersion() = runTest {
+        val model = model(testScheduler)
+        model.maybeAutoCheckForUpdates(enabled = false, lastCheckMs = 0L, skippedVersion = "")
+        advanceUntilIdle()
+        assertEquals(org.movo.app.update.UpdateState.Idle, model.updateState.value)
+
+        model.skipUpdateVersion("0.7.0")
+        advanceUntilIdle()
+        assertEquals(org.movo.app.update.UpdateState.Idle, model.updateState.value)
+    }
 }

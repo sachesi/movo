@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectableGroup
@@ -22,8 +23,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -72,6 +75,7 @@ import org.movo.app.ui.localizedCountryName
 import org.movo.app.ui.parseSelectedCountryCodes
 import org.movo.app.ui.sectionHeading
 import org.movo.app.ui.tvFocusMemory
+import org.movo.app.update.UpdateState
 import androidx.tv.material3.Icon as TvIcon
 import androidx.tv.material3.MaterialTheme as TvMaterialTheme
 import androidx.tv.material3.Surface as TvSurface
@@ -85,7 +89,7 @@ interface SettingsActions {
 }
 
 @Composable
-fun SettingsContent(
+internal fun SettingsContent(
     settings: AppSettings,
     isTv: Boolean,
     actions: SettingsActions,
@@ -93,6 +97,8 @@ fun SettingsContent(
     countries: List<Country> = emptyList(),
     countriesLoading: Boolean = false,
     onRetryCountries: () -> Unit = {},
+    updateState: UpdateState = UpdateState.Idle,
+    onCheckForUpdates: () -> Unit = {},
 ) {
     var showCountriesPicker by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -265,6 +271,23 @@ fun SettingsContent(
                     }
                 }
 
+                item("updates") {
+                    SettingsGroup(title = stringResource(R.string.settings_group_updates), isTv = isTv) {
+                        SwitchItem(
+                            label = stringResource(R.string.auto_update_check),
+                            checked = settings.autoUpdateCheck,
+                            isTv = isTv,
+                            subtitle = stringResource(R.string.auto_update_check_hint),
+                        ) { actions.save(Keys.AUTO_UPDATE_CHECK, it) }
+                        CheckUpdatesRow(
+                            version = version,
+                            updateState = updateState,
+                            isTv = isTv,
+                            onCheck = onCheckForUpdates,
+                        )
+                    }
+                }
+
                 if (version.isNotBlank()) {
                     item("version") {
                         val inset = if (isTv) 4.dp else 20.dp
@@ -291,6 +314,53 @@ fun SettingsContent(
             onRetry = onRetryCountries,
             onApply = { actions.save(Keys.HIDDEN_COUNTRIES, it) },
             dismiss = { showCountriesPicker = false },
+        )
+    }
+}
+
+@Composable
+private fun CheckUpdatesRow(
+    version: String,
+    updateState: UpdateState,
+    isTv: Boolean,
+    onCheck: () -> Unit,
+) {
+    val checking = updateState is UpdateState.Checking
+    val summary = when (updateState) {
+        is UpdateState.Checking -> stringResource(R.string.update_checking)
+        UpdateState.UpToDate -> stringResource(R.string.update_up_to_date)
+        is UpdateState.Available -> stringResource(R.string.update_version_transition, version, updateState.release.version)
+        is UpdateState.Downloading -> stringResource(
+            if (updateState.verifying) R.string.update_verifying else R.string.update_downloading,
+        )
+        else -> if (version.isNotBlank()) stringResource(R.string.about_version, version) else ""
+    }
+    if (isTv) {
+        TvListItem(
+            selected = false,
+            enabled = !checking,
+            onClick = onCheck,
+            leadingContent = { TvIcon(Icons.Default.SystemUpdate, contentDescription = null) },
+            headlineContent = { TvText(stringResource(R.string.check_for_updates)) },
+            supportingContent = summary.takeIf { it.isNotEmpty() }?.let { { TvText(it) } },
+            trailingContent = {
+                if (checking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else TvIcon(Icons.Default.ChevronRight, contentDescription = null)
+            },
+            modifier = Modifier.fillMaxWidth().tvFocusMemory("settings:check_updates"),
+            scale = ListItemScale.None,
+        )
+    } else {
+        ListItem(
+            leadingContent = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
+            headlineContent = { Text(stringResource(R.string.check_for_updates)) },
+            supportingContent = summary.takeIf { it.isNotEmpty() }?.let { { Text(it) } },
+            trailingContent = {
+                if (checking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Default.ChevronRight, contentDescription = null)
+            },
+            modifier = Modifier.fillMaxWidth().clickable(enabled = !checking, onClick = onCheck),
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         )
     }
 }

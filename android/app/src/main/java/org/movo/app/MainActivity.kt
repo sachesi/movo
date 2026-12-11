@@ -37,6 +37,13 @@ import org.movo.app.settings.save
 import org.movo.app.settings.settings
 import org.movo.app.player.PlayerActions
 import org.movo.app.player.PlayerScreen
+import org.movo.app.update.UpdateDialog
+import org.movo.app.update.UpdateRelease
+import org.movo.app.update.UpdateState
+import org.movo.app.update.canInstallPackages
+import org.movo.app.update.installApkIntent
+import org.movo.app.update.installPermissionIntent
+import java.io.File
 import android.annotation.SuppressLint
 import android.app.UiModeManager
 import android.content.Intent
@@ -273,6 +280,7 @@ private fun MovoApp(
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val screen by model.screen.collectAsStateWithLifecycle(initialValue = Screen.Restoring)
                     val deepLink by deepLinks.collectAsStateWithLifecycle()
+                    val updateState by model.updateState.collectAsStateWithLifecycle()
                     val isOnline by remember(context) { observeOnlineState(context) }
                         .collectAsStateWithLifecycle(initialValue = true)
                     var wasOffline by remember { mutableStateOf(false) }
@@ -283,6 +291,40 @@ private fun MovoApp(
                             wasOffline = false
                             if (screen == Screen.Home) model.retry(isTv)
                         }
+                    }
+                    LaunchedEffect(screen, settings.autoUpdateCheck) {
+                        if (screen == Screen.Home && settings.autoUpdateCheck) {
+                            model.maybeAutoCheckForUpdates(
+                                enabled = true,
+                                lastCheckMs = settings.lastUpdateCheckMs,
+                                skippedVersion = settings.skippedUpdateVersion,
+                            )
+                        }
+                    }
+                    val installerUnavailableText = stringResource(R.string.update_installer_unavailable)
+                    val launchInstall: (UpdateRelease, File) -> Unit = { release, apkFile ->
+                        if (!canInstallPackages(context)) {
+                            model.markUpdateNeedsPermission(release, apkFile)
+                        } else {
+                            runCatching { context.startActivity(installApkIntent(context, apkFile)) }
+                                .onSuccess { model.dismissUpdate() }
+                                .onFailure { model.markUpdateInstallFailed(installerUnavailableText, release) }
+                        }
+                    }
+                    LaunchedEffect(updateState) {
+                        val ready = updateState as? UpdateState.ReadyToInstall ?: return@LaunchedEffect
+                        launchInstall(ready.release, ready.apkFile)
+                    }
+                    val lifecycle = LocalLifecycleOwner.current.lifecycle
+                    DisposableEffect(lifecycle, updateState) {
+                        val pending = updateState as? UpdateState.NeedsPermission
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME && pending != null && canInstallPackages(context)) {
+                                model.markUpdateReadyToInstall(pending.release, pending.apkFile)
+                            }
+                        }
+                        lifecycle.addObserver(observer)
+                        onDispose { lifecycle.removeObserver(observer) }
                     }
                     // Screen.Player and Screen.Trailer are exclusive branches of the `when` below,
                     // so the details route would otherwise leave composition under them and lose
@@ -310,7 +352,6 @@ private fun MovoApp(
                         }
                     }
                     val snackbars = remember { SnackbarHostState() }
-                    val lifecycle = LocalLifecycleOwner.current.lifecycle
                     // Collected once here rather than per screen: a message can be raised while playback
                     // is on top, and the player is not inside the home Scaffold.
                     LaunchedEffect(model, lifecycle) {
@@ -385,6 +426,21 @@ private fun MovoApp(
                                 // And clear of the overscan band, which the insets say nothing about.
                                 .padding(bottom = if (isTv) TV_OVERSCAN_VERTICAL else 0.dp),
                         )
+                        if (screen != Screen.Player && screen != Screen.Trailer) {
+                            UpdateDialog(
+                                state = updateState,
+                                currentVersion = remember(model) { model.currentAppVersion() },
+                                isTv = isTv,
+                                onDownload = model::downloadUpdate,
+                                onCancelDownload = model::cancelUpdateDownload,
+                                onSkipVersion = model::skipUpdateVersion,
+                                onOpenPermissionSettings = {
+                                    runCatching { context.startActivity(installPermissionIntent(context)) }
+                                },
+                                onInstall = launchInstall,
+                                onDismiss = model::dismissUpdate,
+                            )
+                        }
                     }
                 }
             }

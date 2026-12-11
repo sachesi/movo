@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -78,6 +79,9 @@ internal object Keys {
     val SORT_VOICES = booleanPreferencesKey("sort_voices")
     val INITIAL_TAB = stringPreferencesKey("initial_tab")
     val HIDDEN_COUNTRIES = stringPreferencesKey("hidden_countries")
+    val AUTO_UPDATE_CHECK = booleanPreferencesKey("auto_update_check")
+    val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+    val SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
 }
 
 data class AppSettings(
@@ -104,6 +108,9 @@ data class AppSettings(
     val initialTab: Tab = Tab.Catalog,
     /** Country names, comma-separated as typed; titles from them are left out of listings. */
     val hiddenCountries: String = "",
+    val autoUpdateCheck: Boolean = false,
+    val lastUpdateCheckMs: Long = 0L,
+    val skippedUpdateVersion: String = "",
 )
 
 internal inline fun <reified T : Enum<T>> safeValueOf(name: String?, default: T): T {
@@ -138,6 +145,9 @@ val Context.settings: Flow<AppSettings>
                 sortVoices = prefs[Keys.SORT_VOICES] ?: false,
                 initialTab = safeValueOf(prefs[Keys.INITIAL_TAB], Tab.Catalog),
                 hiddenCountries = prefs[Keys.HIDDEN_COUNTRIES] ?: "",
+                autoUpdateCheck = prefs[Keys.AUTO_UPDATE_CHECK] ?: false,
+                lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+                skippedUpdateVersion = prefs[Keys.SKIPPED_UPDATE_VERSION] ?: "",
             )
         }
 

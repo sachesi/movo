@@ -117,6 +117,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import org.movo.app.ui.LocalTabReselected
@@ -572,6 +573,7 @@ private fun SettingsDestination(
     model: MovoViewModel,
 ) {
     LaunchedEffect(model) { model.loadCountries() }
+    val updateState by model.updateState.collectAsStateWithLifecycle()
     val actions = remember(model) {
         object : SettingsActions {
             override fun <T> save(key: Preferences.Key<T>, value: T) {
@@ -590,6 +592,8 @@ private fun SettingsDestination(
         countries = countries,
         countriesLoading = countriesLoading,
         onRetryCountries = { model.loadCountries(force = true) },
+        updateState = updateState,
+        onCheckForUpdates = { model.checkForUpdates(manual = true) },
     )
 }
 

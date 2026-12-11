@@ -28,6 +28,9 @@ import androidx.datastore.preferences.core.Preferences
 import org.movo.app.settings.AppSettings
 import org.movo.app.ui.MultiCountryPickerModal
 import org.movo.app.ui.SingleCountryPickerModal
+import org.movo.app.update.UpdateDialog
+import org.movo.app.update.UpdateRelease
+import org.movo.app.update.UpdateState
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -219,6 +222,37 @@ class ScreenRenderTest {
                     onRetry = {},
                     onSelect = {},
                     dismiss = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun updateDialogRendersOnTv() {
+        val release = UpdateRelease(
+            version = "0.7.0",
+            title = "Movo 0.7.0",
+            notes = "- Improved TV performance\n- Added country filtering",
+            apkUrl = "https://github.com/sachesi/movo/releases/download/v0.7.0/movo-0.7.0.apk",
+            apkName = "movo-0.7.0.apk",
+            apkSizeBytes = 18_200_000L,
+            sha256Url = null,
+            expectedDigestSha256 = "a".repeat(64),
+            releasePageUrl = "https://github.com/sachesi/movo/releases/tag/v0.7.0",
+        )
+        compose.setContent {
+            MaterialTheme {
+                UpdateDialog(
+                    state = UpdateState.Available(release),
+                    currentVersion = "0.6.0",
+                    isTv = true,
+                    onDownload = {},
+                    onCancelDownload = {},
+                    onSkipVersion = {},
+                    onOpenPermissionSettings = {},
+                    onInstall = { _, _ -> },
+                    onDismiss = {},
                 )
             }
         }

@@ -8,6 +8,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -33,6 +34,16 @@ import org.movo.app.settings.Keys
 import org.movo.app.settings.QualityMode
 import org.movo.app.settings.save
 import org.movo.app.settings.settings
+import org.movo.app.update.AppUpdater
+import org.movo.app.update.ChecksumMismatchException
+import org.movo.app.update.MissingChecksumException
+import org.movo.app.update.UpdateCheckOutcome
+import org.movo.app.update.UpdateRelease
+import org.movo.app.update.UpdateState
+import org.movo.app.update.canInstallPackages
+import org.movo.app.update.cleanupCachedApks
+import org.movo.app.update.shouldAutoCheck
+import java.io.File
 
 /** Whether the Catalog tab displays curated home rails or the filterable catalog grid. */
 enum class CatalogView { Home, Browse }
@@ -146,6 +157,11 @@ class MovoViewModel(
     private val _playbackPositionMs = MutableStateFlow(0L)
     fun currentPlaybackPositionMs(): Long = _playbackPositionMs.value
 
+    // Kept out of AppState so APK download progress ticks never recompose Browse/Home/Details.
+    private val _updateState = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    internal val updateState = _updateState.asStateFlow()
+    internal var updater: AppUpdater = AppUpdater()
+
     private var activeOperations = 0
     private var contentJob: Job? = null
     private var suggestJob: Job? = null
@@ -159,6 +175,9 @@ class MovoViewModel(
     private var completionJob: Job? = null
     private var loginJob: Job? = null
     private var lateRestore: Job? = null
+    private var updateCheckJob: Job? = null
+    private var updateDownloadJob: Job? = null
+    private var autoUpdateChecked = false
 
     private val detailsBackStack = ArrayDeque<String>(
         savedState.get<ArrayList<String>>(KEY_DETAILS_STACK).orEmpty(),
@@ -179,6 +198,9 @@ class MovoViewModel(
 
     init {
         restore()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { cleanupCachedApks(getApplication<Application>().cacheDir) }
+        }
         viewModelScope.launch {
             getApplication<Application>().settings
                 .map { it.hiddenCountries }
@@ -1618,6 +1640,123 @@ class MovoViewModel(
     private fun text(id: Int): String = getApplication<Application>().getString(id)
 
     fun clearError() { _state.update { it.copy(error = null) } }
+
+    fun currentAppVersion(): String {
+        val app = getApplication<Application>()
+        return runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }
+            .getOrNull()
+            .orEmpty()
+    }
+
+    fun maybeAutoCheckForUpdates(enabled: Boolean, lastCheckMs: Long, skippedVersion: String) {
+        if (!enabled || autoUpdateChecked) return
+        if (!shouldAutoCheck(enabled, System.currentTimeMillis(), lastCheckMs)) return
+        autoUpdateChecked = true
+        checkForUpdates(manual = false, skippedVersion = skippedVersion)
+    }
+
+    fun checkForUpdates(manual: Boolean, skippedVersion: String = "") {
+        if (_updateState.value is UpdateState.Downloading) return
+        if (updateCheckJob?.isActive == true) return
+        updateCheckJob = viewModelScope.launch {
+            _updateState.value = UpdateState.Checking(manual)
+            val outcome = updater.checkLatest(currentAppVersion())
+            when (outcome) {
+                is UpdateCheckOutcome.Available -> {
+                    getApplication<Application>().save(Keys.LAST_UPDATE_CHECK_MS, System.currentTimeMillis())
+                    if (!manual && outcome.release.version == skippedVersion) {
+                        _updateState.value = UpdateState.Idle
+                    } else {
+                        _updateState.value = UpdateState.Available(outcome.release)
+                    }
+                }
+                UpdateCheckOutcome.UpToDate -> {
+                    getApplication<Application>().save(Keys.LAST_UPDATE_CHECK_MS, System.currentTimeMillis())
+                    if (manual) {
+                        _updateState.value = UpdateState.UpToDate
+                        _effects.trySend(AppEffect.Message(text(R.string.update_up_to_date)))
+                    } else {
+                        _updateState.value = UpdateState.Idle
+                    }
+                }
+                is UpdateCheckOutcome.Failed -> {
+                    _updateState.value = if (manual) UpdateState.Failed(outcome.message) else UpdateState.Idle
+                }
+            }
+        }
+    }
+
+    internal fun downloadUpdate(release: UpdateRelease) {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _updateState.value = UpdateState.Downloading(release, 0L, release.apkSizeBytes)
+            try {
+                val app = getApplication<Application>()
+                val apkFile = updater.downloadAndVerify(
+                    release = release,
+                    cacheDir = app.cacheDir,
+                    onProgress = { downloaded, total ->
+                        _updateState.value = UpdateState.Downloading(release, downloaded, total)
+                    },
+                    onVerifying = {
+                        val current = _updateState.value as? UpdateState.Downloading
+                        _updateState.value = UpdateState.Downloading(
+                            release = release,
+                            downloadedBytes = current?.downloadedBytes ?: release.apkSizeBytes,
+                            totalBytes = current?.totalBytes ?: release.apkSizeBytes,
+                            verifying = true,
+                        )
+                    },
+                )
+                _updateState.value = if (canInstallPackages(app)) {
+                    UpdateState.ReadyToInstall(release, apkFile)
+                } else {
+                    UpdateState.NeedsPermission(release, apkFile)
+                }
+            } catch (cancelled: CancellationException) {
+                _updateState.value = UpdateState.Idle
+                throw cancelled
+            } catch (_: ChecksumMismatchException) {
+                _updateState.value = UpdateState.Failed(text(R.string.update_checksum_failed), release)
+            } catch (_: MissingChecksumException) {
+                _updateState.value = UpdateState.Failed(text(R.string.update_missing_checksum), release)
+            } catch (error: Exception) {
+                _updateState.value = UpdateState.Failed(
+                    error.message ?: text(R.string.operation_failed),
+                    release,
+                )
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _updateState.value = UpdateState.Idle
+    }
+
+    fun skipUpdateVersion(version: String) {
+        saveSetting(Keys.SKIPPED_UPDATE_VERSION, version)
+        _updateState.value = UpdateState.Idle
+    }
+
+    fun dismissUpdate() {
+        if (_updateState.value !is UpdateState.Downloading) {
+            _updateState.value = UpdateState.Idle
+        }
+    }
+
+    internal fun markUpdateNeedsPermission(release: UpdateRelease, apkFile: File) {
+        _updateState.value = UpdateState.NeedsPermission(release, apkFile)
+    }
+
+    internal fun markUpdateReadyToInstall(release: UpdateRelease, apkFile: File) {
+        _updateState.value = UpdateState.ReadyToInstall(release, apkFile)
+    }
+
+    internal fun markUpdateInstallFailed(message: String, release: UpdateRelease) {
+        _updateState.value = UpdateState.Failed(message, release)
+    }
 
     fun retry(isTv: Boolean) {
         clearError()
