@@ -40,10 +40,10 @@ async fn bounded(
 pub async fn home(session: &RezkaSession) -> Result<Vec<HomeSection>, ClientError> {
     let hot =
         bounded(session.post_ajax("engine/ajax/get_newest_slider_content.php", &[("id", "0")]));
-    let new = bounded(session.get_html("new"));
-    let watching = bounded(session.get_html("new?filter=watching"));
-    let popular = bounded(session.get_html("new?filter=popular"));
-    let awaiting = bounded(session.get_html("announce"));
+    let new = bounded(session.get_html("new/"));
+    let watching = bounded(session.get_html("new/?filter=watching"));
+    let popular = bounded(session.get_html("new/?filter=popular"));
+    let awaiting = bounded(session.get_html("announce/"));
     let (hot, new, watching, popular, awaiting) =
         tokio::join!(hot, new, watching, popular, awaiting);
     // One slow or refused page must not take the whole home page down with it: the
@@ -102,7 +102,7 @@ fn parse_suggestions(html: &str) -> Vec<String> {
 }
 
 pub async fn filters(session: &RezkaSession) -> Result<Vec<SearchFilter>, String> {
-    Ok(parse_filters(&session.get_html("collections").await?))
+    Ok(parse_filters(&session.get_html("collections/").await?))
 }
 
 fn parse_filters(html: &str) -> Vec<SearchFilter> {
@@ -175,8 +175,7 @@ fn parse_collections(html: &str) -> Vec<Collection> {
             image_url: item
                 .select(&COLLECTION_COVER_SEL)
                 .next()
-                .and_then(|node| node.value().attr("src"))
-                .map(str::to_string),
+                .and_then(|node| catalog::image_src(&node)),
             count: item
                 .select(&COLLECTION_NUM_SEL)
                 .next()

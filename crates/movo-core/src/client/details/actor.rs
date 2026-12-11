@@ -49,8 +49,7 @@ fn parse_actor_html(html: &str) -> ActorDetails {
         photo_url: document
             .select(&PHOTO_SEL)
             .next()
-            .and_then(|node| node.value().attr("src"))
-            .map(str::to_string),
+            .and_then(|node| crate::client::catalog::image_src(&node)),
         careers: Vec::new(),
         birth_date: None,
         birth_place: None,

@@ -30,6 +30,15 @@ const RETRY_SPREAD_MS: u64 = 100;
 /// resend waits for the throttle, so these are spread out.
 const LIMIT_RESENDS: u32 = 3;
 
+/// Maximum redirect hops followed for a single request.
+const MAX_REDIRECTS: usize = 10;
+
+/// Legacy HTTP-only static CDN host emitted by cleartext provider pages. Its
+/// TLS certificate does not cover this hostname, while the HTTPS static host
+/// serves the same asset paths.
+const HTTP_ONLY_STATIC_PREFIX: &str = "https://static.rezka.cloud/";
+const HTTPS_STATIC_PREFIX: &str = "https://static.hdrezka.ac/";
+
 /// Ceiling on a single response body. The largest page the provider serves is
 /// a detail page well under a megabyte; this only stops a broken or hostile
 /// response from being read into memory without limit.
@@ -112,6 +121,7 @@ impl RezkaSession {
             .cookie_provider(cookie_jar.clone())
             .default_headers(headers.clone())
             .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
             .gzip(true)
             .brotli(true)
             .build()
@@ -188,18 +198,7 @@ impl RezkaSession {
     /// to `https://` so release Android builds (which forbid cleartext traffic)
     /// can load it. Local test hosts stay plain HTTP under test builds.
     pub fn resolve_media_url(&self, value: &str) -> String {
-        let resolved = self.resolve_url(value);
-        #[cfg(any(test, feature = "test-provider"))]
-        if resolved.starts_with("http://127.0.0.1")
-            || resolved.starts_with("http://10.0.2.2")
-            || resolved.starts_with("http://localhost")
-        {
-            return resolved;
-        }
-        resolved
-            .strip_prefix("http://")
-            .map(|rest| format!("https://{rest}"))
-            .unwrap_or(resolved)
+        normalize_media_url(&self.resolve_url(value))
     }
 
     pub fn user_agent(&self) -> &'static str {
@@ -402,7 +401,7 @@ impl RezkaSession {
         let (status, content_type, html) = self
             .exchange(
                 full_url,
-                || self.get_request(full_url),
+                |url| self.get_request(url),
                 "HTTP GET request failed",
             )
             .await
@@ -426,7 +425,7 @@ impl RezkaSession {
             let (status, content_type, final_html) = self
                 .exchange(
                     full_url,
-                    || self.get_request(full_url),
+                    |url| self.get_request(url),
                     "Post-Anubis GET request failed",
                 )
                 .await
@@ -515,7 +514,7 @@ impl RezkaSession {
         let (status, content_type, body) = self
             .exchange(
                 full_url,
-                || self.post_request(full_url, form_data),
+                |url| self.post_request(url, form_data),
                 "HTTP POST request failed",
             )
             .await
@@ -543,7 +542,7 @@ impl RezkaSession {
             let (status, content_type, body) = self
                 .exchange(
                     full_url,
-                    || self.post_request(full_url, form_data),
+                    |url| self.post_request(url, form_data),
                     "Post-Anubis POST request failed",
                 )
                 .await
@@ -561,17 +560,15 @@ impl RezkaSession {
     async fn exchange(
         &self,
         full_url: &str,
-        build: impl Fn() -> Result<reqwest::Request, ClientError>,
+        build: impl Fn(&str) -> Result<reqwest::Request, ClientError>,
         context: &str,
     ) -> Result<(reqwest::StatusCode, String, String), ClientError> {
         let mut resends = 0;
         loop {
             self.throttle.acquire().await;
             let response = self
-                .client
-                .execute(build()?)
-                .await
-                .map_err(|e| Self::transport_error(context, e))?;
+                .send_following_redirects(full_url, &build, context)
+                .await?;
             let reply = Self::read_response(response).await?;
             if resends == LIMIT_RESENDS || !throttle::is_refusal(reply.0, &reply.2) {
                 return Ok(reply);
@@ -580,6 +577,41 @@ impl RezkaSession {
             log::debug!("The provider's request limit turned away {full_url}; sending again");
             self.throttle.exhaust();
         }
+    }
+
+    async fn send_following_redirects(
+        &self,
+        initial_url: &str,
+        build: &impl Fn(&str) -> Result<reqwest::Request, ClientError>,
+        context: &str,
+    ) -> Result<reqwest::Response, ClientError> {
+        let mut current_url = initial_url.to_string();
+        let mut request = build(&current_url)?;
+        for _ in 0..=MAX_REDIRECTS {
+            let response = self
+                .client
+                .execute(request)
+                .await
+                .map_err(|e| Self::transport_error(context, e))?;
+            let Some(location) = redirect_location(&response) else {
+                return Ok(response);
+            };
+            let next_url = resolve_redirect_url(&current_url, &location)?;
+            let keep_method = matches!(
+                response.status(),
+                reqwest::StatusCode::TEMPORARY_REDIRECT | reqwest::StatusCode::PERMANENT_REDIRECT
+            );
+            request = if keep_method {
+                build(&next_url)?
+            } else {
+                self.get_request(&next_url)?
+            };
+            current_url = next_url;
+        }
+        Err(ClientError::new(
+            ErrorKind::Network,
+            format!("{context}: exceeded {MAX_REDIRECTS} redirects"),
+        ))
     }
 
     /// Waits before retry `attempt`, doubling each time and adding a little
@@ -689,6 +721,76 @@ impl RezkaSession {
                 form.text((*name).to_string(), (*value).to_string())
             })
     }
+}
+
+pub(super) fn normalize_media_url(url: &str) -> String {
+    #[cfg(any(test, feature = "test-provider"))]
+    if is_local_test_http(url) {
+        return url.to_string();
+    }
+    let https = url
+        .strip_prefix("http://")
+        .map(|rest| format!("https://{rest}"))
+        .or_else(|| url.strip_prefix("//").map(|rest| format!("https://{rest}")))
+        .unwrap_or_else(|| url.to_string());
+    if let Some(rest) = https.strip_prefix(HTTP_ONLY_STATIC_PREFIX) {
+        return format!("{HTTPS_STATIC_PREFIX}{rest}");
+    }
+    https
+}
+
+#[cfg(any(test, feature = "test-provider"))]
+fn is_local_test_http(url: &str) -> bool {
+    url.starts_with("http://127.0.0.1")
+        || url.starts_with("http://10.0.2.2")
+        || url.starts_with("http://localhost")
+}
+
+fn redirect_location(response: &reqwest::Response) -> Option<String> {
+    if !matches!(
+        response.status(),
+        reqwest::StatusCode::MOVED_PERMANENTLY
+            | reqwest::StatusCode::FOUND
+            | reqwest::StatusCode::SEE_OTHER
+            | reqwest::StatusCode::TEMPORARY_REDIRECT
+            | reqwest::StatusCode::PERMANENT_REDIRECT
+    ) {
+        return None;
+    }
+    response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+fn resolve_redirect_url(current: &str, location: &str) -> Result<String, ClientError> {
+    let base = Url::parse(current).map_err(|error| {
+        ClientError::new(
+            ErrorKind::Other,
+            format!("Invalid redirect base URL {current}: {error}"),
+        )
+    })?;
+    let mut target = base.join(location).map_err(|error| {
+        ClientError::new(
+            ErrorKind::Network,
+            format!("Invalid redirect Location {location:?}: {error}"),
+        )
+    })?;
+    if !matches!(target.scheme(), "http" | "https") {
+        return Err(ClientError::new(
+            ErrorKind::Network,
+            format!("Refused redirect to unsupported scheme {}", target.scheme()),
+        ));
+    }
+    // Never follow an HTTPS-to-HTTP downgrade: it leaks session cookies and
+    // makes the provider emit cleartext static CDN hosts with invalid TLS certs.
+    if base.scheme() == "https" && target.scheme() == "http" {
+        let _ = target.set_scheme("https");
+    }
+    Ok(target.into())
 }
 
 enum AttemptError {
@@ -895,6 +997,14 @@ mod tests {
             "https://statichdrezka.ac/poster.jpg"
         );
         assert_eq!(
+            session.resolve_media_url("http://static.rezka.cloud/i/2026/12/10/poster.jpg"),
+            "https://static.hdrezka.ac/i/2026/12/10/poster.jpg"
+        );
+        assert_eq!(
+            session.resolve_media_url("https://static.rezka.cloud/i/2026/12/10/poster.jpg"),
+            "https://static.hdrezka.ac/i/2026/12/10/poster.jpg"
+        );
+        assert_eq!(
             session.resolve_media_url("/uploads/poster.jpg"),
             format!("{OFFICIAL_MIRROR}/uploads/poster.jpg")
         );
@@ -902,5 +1012,52 @@ mod tests {
             session.resolve_media_url("//cdn.example.org/p.jpg"),
             "https://cdn.example.org/p.jpg"
         );
+    }
+
+    #[test]
+    fn redirects_from_https_never_downgrade_to_http() {
+        assert_eq!(
+            resolve_redirect_url("https://hdrzk.org/new", "http://hdrzk.org/new/").unwrap(),
+            "https://hdrzk.org/new/"
+        );
+        assert_eq!(
+            resolve_redirect_url(
+                "https://hdrzk.org/new?filter=popular",
+                "/new/?filter=popular"
+            )
+            .unwrap(),
+            "https://hdrzk.org/new/?filter=popular"
+        );
+        assert!(resolve_redirect_url("https://hdrzk.org/new", "javascript:alert(1)").is_err());
+    }
+
+    #[tokio::test]
+    async fn follows_redirect_and_preserves_cookies() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut first, _) = listener.accept().unwrap();
+            let mut buf = [0; 4096];
+            let _ = first.read(&mut buf);
+            let _ = write!(
+                first,
+                "HTTP/1.1 301 Moved Permanently\r\nLocation: /new/\r\nSet-Cookie: hop=1; Path=/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            drop(first);
+
+            let (mut second, _) = listener.accept().unwrap();
+            let n = second.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            assert!(req.starts_with("GET /new/ "));
+            assert!(req.contains("hop=1"), "expected cookie on redirect: {req}");
+            let _ = write!(
+                second,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+            );
+        });
+
+        let session = RezkaSession::new_for_test(&base_url);
+        assert_eq!(session.get_html("new").await.unwrap(), "ok");
+        server.join().unwrap();
     }
 }

@@ -173,7 +173,7 @@ async fn fetch_verified_profile(
     session: &RezkaSession,
     user_id: &str,
 ) -> Result<Option<UserProfile>, ClientError> {
-    let profile_html = session.get_html(&format!("user/{user_id}")).await?;
+    let profile_html = session.get_html(&format!("user/{user_id}/")).await?;
     let Some(mut profile) = parse_verified_profile_opt(&profile_html, user_id)? else {
         return Ok(None);
     };
@@ -211,8 +211,7 @@ fn parse_verified_profile_opt(
     let avatar_url = doc
         .select(&AVATAR_SEL)
         .next()
-        .and_then(|node| node.value().attr("src"))
-        .map(str::to_string);
+        .and_then(|node| super::catalog::image_src(&node));
     Ok(Some(UserProfile {
         user_id: user_id.to_string(),
         username,

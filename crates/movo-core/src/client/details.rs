@@ -169,7 +169,7 @@ pub fn parse_details_html(html: &str, url: &str) -> Result<MediaDetails, String>
     let poster_url = document
         .select(&COVER_IMG_SEL)
         .next()
-        .and_then(|el| el.value().attr("src").map(|s| s.to_string()));
+        .and_then(|el| catalog::image_src(&el));
 
     let poster_hq_url = document
         .select(&COVER_LINK_SEL)

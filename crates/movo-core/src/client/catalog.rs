@@ -18,6 +18,18 @@ static RATING_SEL: LazyLock<Selector> = LazyLock::new(|| {
     Selector::parse(".rating, .b-content__inline_item-cover .rating").expect("static selector")
 });
 
+pub(super) fn image_src(el: &ElementRef<'_>) -> Option<String> {
+    ["data-src", "data-original", "src"]
+        .into_iter()
+        .find_map(|attr| {
+            el.value()
+                .attr(attr)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        })
+        .map(str::to_string)
+}
+
 pub(super) fn resolve_item_posters(session: &RezkaSession, items: &mut [MediaItem]) {
     for item in items {
         item.poster_url = item
@@ -105,13 +117,8 @@ fn parse_catalog_elements<'a>(items: impl Iterator<Item = ElementRef<'a>>) -> Ve
         let poster_url = element
             .select(&COVER_SEL)
             .next()
-            .and_then(|img| {
-                img.value()
-                    .attr("data-src")
-                    .or_else(|| img.value().attr("data-original"))
-                    .or_else(|| img.value().attr("src"))
-            })
-            .map(secure_poster_url);
+            .and_then(|img| image_src(&img))
+            .map(|url| super::session::normalize_media_url(&url));
 
         let info = element
             .select(&MISC_SEL)
@@ -159,20 +166,6 @@ fn extract_id_from_url(url: &str) -> i64 {
         }
     }
     0
-}
-
-fn secure_poster_url(url: &str) -> String {
-    #[cfg(feature = "test-provider")]
-    if url.starts_with("http://127.0.0.1") || url.starts_with("http://10.0.2.2") {
-        return url.to_string();
-    }
-    url.strip_prefix("http://")
-        .map(|value| format!("https://{value}"))
-        .or_else(|| {
-            url.strip_prefix("//")
-                .map(|value| format!("https://{value}"))
-        })
-        .unwrap_or_else(|| url.to_string())
 }
 
 fn extract_year(info: &str) -> Option<i32> {
