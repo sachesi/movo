@@ -5,7 +5,7 @@ Name:           movo
 # The release workflow sets Version to the tag it builds; OBS counts the Release.
 Version:        0.6.0
 Release:        0
-Summary:        GTK 4 and Libadwaita client for HDRezka
+Summary:        Wayland client for HDRezka
 
 License:        GPL-3.0-only
 URL:            https://github.com/sachesi/movo
@@ -17,19 +17,20 @@ Source1:        %{url}/releases/download/v%{version}/%{name}-%{version}-vendor.t
 BuildRequires:  cargo
 BuildRequires:  rust
 BuildRequires:  gcc
-BuildRequires:  gettext-tools
 BuildRequires:  desktop-file-utils
-BuildRequires:  pkgconfig(gtk4) >= 4.22
-BuildRequires:  pkgconfig(libadwaita-1) >= 1.9
-BuildRequires:  pkgconfig(openssl)
+BuildRequires:  pkgconfig(fontconfig)
+BuildRequires:  pkgconfig(xkbcommon)
 
+Requires:       hicolor-icon-theme
 Recommends:     mpv
+Recommends:     libvulkan1
+Suggests:       meridian-picture-loader
 
 %description
 Movo is an unofficial client for the HDRezka streaming site, written in Rust.
-It provides a GTK 4 and Libadwaita desktop application for browsing catalogs,
-searching titles, managing favorites and watch history, and playing streams
-via an external player such as mpv.
+It provides a Wayland desktop application built on meridian-toolkit for
+browsing catalogs, searching titles, managing favorites and watch history,
+and playing streams via an external player such as mpv.
 
 %prep
 %autosetup -n %{name}-%{version} -b 1
@@ -53,20 +54,11 @@ install -Dpm 0644 crates/movo-desktop/data/icons/hicolor/symbolic/apps/io.github
 install -Dpm 0644 crates/movo-desktop/data/icons/hicolor/512x512/apps/io.github.sachesi.Movo.png \
   %{buildroot}%{_datadir}/icons/hicolor/512x512/apps/io.github.sachesi.Movo.png
 
-for po in po/*.po; do
-  [ -f "$po" ] || continue
-  lang=$(basename "$po" .po)
-  install -d "%{buildroot}%{_datadir}/locale/${lang}/LC_MESSAGES"
-  msgfmt -o "%{buildroot}%{_datadir}/locale/${lang}/LC_MESSAGES/movo.mo" "$po"
-done
-
-%find_lang movo
-
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.sachesi.Movo.desktop
 test -x %{buildroot}%{_bindir}/movo
 
-%files -f movo.lang
+%files
 %license LICENSE
 %doc README.md
 %{_bindir}/movo

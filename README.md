@@ -1,9 +1,9 @@
 # Movo
 
 Movo is an unofficial client for the HDRezka streaming site, written in Rust. One
-provider engine (`movo-core`) is shared by two front ends: a GTK 4 / Libadwaita
-desktop application for Linux, and a Jetpack Compose application for Android
-phones, tablets and TV.
+provider engine (`movo-core`) is shared by two front ends: a Wayland desktop
+application for Linux built on `meridian-toolkit`, and a Jetpack Compose
+application for Android phones, tablets and TV.
 
 The project is not affiliated with HDRezka. It talks to the public site the same
 way a browser does, and it needs a real account for anything that touches
@@ -11,9 +11,10 @@ favorites, history or premium streams.
 
 ## Status
 
-Version 0.6.0, usable but young. The desktop client was rewritten on relm4 and
-the Android client is the newer of the two. Expect the provider layer to need
-maintenance whenever the site changes its markup or its stream encoding.
+Version 0.6.0, usable but young. The Linux desktop client is built on
+`meridian-toolkit` and the Android client uses Jetpack Compose. Expect the
+provider layer to need maintenance whenever the site changes its markup or its
+stream encoding.
 
 ## What it does
 
@@ -39,9 +40,10 @@ There is no download subsystem, and none is planned.
 Linux desktop:
 
 - Rust 1.93 or newer
-- GTK 4.22 or newer and Libadwaita 1.9 or newer, with development headers
-- gettext
-- mpv, or any player that can open a URL, for playback
+- Development headers for `fontconfig` and `libxkbcommon`
+- A Wayland session and a Vulkan 1.3 driver (ICD) for client-side rendering
+- `meridian-picture-loader` on `PATH` or in `/usr/libexec` for decoding poster images (`cargo install meridian-picture-loader`)
+- `mpv`, or any player that can open a URL, for playback
 
 Android:
 
@@ -83,8 +85,6 @@ sudo apt update
 sudo apt install movo
 ```
 
-Debian 13 and Ubuntu 24.04 ship a GTK and libadwaita older than Movo needs.
-
 Arch Linux: the AUR package `movo`, built from
 [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD), which each release tag updates.
 
@@ -98,7 +98,7 @@ The `Justfile` holds every build recipe; `just` on its own lists them.
 Desktop:
 
 ```sh
-just run             # compile the translation catalogs, then run the client
+just run             # build and run the client
 just check           # cargo fmt, clippy and the test suite
 just install-desktop # desktop entry and icons, so the shell has an icon for the window
 ```
@@ -121,13 +121,13 @@ file alongside the APK so a crash from that build can be retraced later.
 ## Layout
 
 ```
-crates/movo-core       provider engine: session, auth, catalog, streams, storage
-crates/movo-desktop    GTK 4 / Libadwaita client (relm4)
-crates/movo-desktop/data  desktop entry, metainfo and hicolor icons
-crates/movo-android    JNI bridge exposing movo-core to the Android app
-android/               Jetpack Compose application
-docs/authentication.md account, session and stored-data contract
-po/, locale/           translation sources and compiled catalogs
+crates/movo-core              provider engine: session, auth, catalog, streams, storage
+crates/movo-desktop           Wayland desktop client (meridian-toolkit, embedded Fluent catalogs)
+crates/movo-desktop/data      desktop entry, metainfo and hicolor icons
+crates/movo-desktop/locale    English, Russian and Ukrainian Fluent translation catalogs
+crates/movo-android           JNI bridge exposing movo-core to the Android app
+android/                      Jetpack Compose application
+docs/authentication.md        account, session and stored-data contract
 ```
 
 ## Accounts and stored data
@@ -148,9 +148,8 @@ every write is verified by reading the authoritative state back.
   `cargo test --workspace -- --ignored` when you want to check the provider
   against reality.
 - Desktop playback shells out to an external player; there is no in-window video
-  surface.
-- The desktop client targets GNOME. It runs elsewhere, but the styling assumes
-  Libadwaita.
+  surface yet.
+- The desktop client requires a Wayland session.
 
 ## License
 

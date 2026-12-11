@@ -1,0 +1,180 @@
+use crate::posters::PosterStore;
+use crate::ui::localized_category_tag;
+use meridian_toolkit::{paint, prelude::*, style::DIM};
+use movo_core::client::models::MediaItem;
+use std::path::Path;
+use std::sync::Arc;
+
+pub const CARD_WIDTH: f32 = 164.0;
+pub const POSTER_HEIGHT: f32 = 240.0;
+pub const CARD_HEIGHT: f32 = 324.0;
+pub const GRID_GAP_X: f32 = 16.0;
+pub const GRID_GAP_Y: f32 = 20.0;
+
+pub fn poster_card<M: Clone + 'static>(
+    item: &MediaItem,
+    poster_path: Option<&Path>,
+    on_open: M,
+) -> View<M> {
+    let poster = poster_box(poster_path, CARD_WIDTH, POSTER_HEIGHT, item.rating);
+    let title = label(item.title.clone())
+        .font(Font::BODY.bold())
+        .wrap_words()
+        .max_lines(2)
+        .align(Align::Start, Align::Start)
+        .expand_width();
+    let subtitle_text = card_subtitle(item);
+    let subtitle = (!subtitle_text.is_empty()).then(|| {
+        label(subtitle_text.clone())
+            .font(Font::SMALL)
+            .ellipsize()
+            .opacity(DIM)
+            .align(Align::Start, Align::Start)
+            .expand_width()
+    });
+
+    let card_outer_width = CARD_WIDTH + 12.0;
+    col![poster, title, ..subtitle]
+        .spacing(6.0)
+        .padding(Insets::all(6.0))
+        .min_size(card_outer_width, CARD_HEIGHT)
+        .max_width(card_outer_width)
+        .radius(14.0)
+        .hover_background(paint::LIST_ROW_HOVER)
+        .pressed_background(paint::LIST_ROW_PRESSED)
+        .color_transition(Spring::QUICK)
+        .press_scale()
+        .on_press(on_open)
+        .role(Role::Button)
+        .accessible_name(item.title.clone())
+        .when(!subtitle_text.is_empty(), |card| {
+            card.accessible_description(subtitle_text)
+        })
+        .into()
+}
+
+pub fn poster_box<M: 'static>(
+    poster_path: Option<&Path>,
+    width: f32,
+    height: f32,
+    rating: Option<f32>,
+) -> View<M> {
+    let art: View<M> = match poster_path {
+        Some(path) => picture(path)
+            .min_size(width, height)
+            .max_width(width)
+            .max_height(height),
+        None => overlay![
+            icon("video-x-generic-symbolic", (width * 0.25).clamp(18.0, 32.0))
+                .opacity(0.38)
+                .align(Align::Center, Align::Center)
+        ]
+        .min_size(width, height)
+        .max_width(width)
+        .max_height(height)
+        .into(),
+    };
+    let rating_pill = rating.filter(|score| *score > 0.0).map(|score| {
+        overlay![
+            label(format!("{score:.1}"))
+                .font(Font::SMALL.bold().tabular())
+                .color(Paint::Color([1.0, 1.0, 1.0, 0.96]))
+                .margin(Insets::xy(7.0, 2.0))
+        ]
+        .radius(7.0)
+        .background(Paint::Color([0.05, 0.07, 0.08, 0.78]))
+        .align(Align::End, Align::Start)
+        .margin(Insets::all(8.0))
+    });
+
+    overlay![art, ..rating_pill]
+        .min_size(width, height)
+        .max_width(width)
+        .max_height(height)
+        .radius(10.0)
+        .clip()
+        .background(paint::CARD)
+        .border(1.0, paint::CARD_RIM)
+        .into()
+}
+
+pub fn poster_rail<M: Clone + 'static>(
+    items: &[MediaItem],
+    posters: &PosterStore,
+    on_open: impl Fn(Arc<MediaItem>) -> M,
+) -> View<M> {
+    let cards = items.iter().enumerate().map(|(idx, item)| {
+        let path = item
+            .poster_url
+            .as_deref()
+            .and_then(|url| posters.path(url))
+            .map(Path::new);
+        poster_card(item, path, on_open(Arc::new(item.clone()))).key((idx, item.url.clone()))
+    });
+    scroll(
+        Axis::Across,
+        row(cards)
+            .spacing(10.0)
+            .align(Align::Start, Align::Start)
+            .padding(Insets::xy(crate::ui::PAGE_MARGIN - 6.0, 4.0)),
+    )
+    .min_size(0.0, CARD_HEIGHT + 12.0)
+    .into()
+}
+
+pub fn poster_grid<M: Clone + 'static>(
+    items: &[MediaItem],
+    posters: &PosterStore,
+    loading_more: bool,
+    on_open: impl Fn(Arc<MediaItem>) -> M + 'static,
+    on_scroll: impl Fn(ScrollBounds) -> M + 'static,
+) -> View<M> {
+    let cards: Vec<(Arc<MediaItem>, Option<std::path::PathBuf>)> = items
+        .iter()
+        .map(|item| {
+            let path = item
+                .poster_url
+                .as_deref()
+                .and_then(|url| posters.path(url))
+                .cloned();
+            (Arc::new(item.clone()), path)
+        })
+        .collect();
+    let count = cards.len();
+    let grid = lazy_grid(4, count, (CARD_WIDTH + 12.0, CARD_HEIGHT), move |index| {
+        let (item, path) = &cards[index];
+        poster_card(item, path.as_deref(), on_open(Arc::clone(item))).key((index, item.url.clone()))
+    })
+    .fit_columns(2, 8)
+    .keep_cell_width()
+    .grid_spacing(GRID_GAP_X, GRID_GAP_Y)
+    .margin(Insets::xy(crate::ui::PAGE_MARGIN - 6.0, 12.0));
+
+    let footer = loading_more.then(|| {
+        row![spinner().min_size(20.0, 20.0)]
+            .align(Align::Center, Align::Center)
+            .margin(Insets::y(16.0))
+    });
+
+    scroll(Axis::Down, col![grid, ..footer])
+        .on_scrolled_bounds(on_scroll)
+        .expand()
+        .into()
+}
+
+fn card_subtitle(item: &MediaItem) -> String {
+    if let Some(info) = item.info.as_deref().filter(|text| !text.trim().is_empty()) {
+        return info.trim().to_owned();
+    }
+    let mut parts = Vec::new();
+    if let Some(cat) = item.category.as_deref() {
+        let label = localized_category_tag(cat).unwrap_or_else(|| cat.to_owned());
+        if !label.is_empty() {
+            parts.push(label);
+        }
+    }
+    if let Some(year) = item.year {
+        parts.push(year.to_string());
+    }
+    parts.join(" · ")
+}

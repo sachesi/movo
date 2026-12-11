@@ -142,7 +142,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates git dpkg-dev \
-            cargo rustc pkg-config gettext libgtk-4-dev libadwaita-1-dev libglib2.0-dev libssl-dev
+            cargo rustc pkg-config libfontconfig-dev libxkbcommon-dev
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TAG }}
@@ -158,11 +158,6 @@ jobs:
           install -Dm644 $data/icons/hicolor/scalable/apps/$app_id.svg -t stage/usr/share/icons/hicolor/scalable/apps
           install -Dm644 $data/icons/hicolor/symbolic/apps/$app_id-symbolic.svg -t stage/usr/share/icons/hicolor/symbolic/apps
           install -Dm644 $data/icons/hicolor/512x512/apps/$app_id.png -t stage/usr/share/icons/hicolor/512x512/apps
-          for po in po/*.po; do
-            lang=$(basename "$po" .po)
-            install -d "stage/usr/share/locale/$lang/LC_MESSAGES"
-            msgfmt -o "stage/usr/share/locale/$lang/LC_MESSAGES/movo.mo" "$po"
-          done
           install -Dm644 LICENSE stage/usr/share/doc/movo/copyright
       - name: Package
         run: |
@@ -186,16 +181,17 @@ jobs:
           Architecture: $arch
           Maintainer: sachesi <xsachesi@pm.me>
           Installed-Size: $(du -sk stage | cut -f1)
-          Depends: ${shlibs:+$shlibs, }libgtk-4-1 (>= 4.22), libadwaita-1-0 (>= 1.9), hicolor-icon-theme
-          Recommends: mpv
+          Depends: ${shlibs:+$shlibs, }hicolor-icon-theme
+          Recommends: mpv, libvulkan1
+          Suggests: meridian-picture-loader
           Section: video
           Priority: optional
           Homepage: https://github.com/sachesi/movo
-          Description: GTK 4 and Libadwaita client for HDRezka
+          Description: Wayland client for HDRezka
            Movo is an unofficial client for the HDRezka streaming site, written in Rust.
-           It provides a GTK 4 and Libadwaita desktop application for browsing catalogs,
-           searching titles, managing favorites and watch history, and playing streams
-           via an external player such as mpv.
+           It provides a Wayland desktop application built on meridian-toolkit for
+           browsing catalogs, searching titles, managing favorites and watch history,
+           and playing streams via an external player such as mpv.
           EOF
           mkdir dist
           deb="dist/movo_${TAG#v}-${REVISION}_$arch.deb"

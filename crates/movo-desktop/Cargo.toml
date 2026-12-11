@@ -1,10 +1,10 @@
 [package]
 name = "movo"
 version = "0.6.0"
-edition = "2021"
+edition = "2024"
 rust-version = "1.93"
 authors = ["sachesi <xsachesi@pm.me>"]
-description = "Native GNOME desktop application for movies and series"
+description = "Wayland desktop application for movies and series"
 license = "GPL-3.0-only"
 
 [lints]
@@ -16,23 +16,28 @@ test-provider = ["movo-core/test-provider"]
 [dependencies]
 movo-core = { path = "../movo-core" }
 
-# GTK 4, Libadwaita & Relm4
-gtk4 = { version = "0.11", features = ["v4_22"] }
-libadwaita = { version = "0.9", features = ["v1_9"] }
-relm4 = { version = "0.11", features = ["libadwaita", "gnome_50"] }
+# UI & desktop integration
+meridian-desktop = "0.1"
+meridian-i18n = "0.1"
+meridian-picture = "0.1"
+meridian-toolkit = "0.1"
 
-# Async runtime & Networking
-tokio = { version = "1.43", features = ["full"] }
+# Async runtime & networking
+tokio = { version = "1.43", features = ["rt-multi-thread", "sync", "time", "net", "io-util"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
-
-# System, logging & misc
-gettext-rs = { version = "0.8", features = ["gettext-system"] }
-image = "0.25"
-ksni = "0.3.6"
-log = "0.4"
-env_logger = "0.11"
-chrono = "0.4"
 serde_json = "1.0"
+chrono = { version = "0.4", default-features = false, features = ["std", "now"] }
+
+# Logging
+log = "0.4"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+meridian-toolkit = { version = "0.1", features = ["testing"] }
+movo-core = { path = "../movo-core", features = ["test-provider"] }
+movo-fake-provider = { path = "../movo-fake-provider" }
+tempfile = "3"
 
 [lib]
 name = "movo"

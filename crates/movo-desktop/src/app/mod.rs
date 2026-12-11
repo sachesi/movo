@@ -1,0 +1,450 @@
+mod browse;
+mod details;
+mod playback;
+mod settings;
+
+use crate::dialogs::{Modal, render_modal};
+use crate::i18n::tr;
+use crate::message::{Area, Message};
+use crate::posters::PosterStore;
+use crate::runtime;
+use crate::ui::sidebar::build_sidebar;
+use crate::views::{
+    actor::{self, ActorState},
+    catalog::{self, CatalogState},
+    collections::{self, CollectionsState},
+    details::{self as details_view, DetailsState},
+    favorites::{self, FavoritesState},
+    history::{self, HistoryState},
+    home::{self, HomeState},
+    listing::{self, ListingState},
+    notifications::{self, NotificationsState},
+    search::{self, SearchState},
+};
+use meridian_toolkit::prelude::*;
+use meridian_toolkit::style::{Choices, Scheme};
+use meridian_toolkit::tray::{Tray, TrayCategory, TrayEvent, TrayMenuItem, TraySpec, TrayStatus};
+use movo_core::client::RezkaClient;
+use movo_core::client::models::MediaItem;
+use movo_core::storage::cache::ImageCache;
+use movo_core::storage::settings::AppSettings;
+use std::sync::Arc;
+
+#[derive(Debug)]
+pub enum PushedPage {
+    Details(Box<DetailsState>),
+    Listing(ListingState),
+    Actor(ActorState),
+}
+
+pub struct MovoApp {
+    pub(super) client: Arc<RezkaClient>,
+    pub(super) settings: AppSettings,
+    pub(super) sender: Sender<Message>,
+    pub(super) remote: RemoteSender<Message>,
+    pub(super) tray: Option<Tray>,
+    pub(super) window_visible: bool,
+    pub(super) active_playbacks: usize,
+
+    pub(super) area: Area,
+    pub(super) stack: Vec<PushedPage>,
+    pub(super) next_page_id: u64,
+
+    pub(super) home: HomeState,
+    pub(super) catalog: CatalogState,
+    pub(super) collections: CollectionsState,
+    pub(super) search: SearchState,
+    pub(super) favorites: FavoritesState,
+    pub(super) history: HistoryState,
+    pub(super) notifications: NotificationsState,
+
+    pub(super) posters: PosterStore,
+    pub(super) modal: Option<Modal>,
+    pub(super) search_debounce: Option<Timer>,
+}
+
+impl MovoApp {
+    pub fn new(sender: Sender<Message>) -> Self {
+        Self::with_client(
+            sender,
+            Arc::new(RezkaClient::new()),
+            AppSettings::load(),
+            true,
+        )
+    }
+
+    pub fn with_client(
+        sender: Sender<Message>,
+        client: Arc<RezkaClient>,
+        settings: AppSettings,
+        enable_tray: bool,
+    ) -> Self {
+        client.set_hidden_countries(settings.hidden_countries.clone());
+        let remote = sender.remote();
+        let initial_area = Area::from_setting(&settings.initial_view);
+        let tray = enable_tray.then(|| Tray::new(tray_spec(0)));
+
+        let mut app = Self {
+            client,
+            settings,
+            sender,
+            remote,
+            tray,
+            window_visible: true,
+            active_playbacks: 0,
+            area: initial_area,
+            stack: Vec::new(),
+            next_page_id: 1,
+            home: HomeState::default(),
+            catalog: CatalogState::default(),
+            collections: CollectionsState::default(),
+            search: SearchState::default(),
+            favorites: FavoritesState::default(),
+            history: HistoryState::default(),
+            notifications: NotificationsState::default(),
+            posters: PosterStore::default(),
+            modal: None,
+            search_debounce: None,
+        };
+
+        runtime::runtime().spawn(async {
+            let _ = tokio::task::spawn_blocking(ImageCache::trim).await;
+        });
+        app.start_session_restore();
+        app.ensure_area_loaded(initial_area);
+        app
+    }
+
+    pub(super) fn alloc_page_id(&mut self) -> u64 {
+        let id = self.next_page_id;
+        self.next_page_id = self.next_page_id.wrapping_add(1).max(1);
+        id
+    }
+
+    pub(super) fn toast(&self, text: impl Into<String>) {
+        self.sender.toast(text);
+    }
+
+    pub(super) fn notify_session_ended(&self) {
+        self.toast(tr!("err-session"));
+    }
+
+    pub(super) fn refresh_tray(&self) {
+        if let Some(tray) = &self.tray {
+            tray.update(tray_spec(self.notifications.unread_count()));
+        }
+    }
+
+    pub(super) fn ensure_media_posters(&mut self, items: &[MediaItem]) {
+        let urls: Vec<&str> = items
+            .iter()
+            .filter_map(|item| item.poster_url.as_deref())
+            .collect();
+        self.posters.ensure(urls, &self.remote);
+    }
+
+    pub(super) fn reload_account_views(&mut self) {
+        if let Some(avatar_url) = self.client.user().and_then(|user| user.avatar_url) {
+            self.posters.ensure([avatar_url.as_str()], &self.remote);
+        }
+        self.favorites.clear();
+        self.history.clear();
+        self.notifications.clear();
+        self.refresh_tray();
+        self.load_home();
+        self.load_notifications();
+        self.load_search_recent();
+        match self.area {
+            Area::Favorites => self.load_favorites_categories(),
+            Area::History => self.load_history(),
+            _ => {}
+        }
+        if let Some(PushedPage::Details(details)) = self.stack.last() {
+            let page_id = details.id;
+            let url = details.url.clone();
+            self.load_details(page_id, url);
+        }
+    }
+
+    pub(super) fn reload_filtered_views(&mut self) {
+        self.home.sections = crate::views::LoadState::Idle;
+        self.catalog.paged.reset_idle();
+        if !self.search.submitted_query.is_empty() {
+            self.start_search(self.search.submitted_query.clone());
+        }
+        match self.area {
+            Area::Home => self.load_home(),
+            Area::Catalog => self.reload_catalog(),
+            _ => {}
+        }
+    }
+
+    fn active_page(&self, narrow: bool) -> Page<Message> {
+        let signed_in = self.client.user().is_some();
+        if let Some(pushed) = self.stack.last() {
+            return match pushed {
+                PushedPage::Details(state) => details_view::page(state, &self.posters, narrow),
+                PushedPage::Listing(state) => listing::page(state, &self.posters),
+                PushedPage::Actor(state) => actor::page(state, &self.posters),
+            };
+        }
+        match self.area {
+            Area::Home => home::page(&self.home, &self.posters),
+            Area::Catalog => catalog::page(&self.catalog, &self.posters),
+            Area::Collections => collections::page(&self.collections, &self.posters),
+            Area::Search => search::page(&self.search, &self.posters),
+            Area::Favorites => favorites::page(&self.favorites, signed_in, &self.posters),
+            Area::History => history::page(&self.history, signed_in, &self.posters),
+            Area::Notifications => notifications::page(&self.notifications, signed_in),
+        }
+    }
+
+    fn handle_tray_event(&mut self, event: TrayEvent) {
+        match event {
+            TrayEvent::Activate { activation_token }
+            | TrayEvent::SecondaryActivate { activation_token } => {
+                self.show_window(activation_token);
+            }
+            TrayEvent::MenuItem {
+                id,
+                activation_token,
+            } => match id.as_str() {
+                "open" => self.show_window(activation_token),
+                "quit" => self.sender.quit(),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    fn show_window(&mut self, activation_token: Option<String>) {
+        self.window_visible = true;
+        if let Some(token) = activation_token {
+            self.sender.activate(token);
+        }
+    }
+}
+
+impl App for MovoApp {
+    type Message = Message;
+
+    fn choices(&self, mut session: Choices) -> Choices {
+        match self.settings.theme.as_str() {
+            "light" => session.scheme = Scheme::Light,
+            "dark" => session.scheme = Scheme::Dark,
+            _ => {}
+        }
+        session
+    }
+
+    fn shows(&self) -> bool {
+        self.window_visible
+    }
+
+    fn subscriptions(&self, _cx: &Context) -> Vec<Subscription<Message>> {
+        let mut subs = Vec::new();
+        if let Some(tray) = &self.tray {
+            subs.push(tray.events().map(|event| Message::Tray(Box::new(event))));
+        }
+        subs
+    }
+
+    fn update(&mut self, message: Message) {
+        match message {
+            Message::WindowShow(token) => self.show_window(token),
+            Message::WindowCloseRequested => self.window_visible = false,
+            Message::Quit => self.sender.quit(),
+            Message::Tray(event) => self.handle_tray_event(*event),
+            Message::PosterLoaded { url, path } => self.posters.record(url, path),
+
+            Message::SelectArea(_)
+            | Message::RefreshActive
+            | Message::OpenMedia(_)
+            | Message::OpenPath { .. }
+            | Message::OpenActor { .. }
+            | Message::PopPage
+            | Message::HomeLoaded { .. }
+            | Message::OpenHomeSection(_)
+            | Message::CatalogCategory(_)
+            | Message::CatalogSort(_)
+            | Message::CatalogCountry(_)
+            | Message::CatalogScroll(_)
+            | Message::CatalogPageLoaded { .. }
+            | Message::CollectionsScroll(_)
+            | Message::CollectionsPageLoaded { .. }
+            | Message::SearchQueryChanged(_)
+            | Message::SearchDebounceFired { .. }
+            | Message::SearchSubmit
+            | Message::SearchPickQuery(_)
+            | Message::SearchClearRecent
+            | Message::SearchRecentLoaded(_)
+            | Message::SearchRecentCleared(_)
+            | Message::SearchSuggestionsLoaded { .. }
+            | Message::SearchScroll(_)
+            | Message::SearchPageLoaded { .. }
+            | Message::OpenSearchFilters
+            | Message::SearchFiltersLoaded(_)
+            | Message::SearchFilterCategory(_)
+            | Message::SearchFilterGenre(_)
+            | Message::SearchFilterYear(_)
+            | Message::ApplySearchFilters
+            | Message::FavoritesCategory(_)
+            | Message::FavoritesScroll(_)
+            | Message::FavoritesCategoriesLoaded(_)
+            | Message::FavoritesPageLoaded { .. }
+            | Message::HistoryLoaded(_)
+            | Message::HistoryToggleWatched { .. }
+            | Message::HistoryWatchedUpdated { .. }
+            | Message::HistoryAskRemove { .. }
+            | Message::HistoryConfirmRemove(_)
+            | Message::HistoryRemoved { .. }
+            | Message::NotificationsLoaded { .. }
+            | Message::NotificationOpen { .. }
+            | Message::ListingScroll { .. }
+            | Message::ListingPageLoaded { .. }
+            | Message::OpenCountryPicker(_)
+            | Message::CountryPickerQuery(_)
+            | Message::CountryPickerPick(_) => self.handle_browse(message),
+
+            Message::DetailsLoaded { .. }
+            | Message::DetailsSelectTranslator { .. }
+            | Message::DetailsEpisodesLoaded { .. }
+            | Message::DetailsSelectSeason { .. }
+            | Message::DetailsPlay { .. }
+            | Message::DetailsPlayPrimary(_)
+            | Message::DetailsOpenTrailer(_)
+            | Message::DetailsTrailerLoaded { .. }
+            | Message::DetailsToggleScheduleWatched { .. }
+            | Message::DetailsScheduleUpdated { .. }
+            | Message::DetailsOpenFavorites(_)
+            | Message::DetailsToggleFavorite { .. }
+            | Message::DetailsFavoriteUpdated { .. }
+            | Message::DetailsOpenComments(_)
+            | Message::DetailsOpenRating(_)
+            | Message::ActorLoaded { .. }
+            | Message::CommentsPage(_)
+            | Message::CommentsLoaded { .. }
+            | Message::CommentsRevealSpoiler(_)
+            | Message::CommentsLike(_)
+            | Message::CommentsLiked { .. }
+            | Message::RatingValue(_)
+            | Message::RatingSubmit
+            | Message::RatingSubmitted { .. } => self.handle_details(message),
+
+            Message::StreamLoaded { .. }
+            | Message::QualityPickerSelect(_)
+            | Message::QualityPickerConfirm
+            | Message::AppPickerSelect(_)
+            | Message::PlaybackLaunchReady(_)
+            | Message::WatchSynced(_)
+            | Message::Playback(_) => self.handle_playback(message),
+
+            Message::SessionRestored(_)
+            | Message::OpenSettings
+            | Message::CloseModal
+            | Message::OpenSignIn
+            | Message::SignInUsername(_)
+            | Message::SignInPassword(_)
+            | Message::SubmitSignIn
+            | Message::SignInFinished(_)
+            | Message::RequestSignOut
+            | Message::ConfirmSignOut
+            | Message::SignOutFinished(_)
+            | Message::SettingsSearch(_)
+            | Message::SettingsTheme(_)
+            | Message::SettingsInitialView(_)
+            | Message::SettingsDefaultQuality(_)
+            | Message::SettingsToggleAskQuality
+            | Message::SettingsToggleAutoNext
+            | Message::SettingsToggleSortVoices
+            | Message::SettingsPlayer(_)
+            | Message::SettingsCustomCommand(_)
+            | Message::SettingsOpenHiddenCountries
+            | Message::SettingsCloseHiddenCountries
+            | Message::SettingsHiddenQuery(_)
+            | Message::SettingsToggleHiddenCountry(_)
+            | Message::SettingsClearHiddenCountries
+            | Message::SettingsClearCache
+            | Message::SettingsCacheCleared => self.handle_settings(message),
+        }
+    }
+
+    fn body(&self, cx: &Context) -> Body<Message> {
+        let user = self.client.user();
+        let page = self.active_page(cx.narrow());
+        let nav = build_sidebar(self.area, self.notifications.unread_count());
+        let modal = self
+            .modal
+            .as_ref()
+            .map(|active| render_modal(active, &self.settings, user.as_ref(), &self.posters));
+
+        let prefs_item =
+            MenuItem::new(tr!("preferences"), Message::OpenSettings).shortcut("<Control>comma");
+
+        attach_shortcuts(
+            Body::sidebar(nav, page)
+                .menu([[prefs_item]])
+                .on_close(Message::WindowCloseRequested),
+        )
+        .when_some(modal, |body, sheet| body.over([sheet]))
+    }
+}
+
+fn attach_shortcuts(body: Body<Message>) -> Body<Message> {
+    let nav = tr!("shortcuts-navigation");
+    let area_shortcuts = [
+        (tr!("shortcuts-home"), "<Alt>1", Area::Home),
+        (tr!("shortcuts-catalog"), "<Alt>2", Area::Catalog),
+        (tr!("shortcuts-collections"), "<Alt>3", Area::Collections),
+        (tr!("shortcuts-search"), "<Alt>4", Area::Search),
+        (tr!("shortcuts-favorites"), "<Alt>5", Area::Favorites),
+        (tr!("shortcuts-history"), "<Alt>6", Area::History),
+        (
+            tr!("shortcuts-notifications"),
+            "<Alt>7",
+            Area::Notifications,
+        ),
+    ];
+    let body = body
+        .shortcut("<Control>q", Message::Quit)
+        .shortcut_in(
+            "General",
+            tr!("shortcuts-preferences"),
+            "<Control>comma",
+            Message::OpenSettings,
+        )
+        .shortcut_in(
+            &nav,
+            tr!("shortcuts-refresh"),
+            "<Control>r",
+            Message::RefreshActive,
+        )
+        .shortcut_in(
+            &nav,
+            tr!("shortcuts-search"),
+            "<Control>f",
+            Message::SelectArea(Area::Search),
+        );
+    area_shortcuts
+        .into_iter()
+        .fold(body, |acc, (label, key, area)| {
+            acc.shortcut_in(&nav, label, key, Message::SelectArea(area))
+        })
+}
+
+fn tray_spec(unread: usize) -> TraySpec {
+    let status = if unread > 0 {
+        TrayStatus::NeedsAttention
+    } else {
+        TrayStatus::Active
+    };
+    TraySpec::new(crate::APP_ID, "Movo")
+        .category(TrayCategory::ApplicationStatus)
+        .status(status)
+        .icon_name("io.github.sachesi.Movo-symbolic")
+        .menu([
+            TrayMenuItem::item("open", tr!("open-movo")),
+            TrayMenuItem::separator(),
+            TrayMenuItem::item("quit", tr!("quit")),
+        ])
+}

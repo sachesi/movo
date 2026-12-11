@@ -1,9 +1,123 @@
+pub mod actor;
 pub mod catalog;
 pub mod collections;
 pub mod details;
+pub mod details_logic;
 pub mod favorites;
 pub mod history;
 pub mod home;
+pub mod listing;
 pub mod notifications;
-pub mod path;
 pub mod search;
+
+use meridian_toolkit::ScrollBounds;
+use movo_core::client::models::MediaItem;
+use std::collections::HashSet;
+
+#[derive(Debug, Clone, Default)]
+pub enum LoadState<T> {
+    #[default]
+    Idle,
+    Loading,
+    Ready(T),
+    Error(String),
+}
+
+/// Shared state for paginated poster grids (Catalog, Collections, Search,
+/// Favorites, and generic path listings).
+#[derive(Debug, Default)]
+pub struct PagedItems {
+    pub items: Vec<MediaItem>,
+    seen_urls: HashSet<String>,
+    pub request_id: u64,
+    pub next_page: usize,
+    pub loading: bool,
+    pub loading_more: bool,
+    pub has_more: bool,
+    pub error: Option<String>,
+    pub loaded_once: bool,
+}
+
+impl PagedItems {
+    pub fn begin_reload(&mut self) -> (u64, usize) {
+        self.request_id = self.request_id.wrapping_add(1);
+        self.items.clear();
+        self.seen_urls.clear();
+        self.next_page = 1;
+        self.loading = true;
+        self.loading_more = false;
+        self.has_more = true;
+        self.error = None;
+        (self.request_id, 1)
+    }
+
+    pub fn begin_next_page(&mut self) -> Option<(u64, usize)> {
+        if self.loading || self.loading_more || !self.has_more {
+            return None;
+        }
+        self.loading_more = true;
+        Some((self.request_id, self.next_page))
+    }
+
+    pub fn should_load_more(&self, bounds: ScrollBounds) -> bool {
+        !self.loading
+            && !self.loading_more
+            && self.has_more
+            && bounds.max_offset > 0.0
+            && (bounds.at_end || bounds.offset + 360.0 >= bounds.max_offset)
+    }
+
+    /// Returns an optional warning toast message when a follow-up page fails.
+    pub fn apply(
+        &mut self,
+        request_id: u64,
+        page: usize,
+        result: Result<Vec<MediaItem>, String>,
+    ) -> Option<String> {
+        if request_id != self.request_id {
+            return None;
+        }
+        self.loading = false;
+        self.loading_more = false;
+        self.loaded_once = true;
+        match result {
+            Ok(batch) => {
+                let mut added = 0;
+                for item in batch {
+                    if self.seen_urls.insert(item.url.clone()) {
+                        self.items.push(item);
+                        added += 1;
+                    }
+                }
+                if added == 0 {
+                    self.has_more = false;
+                } else {
+                    self.next_page = page + 1;
+                }
+                self.error = None;
+                None
+            }
+            Err(message) => {
+                if page == 1 && self.items.is_empty() {
+                    self.error = Some(message);
+                    None
+                } else {
+                    self.has_more = false;
+                    Some(message)
+                }
+            }
+        }
+    }
+
+    pub fn reset_idle(&mut self) {
+        self.request_id = self.request_id.wrapping_add(1);
+        self.items.clear();
+        self.seen_urls.clear();
+        self.next_page = 1;
+        self.loading = false;
+        self.loading_more = false;
+        self.has_more = false;
+        self.error = None;
+        self.loaded_once = false;
+    }
+}

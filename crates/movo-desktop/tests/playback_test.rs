@@ -15,8 +15,9 @@
 //!     cargo test -p movo --test playback_test -- --ignored --nocapture
 //! ```
 
-use movo::playback::mpv::{self, HistorySeed, LaunchRequest, PlaybackEvent};
-use movo::state::Account;
+use movo::playback::PlaybackEvent;
+use movo::playback::mpv::{self, HistorySeed, LaunchRequest};
+use movo::runtime::Account;
 use movo_core::client::models::MediaDetails;
 use movo_core::storage::history::WatchHistory;
 use std::path::PathBuf;
@@ -99,16 +100,18 @@ async fn mpv_plays_a_stream_and_its_progress_reaches_the_history() {
     let history_file = WatchHistory::file_path(TEST_USER);
     let _ = std::fs::remove_file(&history_file);
 
-    let socket = mpv::socket_path().expect("runtime directory");
+    let socket = mpv::runtime_socket_path().expect("runtime directory");
     mpv::spawn_mpv("mpv", &request, &socket).expect("mpv starts");
 
-    let (events, incoming) = relm4::channel::<PlaybackEvent>();
+    let (events, mut incoming) = tokio::sync::mpsc::unbounded_channel::<PlaybackEvent>();
     let monitor = tokio::spawn(mpv::monitor(
         socket.clone(),
         request.history.clone(),
         request.start_secs,
         request.duration_secs,
-        events,
+        move |event| {
+            let _ = events.send(event);
+        },
     ));
 
     let first = tokio::time::timeout(Duration::from_secs(60), incoming.recv())
@@ -116,6 +119,10 @@ async fn mpv_plays_a_stream_and_its_progress_reaches_the_history() {
         .expect("mpv finished within a minute");
     let (ended, failure) = match first {
         Some(PlaybackEvent::Ended(_)) => (true, None),
+        Some(PlaybackEvent::Closed(_)) => (
+            false,
+            Some("mpv closed before reaching end of stream".to_string()),
+        ),
         Some(PlaybackEvent::Failed(_, message)) | Some(PlaybackEvent::TrackingLost(_, message)) => {
             (false, Some(message))
         }

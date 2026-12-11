@@ -100,34 +100,8 @@ apk-install: apk
     sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
     "$sdk/platform-tools/adb" install -r android/app/build/outputs/apk/debug/app-debug.apk
 
-# Compile the translation catalogs the desktop app loads at run time.
-mo:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    for language in ru uk; do
-        mkdir -p "locale/$language/LC_MESSAGES"
-        msgfmt --check-format --statistics \
-            -o "locale/$language/LC_MESSAGES/movo.mo" "po/$language.po"
-    done
-
-# Re-extract translatable strings and merge them into the catalogs.
-pot:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    # xgettext has no Rust mode; C mode is close enough but reads a Rust lifetime such as
-    # 'static as an unterminated character constant on every occurrence, which drowns out
-    # any warning that would matter. Filter that one message out; nothing else is silenced.
-    xgettext --from-code=UTF-8 --language=C --keyword=tr --keyword=trf --keyword=trn:1,2 \
-        --package-name=Movo --package-version=0.6.0 \
-        --output=po/movo.pot $(find crates/movo-desktop/src -name '*.rs' | sort) \
-        2> >(grep -v 'unterminated character constant' >&2)
-    for language in ru uk; do
-        msgmerge --quiet --no-fuzzy-matching --update --backup=none \
-            "po/$language.po" po/movo.pot
-    done
-
-# Run the desktop app from source with the development catalogs.
-run: mo
+# Run the desktop app from source.
+run:
     cargo run -p movo
 
 # Regenerate the Android raster icons from the vector masters in design/icons.

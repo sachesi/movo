@@ -1,20 +1,34 @@
-use movo::app::App;
+use meridian_toolkit::prelude::*;
 use movo::APP_ID;
-use relm4::RelmApp;
+use movo::app::MovoApp;
+use movo::i18n::CATALOG;
+use movo::message::Message;
+use std::process::ExitCode;
 
-fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    movo::i18n::init();
+fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::builder()
+                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
+                .from_env_lossy(),
+        )
+        .with_writer(std::io::stderr)
+        .init();
 
-    // Network fetches, image decoding and history writes all run off the main
-    // thread; a single worker would serialize them behind each other.
-    relm4::RELM_THREADS.set(4).ok();
+    let about = about!()
+        .icon(APP_ID)
+        .name("Movo")
+        .developer("sachesi")
+        .website("https://github.com/sachesi/movo")
+        .issues("https://github.com/sachesi/movo/issues")
+        .comments(CATALOG.text("app-summary", &[]));
 
-    let app = RelmApp::new(APP_ID);
-    #[cfg(feature = "test-provider")]
-    movo::stall_watch::start();
-    // Adwaita rounds `gridview > child` but leaves `listview > row` square;
-    // the home rails are list views, so give their rows the grid's shape.
-    relm4::set_global_css("listview.poster-rail > row { border-radius: 9px; padding: 3px; }");
-    app.run::<App>(());
+    Program::new(APP_ID)
+        .name("Movo")
+        .size(1160, 760)
+        .min_size(360, 520)
+        .keeps_running()
+        .about(about)
+        .on_started(Message::WindowShow(None))
+        .run(MovoApp::new)
 }

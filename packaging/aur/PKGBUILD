@@ -4,13 +4,17 @@
 pkgname=movo
 pkgver=0.6.0
 pkgrel=1
-pkgdesc='GTK 4 and Libadwaita client for HDRezka'
+pkgdesc='Wayland client for HDRezka'
 arch=('x86_64' 'aarch64')
 url='https://github.com/sachesi/movo'
 license=('GPL-3.0-only')
-depends=('gtk4>=1:4.22' 'libadwaita>=1:1.9' 'glib2' 'pango' 'hicolor-icon-theme' 'libgcc' 'glibc')
-makedepends=('cargo' 'gettext')
-optdepends=('mpv: play streams')
+depends=('fontconfig' 'libxkbcommon' 'hicolor-icon-theme' 'gcc-libs' 'glibc')
+makedepends=('cargo')
+optdepends=(
+  'mpv: play streams'
+  'vulkan-icd-loader: client-side rendering on Wayland'
+  'meridian-picture-loader: decode poster images'
+)
 # ring compiles C code in; the Rust linker cannot read the objects makepkg's LTO makes of it.
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver/$pkgname-$pkgver.tar.gz")
@@ -49,9 +53,4 @@ package() {
   install -Dm644 $data/icons/hicolor/scalable/apps/$_app_id.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
   install -Dm644 $data/icons/hicolor/symbolic/apps/$_app_id-symbolic.svg -t "$pkgdir/usr/share/icons/hicolor/symbolic/apps"
   install -Dm644 $data/icons/hicolor/512x512/apps/$_app_id.png -t "$pkgdir/usr/share/icons/hicolor/512x512/apps"
-  local po
-  for po in po/*.po; do
-    install -d "$pkgdir/usr/share/locale/$(basename "$po" .po)/LC_MESSAGES"
-    msgfmt -o "$pkgdir/usr/share/locale/$(basename "$po" .po)/LC_MESSAGES/movo.mo" "$po"
-  done
 }

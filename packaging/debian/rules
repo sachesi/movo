@@ -31,8 +31,3 @@ override_dh_auto_install:
 	install -Dm644 $(DATA)/icons/hicolor/scalable/apps/$(APP_ID).svg -t debian/movo/usr/share/icons/hicolor/scalable/apps
 	install -Dm644 $(DATA)/icons/hicolor/symbolic/apps/$(APP_ID)-symbolic.svg -t debian/movo/usr/share/icons/hicolor/symbolic/apps
 	install -Dm644 $(DATA)/icons/hicolor/512x512/apps/$(APP_ID).png -t debian/movo/usr/share/icons/hicolor/512x512/apps
-	for po in po/*.po; do \
-	  lang=$$(basename $$po .po); \
-	  install -d debian/movo/usr/share/locale/$$lang/LC_MESSAGES; \
-	  msgfmt -o debian/movo/usr/share/locale/$$lang/LC_MESSAGES/movo.mo $$po; \
-	done

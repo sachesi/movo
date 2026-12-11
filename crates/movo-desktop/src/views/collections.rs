@@ -1,144 +1,57 @@
-use crate::api::{guarded, Guarded};
-use crate::i18n::{tr, trn};
-use crate::state::AppState;
-use crate::ui::paged_grid::PagedGrid;
+use crate::i18n::tr;
+use crate::message::Message;
+use crate::posters::PosterStore;
+use crate::ui::cards::poster_grid;
+use crate::ui::states::{error_view, loading_view};
+use crate::views::PagedItems;
+use meridian_toolkit::prelude::*;
 use movo_core::client::models::{Collection, MediaItem};
-use relm4::gtk::{self, prelude::*};
-use relm4::{Component, ComponentParts, ComponentSender};
-use std::rc::Rc;
 
-pub struct CollectionsView {
-    state: Rc<AppState>,
-    grid: PagedGrid,
+#[derive(Debug, Default)]
+pub struct CollectionsState {
+    pub paged: PagedItems,
 }
 
-#[derive(Debug)]
-pub enum CollectionsMsg {
-    Reload,
-    LoadNextPage,
-    Open(MediaItem),
+pub fn collections_to_media(collections: Vec<Collection>) -> Vec<MediaItem> {
+    collections
+        .into_iter()
+        .map(|collection| MediaItem {
+            id: 0,
+            title: collection.title,
+            orig_title: None,
+            url: collection.url,
+            poster_url: collection.image_url,
+            year: None,
+            category: None,
+            rating: None,
+            info: Some(tr!("titles-count", count = collection.count)),
+        })
+        .collect()
 }
 
-#[derive(Debug)]
-pub enum CollectionsOutput {
-    /// Title and provider path of the collection to open.
-    OpenPath(String, String),
-    AccountInvalidated,
-    Warning(String),
-}
+pub fn page(state: &CollectionsState, posters: &PosterStore) -> Page<Message> {
+    let title = tr!("nav-collections");
+    let refresh =
+        icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
 
-#[derive(Debug)]
-pub struct PageLoaded {
-    page: usize,
-    loaded: Guarded<Vec<Collection>>,
-}
+    let content: View<Message> = if state.paged.loading && state.paged.items.is_empty() {
+        loading_view(tr!("collections-loading"))
+    } else if let Some(error) = &state.paged.error {
+        error_view(tr!("collections-failed"), error, Message::RefreshActive)
+    } else if state.paged.items.is_empty() && state.paged.loaded_once {
+        empty_state("view-grid-symbolic", tr!("collections-empty")).into()
+    } else {
+        poster_grid(
+            &state.paged.items,
+            posters,
+            state.paged.loading_more,
+            |item| Message::OpenPath {
+                title: item.title.clone(),
+                path: item.url.clone(),
+            },
+            Message::CollectionsScroll,
+        )
+    };
 
-#[relm4::component(pub)]
-impl Component for CollectionsView {
-    type Init = Rc<AppState>;
-    type Input = CollectionsMsg;
-    type Output = CollectionsOutput;
-    type CommandOutput = PageLoaded;
-
-    view! {
-        gtk::Box {
-            set_orientation: gtk::Orientation::Vertical,
-
-            #[local_ref]
-            content -> gtk::Stack {},
-        }
-    }
-
-    fn init(
-        state: Self::Init,
-        root: Self::Root,
-        sender: ComponentSender<Self>,
-    ) -> ComponentParts<Self> {
-        let open_sender = sender.clone();
-        let scroll_sender = sender.clone();
-        let grid = PagedGrid::new(
-            tr("Loading Collections"),
-            "folder-videos-symbolic",
-            tr("No Collections"),
-            tr("Collections Did Not Load"),
-            move |item| open_sender.input(CollectionsMsg::Open(item)),
-            move || scroll_sender.input(CollectionsMsg::LoadNextPage),
-        );
-
-        grid.content.on_retry({
-            let sender = sender.clone();
-            move || sender.input(CollectionsMsg::Reload)
-        });
-
-        let model = CollectionsView { state, grid };
-        let content = model.grid.widget().clone();
-        let widgets = view_output!();
-        sender.input(CollectionsMsg::Reload);
-        ComponentParts { model, widgets }
-    }
-
-    fn update(&mut self, message: Self::Input, sender: ComponentSender<Self>, _root: &Self::Root) {
-        match message {
-            CollectionsMsg::Reload => {
-                let page = self.grid.begin_reload();
-                self.request_page(page, &sender);
-            }
-            CollectionsMsg::LoadNextPage => {
-                if let Some(page) = self.grid.begin_next_page() {
-                    self.request_page(page, &sender);
-                }
-            }
-            CollectionsMsg::Open(item) => {
-                let _ = sender.output(CollectionsOutput::OpenPath(item.title, item.url));
-            }
-        }
-    }
-
-    fn update_cmd(
-        &mut self,
-        message: Self::CommandOutput,
-        sender: ComponentSender<Self>,
-        _root: &Self::Root,
-    ) {
-        let PageLoaded { page, loaded } = message;
-        if !self.state.accepts(&loaded.account) {
-            let _ = sender.output(CollectionsOutput::AccountInvalidated);
-            return;
-        }
-        let rows = loaded
-            .result
-            .map(|collections| collections.iter().map(as_media).collect());
-        if let Some(message) = self.grid.apply(page, rows) {
-            let _ = sender.output(CollectionsOutput::Warning(message));
-        }
-    }
-}
-
-impl CollectionsView {
-    fn request_page(&mut self, page: usize, sender: &ComponentSender<Self>) {
-        let client = self.state.client.clone();
-        sender.oneshot_command(async move {
-            let loaded = guarded(client, move |client| async move {
-                client.fetch_collections(page).await
-            })
-            .await;
-            PageLoaded { page, loaded }
-        });
-    }
-}
-
-/// Collections are shown with the same card as titles; the poster grid is the
-/// only list widget the app needs.
-fn as_media(collection: &Collection) -> MediaItem {
-    MediaItem {
-        id: 0,
-        title: collection.title.clone(),
-        orig_title: None,
-        url: collection.url.clone(),
-        poster_url: collection.image_url.clone(),
-        year: None,
-        category: None,
-        rating: None,
-        info: Some(trn("{} title", "{} titles", collection.count as u64)),
-    }
+    Page::new(content).title(title).action(refresh)
 }

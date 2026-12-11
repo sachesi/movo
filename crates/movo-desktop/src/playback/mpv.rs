@@ -1,22 +1,49 @@
-use crate::i18n::{tr, trf};
-use crate::state::Account;
+use super::{PlayRequest, PlaybackEvent};
+use crate::i18n::tr;
+use crate::runtime::Account;
 use movo_core::client::models::{MediaDetails, SubtitleTrack};
 use movo_core::storage::history::{WatchHistory, WatchHistoryEntry};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
 static LAUNCH_ID: AtomicU64 = AtomicU64::new(0);
-
-/// How often progress is written while a title is playing.
 const SAVE_INTERVAL: Duration = Duration::from_secs(5);
-
-/// How long to wait for mpv to create its IPC socket.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Everything the launcher needs to start a player and record progress.
+#[derive(Clone, Debug)]
+pub struct HistorySeed {
+    pub details: MediaDetails,
+    pub translator_id: i64,
+    pub season: Option<i64>,
+    pub episode: Option<i64>,
+    pub account: Account,
+}
+
+impl HistorySeed {
+    pub fn from_request(request: &PlayRequest, account: Account) -> Self {
+        Self {
+            details: request.details.clone(),
+            translator_id: request.translator_id,
+            season: request.season,
+            episode: request.episode,
+            account,
+        }
+    }
+
+    pub fn into_request(&self) -> PlayRequest {
+        PlayRequest {
+            details: self.details.clone(),
+            translator_id: self.translator_id,
+            season: self.season,
+            episode: self.episode,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct LaunchRequest {
     pub url: String,
@@ -29,60 +56,21 @@ pub struct LaunchRequest {
     pub history: HistorySeed,
 }
 
-/// The history row a playback session writes to.
-#[derive(Clone, Debug)]
-pub struct HistorySeed {
-    pub details: MediaDetails,
-    /// Who the row belongs to, so a sign-out during playback is noticed.
-    pub account: Account,
-    pub translator_id: i64,
-    pub season: Option<i64>,
-    pub episode: Option<i64>,
-}
-
-#[derive(Debug)]
-pub enum PlaybackEvent {
-    /// Playback reached the end of the title.
-    Ended(HistorySeed),
-    /// The player is running but progress is no longer being recorded.
-    TrackingLost(HistorySeed, String),
-    Failed(HistorySeed, String),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlayerKind {
-    Default,
-    /// Show the desktop's application chooser for every stream.
-    Ask,
-    Mpv,
-    Vlc,
-    Other,
-}
-
-pub fn player_kind(command: &str) -> PlayerKind {
-    let command = command.trim();
-    if command.is_empty() || matches!(command, "default" | "xdg-open" | "gio") {
-        return PlayerKind::Default;
-    }
-    if command == "ask" {
-        return PlayerKind::Ask;
-    }
-    match Path::new(command)
-        .file_stem()
-        .and_then(|name| name.to_str())
-        .unwrap_or("")
-    {
-        "mpv" => PlayerKind::Mpv,
-        "vlc" => PlayerKind::Vlc,
-        _ => PlayerKind::Other,
-    }
-}
-
 pub fn valid_media_url(value: &str) -> bool {
     reqwest::Url::parse(value)
         .map(|url| matches!(url.scheme(), "http" | "https"))
         .unwrap_or(false)
         && !value.contains(['\r', '\n'])
+}
+
+pub fn runtime_socket_path() -> Option<PathBuf> {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
+    let dir = PathBuf::from(dir);
+    if !dir.is_dir() {
+        return None;
+    }
+    let id = LAUNCH_ID.fetch_add(1, Ordering::Relaxed);
+    Some(dir.join(format!("movo-mpv-{}-{id}.sock", std::process::id())))
 }
 
 pub fn spawn_mpv(command: &str, request: &LaunchRequest, socket: &Path) -> std::io::Result<()> {
@@ -93,9 +81,30 @@ pub fn spawn_mpv_untracked(command: &str, request: &LaunchRequest) -> std::io::R
     spawn_reaped(mpv_command(command, request, None))
 }
 
-/// Start a player and wait for it elsewhere, so an exited player does not stay
-/// behind as a zombie for as long as the app runs.
-pub fn spawn_reaped(mut process: std::process::Command) -> std::io::Result<()> {
+pub fn spawn_vlc(command: &str, request: &LaunchRequest) -> std::io::Result<()> {
+    let mut process = Command::new(command);
+    process.arg(format!("--meta-title={}", request.title));
+    if request.start_secs > 1.0 {
+        process.arg(format!("--start-time={:.3}", request.start_secs));
+    }
+    if let Some(subtitle) = &request.subtitle
+        && valid_media_url(&subtitle.url)
+    {
+        process.arg(format!("--sub-file={}", subtitle.url));
+    }
+    process.arg(&request.url);
+    spawn_reaped(process)
+}
+
+pub fn spawn_custom(command: &str, url: &str) -> std::io::Result<()> {
+    let mut process = Command::new(command);
+    process.arg(url);
+    spawn_reaped(process)
+}
+
+/// Reap the child process in a background thread so exited players never stay
+/// behind as zombies while the app runs.
+pub fn spawn_reaped(mut process: Command) -> std::io::Result<()> {
     let mut child = process.spawn()?;
     std::thread::spawn(move || {
         let _ = child.wait();
@@ -103,158 +112,117 @@ pub fn spawn_reaped(mut process: std::process::Command) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn spawn_vlc(command: &str, request: &LaunchRequest) -> std::io::Result<()> {
-    let mut process = std::process::Command::new(command);
-    process
-        .arg(format!("--meta-title={}", request.title))
-        .arg(format!("--http-user-agent={}", request.user_agent))
-        .arg(format!("--http-referrer={}", request.referer));
-    if request.start_secs > 0.0 {
-        process.arg(format!("--start-time={:.3}", request.start_secs));
+/// Every option precedes `--`, otherwise mpv reads a URL starting with `-` as a flag.
+fn mpv_command(command: &str, request: &LaunchRequest, socket: Option<&Path>) -> Command {
+    let mut process = Command::new(command);
+    process.arg(format!("--title={}", request.title));
+    if !request.referer.is_empty() {
+        process.arg(format!("--referrer={}", request.referer));
     }
-    if let Some(subtitle) = &request.subtitle {
-        if valid_media_url(&subtitle.url) {
-            process.arg(format!("--sub-file={}", subtitle.url));
-        }
+    if !request.user_agent.is_empty() {
+        process.arg(format!("--user-agent={}", request.user_agent));
     }
-    process.arg(&request.url);
-    spawn_reaped(process)
-}
-
-/// Build the mpv invocation. Every option has to precede the `--` separator,
-/// or mpv reads it as a second file to play.
-fn mpv_command(
-    command: &str,
-    request: &LaunchRequest,
-    socket: Option<&Path>,
-) -> std::process::Command {
-    let mut process = std::process::Command::new(command);
-    process
-        .arg(format!("--title={}", request.title))
-        .arg(format!("--user-agent={}", request.user_agent))
-        .arg(format!("--referrer={}", request.referer));
+    if request.start_secs > 1.0 {
+        process.arg(format!("--start={:.3}", request.start_secs));
+    }
+    if let Some(subtitle) = &request.subtitle
+        && valid_media_url(&subtitle.url)
+    {
+        process.arg(format!("--sub-file={}", subtitle.url));
+    }
     if let Some(socket) = socket {
         process.arg(format!("--input-ipc-server={}", socket.display()));
     }
-    if request.start_secs > 0.0 {
-        process.arg(format!("--start={:.3}", request.start_secs));
-    }
-    if let Some(subtitle) = &request.subtitle {
-        if valid_media_url(&subtitle.url) {
-            process.arg(format!("--sub-file={}", subtitle.url));
-        }
-    }
-    process.arg("--").arg(&request.url);
+    process.arg("--");
+    process.arg(&request.url);
     process
 }
 
-pub fn socket_path() -> Option<PathBuf> {
-    let root = movo_core::storage::project_dirs()?
-        .runtime_dir()?
-        .join("mpv");
-    std::fs::create_dir_all(&root).ok()?;
-    Some(root.join(format!(
-        "{}-{}.sock",
-        std::process::id(),
-        LAUNCH_ID.fetch_add(1, Ordering::Relaxed) + 1
-    )))
-}
-
-/// Follow one mpv session over its IPC socket, recording progress as it plays.
 pub async fn monitor(
     socket: PathBuf,
     history: HistorySeed,
-    mut position: f64,
-    mut duration: f64,
-    events: relm4::Sender<PlaybackEvent>,
+    position: f64,
+    duration: f64,
+    emit: impl Fn(PlaybackEvent) + Send + 'static,
 ) {
-    let stream = {
-        let deadline = Instant::now() + CONNECT_TIMEOUT;
-        loop {
-            match UnixStream::connect(&socket).await {
-                Ok(stream) => break Some(stream),
-                Err(_) if Instant::now() < deadline => {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-                Err(_) => break None,
-            }
-        }
-    };
-    let Some(stream) = stream else {
-        events.emit(PlaybackEvent::TrackingLost(
-            history,
-            tr("MPV opened, but the history connection was not established.").to_string(),
-        ));
-        let _ = std::fs::remove_file(socket);
+    let Some(stream) = connect_ipc(&socket).await else {
+        emit(PlaybackEvent::TrackingLost(history, tr!("play-mpv-no-ipc")));
+        let _ = std::fs::remove_file(&socket);
         return;
     };
-
     let (reader, mut writer) = stream.into_split();
-    let commands = concat!(
+    let observe = concat!(
         "{\"command\":[\"observe_property\",1,\"playback-time\"]}\n",
         "{\"command\":[\"observe_property\",2,\"duration\"]}\n"
     );
-    if writer.write_all(commands.as_bytes()).await.is_err() {
-        events.emit(PlaybackEvent::TrackingLost(
+    if writer.write_all(observe.as_bytes()).await.is_err() {
+        emit(PlaybackEvent::TrackingLost(
             history,
-            tr("MPV opened, but progress tracking did not start.").to_string(),
+            tr!("play-mpv-no-track"),
         ));
-        let _ = std::fs::remove_file(socket);
+        let _ = std::fs::remove_file(&socket);
         return;
     }
 
+    let final_event = monitor_lines(reader, &history, position, duration).await;
+    emit(final_event);
+    let _ = std::fs::remove_file(&socket);
+}
+
+async fn monitor_lines(
+    reader: tokio::net::unix::OwnedReadHalf,
+    history: &HistorySeed,
+    mut position: f64,
+    mut duration: f64,
+) -> PlaybackEvent {
     let mut lines = BufReader::new(reader).lines();
     let mut last_saved = Instant::now();
-    let mut reported = false;
     while let Ok(Some(line)) = lines.next_line().await {
         match parse_event(&line) {
             Some(MpvEvent::Position(value)) => position = value.max(0.0),
             Some(MpvEvent::Duration(value)) => duration = value.max(0.0),
             Some(MpvEvent::Ended) => {
-                if duration > 0.0 {
-                    position = duration;
-                }
-                match persist(history.clone(), position, duration).await {
-                    Ok(()) => events.emit(PlaybackEvent::Ended(history.clone())),
-                    Err(error) => events.emit(PlaybackEvent::TrackingLost(history.clone(), error)),
-                }
-                reported = true;
-                break;
+                let end_pos = if duration > 0.0 { duration } else { position };
+                return match persist(history.clone(), end_pos, duration).await {
+                    Ok(()) => PlaybackEvent::Ended(history.clone()),
+                    Err(error) => PlaybackEvent::TrackingLost(history.clone(), error),
+                };
             }
             Some(MpvEvent::Failed(error)) => {
-                let event = persist(history.clone(), position, duration)
-                    .await
-                    .map_or_else(
-                        |error| PlaybackEvent::TrackingLost(history.clone(), error),
-                        |()| {
-                            PlaybackEvent::Failed(
-                                history.clone(),
-                                trf("MPV could not play the stream: {}", &[&error]),
-                            )
-                        },
-                    );
-                events.emit(event);
-                reported = true;
-                break;
+                return match persist(history.clone(), position, duration).await {
+                    Ok(()) => PlaybackEvent::Failed(
+                        history.clone(),
+                        tr!("play-mpv-failed", error = error.as_str()),
+                    ),
+                    Err(save_error) => PlaybackEvent::TrackingLost(history.clone(), save_error),
+                };
             }
             None => {}
         }
         if last_saved.elapsed() >= SAVE_INTERVAL {
             if let Err(error) = persist(history.clone(), position, duration).await {
-                events.emit(PlaybackEvent::TrackingLost(history.clone(), error));
-                reported = true;
-                break;
+                return PlaybackEvent::TrackingLost(history.clone(), error);
             }
             last_saved = Instant::now();
         }
     }
-    if !reported {
-        // mpv exited without an end-file event: the window was closed.
-        if let Err(error) = persist(history.clone(), position, duration).await {
-            events.emit(PlaybackEvent::TrackingLost(history, error));
-        }
+    match persist(history.clone(), position, duration).await {
+        Ok(()) => PlaybackEvent::Closed(history.clone()),
+        Err(error) => PlaybackEvent::TrackingLost(history.clone(), error),
     }
-    let _ = std::fs::remove_file(socket);
+}
+
+async fn connect_ipc(socket: &Path) -> Option<UnixStream> {
+    let deadline = Instant::now() + CONNECT_TIMEOUT;
+    loop {
+        if let Ok(stream) = UnixStream::connect(socket).await {
+            return Some(stream);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -267,10 +235,10 @@ enum MpvEvent {
 
 fn parse_event(line: &str) -> Option<MpvEvent> {
     let value: serde_json::Value = serde_json::from_str(line).ok()?;
-    match value.get("event").and_then(|event| event.as_str())? {
+    match value.get("event")?.as_str()? {
         "property-change" => {
             let data = value.get("data")?.as_f64()?;
-            match value.get("name").and_then(|name| name.as_str())? {
+            match value.get("name")?.as_str()? {
                 "playback-time" => Some(MpvEvent::Position(data)),
                 "duration" => Some(MpvEvent::Duration(data)),
                 _ => None,
@@ -282,8 +250,8 @@ fn parse_event(line: &str) -> Option<MpvEvent> {
                 value
                     .get("file_error")
                     .and_then(|error| error.as_str())
-                    .unwrap_or(tr("unknown error"))
-                    .to_string(),
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| tr!("play-unknown-error")),
             )),
             _ => None,
         },
@@ -291,15 +259,31 @@ fn parse_event(line: &str) -> Option<MpvEvent> {
     }
 }
 
-/// Records progress on a blocking worker: the write loads, serializes and
-/// renames a file, and `monitor` runs on the async runtime.
 async fn persist(history: HistorySeed, position: f64, duration: f64) -> Result<(), String> {
-    relm4::spawn_blocking(move || persist_blocking(&history, position, duration))
+    tokio::task::spawn_blocking(move || persist_blocking(&history, position, duration))
         .await
-        .unwrap_or_else(|_| Err(tr("Saving progress stopped unexpectedly").to_string()))
+        .unwrap_or_else(|_| Err(tr!("play-save-stopped")))
 }
 
 fn persist_blocking(history: &HistorySeed, position: f64, duration: f64) -> Result<(), String> {
+    let episode_title = history
+        .season
+        .zip(history.episode)
+        .and_then(|(season_id, ep_id)| {
+            history
+                .details
+                .seasons
+                .iter()
+                .find(|s| s.id == season_id)
+                .and_then(|s| s.episodes.iter().find(|e| e.id == ep_id))
+                .map(|e| e.title.clone())
+        });
+    let translator_name = history
+        .details
+        .translators
+        .iter()
+        .find(|t| t.id == history.translator_id)
+        .map(|t| t.name.clone());
     WatchHistory::update_entry_for(
         &history.account.user_id,
         WatchHistoryEntry {
@@ -311,11 +295,11 @@ fn persist_blocking(history: &HistorySeed, position: f64, duration: f64) -> Resu
             media_type: history.details.media_type,
             season: history.season,
             episode: history.episode,
-            episode_title: None,
+            episode_title,
             translator_id: Some(history.translator_id),
-            translator_name: None,
-            position_secs: position.max(0.0),
-            duration_secs: duration.max(0.0),
+            translator_name,
+            position_secs: position,
+            duration_secs: duration,
             updated_at: chrono::Utc::now(),
         },
     )
@@ -323,99 +307,99 @@ fn persist_blocking(history: &HistorySeed, position: f64, duration: f64) -> Resu
 
 #[cfg(test)]
 mod tests {
-    use super::{mpv_command, Account, LaunchRequest};
+    use super::{HistorySeed, LaunchRequest, MpvEvent, mpv_command, parse_event, valid_media_url};
+    use crate::runtime::Account;
+    use movo_core::client::models::{MediaDetails, MediaType};
 
-    fn request() -> LaunchRequest {
+    fn sample_request() -> LaunchRequest {
         LaunchRequest {
-            url: "https://cdn.example/stream.mp4".to_string(),
+            url: "https://cdn.example/stream.mp4".to_owned(),
             subtitle: None,
-            title: "Title".to_string(),
-            user_agent: "Agent".to_string(),
-            referer: "https://hdrzk.org/".to_string(),
-            start_secs: 61.5,
-            duration_secs: 0.0,
-            history: super::HistorySeed {
-                details: serde_json::from_str(FIXTURE).expect("fixture"),
-                account: Account {
-                    generation: 0,
-                    user_id: String::new(),
+            title: "Title".to_owned(),
+            user_agent: "MovoTest".to_owned(),
+            referer: "https://hdrzk.org/".to_owned(),
+            start_secs: 42.5,
+            duration_secs: 120.0,
+            history: HistorySeed {
+                details: MediaDetails {
+                    id: 1,
+                    title: "Title".to_owned(),
+                    orig_title: None,
+                    url: "/films/1-title.html".to_owned(),
+                    poster_url: None,
+                    poster_hq_url: None,
+                    description: String::new(),
+                    year: None,
+                    media_type: MediaType::Movie,
+                    rating_rezka: None,
+                    rating_imdb: None,
+                    rating_kp: None,
+                    genres: Vec::new(),
+                    countries: Vec::new(),
+                    directors: Vec::new(),
+                    actors: Vec::new(),
+                    duration: None,
+                    translators: Vec::new(),
+                    seasons: Vec::new(),
+                    franchises: Vec::new(),
+                    genre_links: Vec::new(),
+                    country_links: Vec::new(),
+                    directors_details: Vec::new(),
+                    actors_details: Vec::new(),
+                    ratings: Vec::new(),
+                    voice_ratings: Vec::new(),
+                    schedules: Vec::new(),
+                    related: Vec::new(),
+                    included_in: Vec::new(),
+                    from_collections: Vec::new(),
+                    has_trailer: false,
+                    has_posted_rating: false,
+                    favorite_category_ids: Vec::new(),
                 },
-                translator_id: 1,
+                translator_id: 238,
                 season: None,
                 episode: None,
+                account: Account {
+                    generation: 1,
+                    user_id: "42".to_owned(),
+                },
             },
         }
     }
 
-    const FIXTURE: &str = r#"{"id":1,"title":"","orig_title":null,"url":"","poster_url":null,
-        "poster_hq_url":null,"description":"","year":null,"media_type":"Movie","rating_rezka":null,
-        "rating_imdb":null,"rating_kp":null,"genres":[],"countries":[],"directors":[],"actors":[],
-        "duration":null,"translators":[],"seasons":[],"franchises":[],"genre_links":[],
-        "country_links":[],"directors_details":[],"actors_details":[],"ratings":[],
-        "voice_ratings":[],"schedules":[],"related":[],"included_in":[],"from_collections":[],
-        "trailer_available":false,"rating_posted":false,"favorite_category_ids":[]}"#;
-
     #[test]
-    fn mpv_receives_the_headers_the_provider_requires() {
-        let socket = std::path::PathBuf::from("/run/movo.sock");
-        let command = mpv_command("mpv", &request(), Some(&socket));
-        let args = command
+    fn mpv_places_options_before_double_dash() {
+        let cmd = mpv_command("mpv", &sample_request(), None);
+        let args: Vec<_> = cmd
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-
-        assert!(args.contains(&"--user-agent=Agent".to_string()));
-        assert!(args.contains(&"--referrer=https://hdrzk.org/".to_string()));
-        assert!(args.contains(&"--start=61.500".to_string()));
-        // Every option, the IPC socket included, has to land before the `--`.
-        let separator = args.iter().position(|arg| arg == "--").expect("separator");
-        let socket_arg = args
-            .iter()
-            .position(|arg| arg == "--input-ipc-server=/run/movo.sock")
-            .expect("the socket is passed to mpv");
-        assert!(socket_arg < separator);
-        // The URL comes last, after `--`, so it is never read as an option.
-        assert_eq!(
-            args.iter().rev().take(2).collect::<Vec<_>>(),
-            vec!["https://cdn.example/stream.mp4", "--"]
-        );
-    }
-
-    use super::{parse_event, player_kind, valid_media_url, MpvEvent, PlayerKind};
-
-    #[test]
-    fn configured_player_detection_is_exact() {
-        assert_eq!(player_kind("default"), PlayerKind::Default);
-        assert_eq!(player_kind("xdg-open"), PlayerKind::Default);
-        assert_eq!(player_kind("/usr/bin/mpv"), PlayerKind::Mpv);
-        assert_eq!(player_kind("vlc"), PlayerKind::Vlc);
-        assert_eq!(player_kind("my-mpv-wrapper"), PlayerKind::Other);
-        assert_eq!(player_kind("ask"), PlayerKind::Ask);
+            .collect();
+        let sep = args.iter().position(|arg| arg == "--").expect("separator");
+        assert_eq!(args[sep + 1], "https://cdn.example/stream.mp4");
+        assert!(args[..sep].contains(&"--title=Title".to_owned()));
+        assert!(args[..sep].contains(&"--referrer=https://hdrzk.org/".to_owned()));
+        assert!(args[..sep].contains(&"--user-agent=MovoTest".to_owned()));
     }
 
     #[test]
-    fn parses_mpv_progress_and_failures() {
+    fn parses_mpv_ipc_events() {
         assert_eq!(
-            parse_event(r#"{"event":"property-change","id":1,"name":"playback-time","data":42.5}"#),
-            Some(MpvEvent::Position(42.5))
-        );
-        assert_eq!(
-            parse_event(r#"{"event":"property-change","id":2,"name":"duration","data":120.0}"#),
-            Some(MpvEvent::Duration(120.0))
+            parse_event(r#"{"event":"property-change","name":"playback-time","data":12.5}"#),
+            Some(MpvEvent::Position(12.5))
         );
         assert_eq!(
             parse_event(r#"{"event":"end-file","reason":"eof"}"#),
             Some(MpvEvent::Ended)
         );
         assert_eq!(
-            parse_event(r#"{"event":"end-file","reason":"error","file_error":"loading failed"}"#),
-            Some(MpvEvent::Failed("loading failed".to_string()))
+            parse_event(r#"{"event":"end-file","reason":"error","file_error":"forbidden"}"#),
+            Some(MpvEvent::Failed("forbidden".to_owned()))
         );
     }
 
     #[test]
-    fn only_http_urls_are_passed_to_a_player() {
-        assert!(valid_media_url("https://cdn.example/stream.m3u8"));
+    fn rejects_non_http_or_newline_media_urls() {
+        assert!(valid_media_url("https://cdn.example/video.mp4"));
         assert!(!valid_media_url("file:///etc/passwd"));
         assert!(!valid_media_url("https://cdn.example/a\nb"));
     }

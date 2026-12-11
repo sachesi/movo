@@ -45,14 +45,31 @@ impl ImageCache {
         }
     }
 
+    /// Path to an already-cached poster file on disk, if present.
+    pub fn cached_path(url: &str) -> Option<PathBuf> {
+        let path = Self::key_path(url);
+        path.is_file().then_some(path)
+    }
+
     /// Writes beside the final name and renames, so a reader never sees half
     /// a poster.
     pub fn put(url: &str, bytes: &[u8]) {
+        let _ = Self::put_path(url, bytes);
+    }
+
+    /// Writes `bytes` atomically and returns the cached file path on success.
+    pub fn put_path(url: &str, bytes: &[u8]) -> Option<PathBuf> {
         let path = Self::key_path(url);
-        let temporary = path.with_extension(format!("tmp-{}", std::process::id()));
-        if fs::write(&temporary, bytes).is_err() || fs::rename(&temporary, path).is_err() {
+        let temporary = path.with_extension(format!(
+            "tmp-{}-{}",
+            std::process::id(),
+            super::SAVE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        if fs::write(&temporary, bytes).is_err() || fs::rename(&temporary, &path).is_err() {
             let _ = fs::remove_file(&temporary);
+            return None;
         }
+        Some(path)
     }
 
     /// Removes the oldest posters until the cache fits its limit. Nothing else

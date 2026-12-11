@@ -1,226 +1,112 @@
-use crate::api::{guarded, Guarded};
 use crate::i18n::tr;
-use crate::state::AppState;
-use crate::ui::paged_grid::PagedGrid;
-use movo_core::client::models::{CatalogCategory, MediaItem};
-use relm4::gtk::{self, prelude::*};
-use relm4::{Component, ComponentParts, ComponentSender};
-use std::rc::Rc;
+use crate::message::{CountryPickerTarget, Message};
+use crate::posters::PosterStore;
+use crate::ui::cards::poster_grid;
+use crate::ui::states::{error_view, loading_view};
+use crate::ui::{PAGE_MARGIN, catalog_category_label, catalog_sort_label, country_label_for_code};
+use crate::views::PagedItems;
+use meridian_toolkit::prelude::*;
+use movo_core::client::models::CatalogCategory;
 
-pub struct CatalogView {
-    state: Rc<AppState>,
-    category: CatalogCategory,
-    filter: &'static str,
-    grid: PagedGrid,
-}
+const CATEGORIES: [CatalogCategory; 5] = [
+    CatalogCategory::All,
+    CatalogCategory::Films,
+    CatalogCategory::Series,
+    CatalogCategory::Cartoons,
+    CatalogCategory::Animation,
+];
 
-#[derive(Debug)]
-pub enum CatalogMsg {
-    SelectCategory(u32),
-    SelectFilter(u32),
-    Reload,
-    LoadNextPage,
-    Open(MediaItem),
-}
+const SORTS: [&str; 4] = ["popular", "watching", "new", "last"];
 
 #[derive(Debug)]
-pub enum CatalogOutput {
-    Open(MediaItem),
-    AccountInvalidated,
-    /// A page beyond the first failed; the loaded items stay on screen.
-    Warning(String),
+pub struct CatalogState {
+    pub category: CatalogCategory,
+    pub sort: &'static str,
+    pub country: Option<String>,
+    pub paged: PagedItems,
 }
 
-#[derive(Debug)]
-pub struct PageLoaded {
-    page: usize,
-    loaded: Guarded<Vec<MediaItem>>,
-}
-
-#[relm4::component(pub)]
-impl Component for CatalogView {
-    type Init = Rc<AppState>;
-    type Input = CatalogMsg;
-    type Output = CatalogOutput;
-    type CommandOutput = PageLoaded;
-
-    view! {
-        gtk::Box {
-            set_orientation: gtk::Orientation::Vertical,
-            set_spacing: 12,
-            set_margin_start: 16,
-            set_margin_end: 16,
-            set_margin_top: 12,
-            set_margin_bottom: 12,
-
-            gtk::Box {
-                set_orientation: gtk::Orientation::Horizontal,
-                set_spacing: 12,
-                set_homogeneous: true,
-                set_halign: gtk::Align::Center,
-
-                #[local_ref]
-                category_dropdown -> gtk::DropDown {
-                    set_hexpand: true,
-                    set_tooltip_text: Some(tr("Category")),
-                    connect_selected_notify[sender] => move |dropdown| {
-                        sender.input(CatalogMsg::SelectCategory(dropdown.selected()));
-                    },
-                },
-
-                #[local_ref]
-                filter_dropdown -> gtk::DropDown {
-                    set_hexpand: true,
-                    set_tooltip_text: Some(tr("Sort")),
-                    connect_selected_notify[sender] => move |dropdown| {
-                        sender.input(CatalogMsg::SelectFilter(dropdown.selected()));
-                    },
-                },
-            },
-
-            #[local_ref]
-            content -> gtk::Stack {},
-        }
-    }
-
-    fn init(
-        state: Self::Init,
-        root: Self::Root,
-        sender: ComponentSender<Self>,
-    ) -> ComponentParts<Self> {
-        let category_dropdown = gtk::DropDown::from_strings(&[
-            tr("All"),
-            tr("Movies"),
-            tr("Series"),
-            tr("Cartoons"),
-            tr("Anime"),
-        ]);
-        let filter_dropdown = gtk::DropDown::from_strings(&[
-            tr("Popular"),
-            tr("Watching Now"),
-            tr("New Releases"),
-            tr("Recently Added"),
-        ]);
-
-        let open_sender = sender.clone();
-        let scroll_sender = sender.clone();
-        let grid = PagedGrid::new(
-            tr("Loading Catalog"),
-            "folder-videos-symbolic",
-            tr("The Catalog Is Empty"),
-            tr("The Catalog Did Not Load"),
-            move |item| open_sender.input(CatalogMsg::Open(item)),
-            move || scroll_sender.input(CatalogMsg::LoadNextPage),
-        );
-
-        grid.content.on_retry({
-            let sender = sender.clone();
-            move || sender.input(CatalogMsg::Reload)
-        });
-
-        let model = CatalogView {
-            state,
+impl Default for CatalogState {
+    fn default() -> Self {
+        Self {
             category: CatalogCategory::All,
-            filter: "popular",
-            grid,
-        };
-
-        let content = model.grid.widget().clone();
-        let widgets = view_output!();
-        sender.input(CatalogMsg::Reload);
-        ComponentParts { model, widgets }
-    }
-
-    fn update(&mut self, message: Self::Input, sender: ComponentSender<Self>, _root: &Self::Root) {
-        match message {
-            CatalogMsg::SelectCategory(index) => {
-                self.category = category_at(index);
-                sender.input(CatalogMsg::Reload);
-            }
-            CatalogMsg::SelectFilter(index) => {
-                self.filter = filter_at(index);
-                sender.input(CatalogMsg::Reload);
-            }
-            CatalogMsg::Reload => {
-                let page = self.grid.begin_reload();
-                self.request_page(page, &sender);
-            }
-            CatalogMsg::LoadNextPage => {
-                if let Some(page) = self.grid.begin_next_page() {
-                    self.request_page(page, &sender);
-                }
-            }
-            CatalogMsg::Open(item) => {
-                let _ = sender.output(CatalogOutput::Open(item));
-            }
-        }
-    }
-
-    fn update_cmd(
-        &mut self,
-        message: Self::CommandOutput,
-        sender: ComponentSender<Self>,
-        _root: &Self::Root,
-    ) {
-        let PageLoaded { page, loaded } = message;
-
-        if !self.state.accepts(&loaded.account) {
-            let _ = sender.output(CatalogOutput::AccountInvalidated);
-            return;
-        }
-
-        if let Some(message) = self.grid.apply(page, loaded.result) {
-            let _ = sender.output(CatalogOutput::Warning(message));
+            sort: "popular",
+            country: None,
+            paged: PagedItems::default(),
         }
     }
 }
 
-impl CatalogView {
-    fn request_page(&mut self, page: usize, sender: &ComponentSender<Self>) {
-        let client = self.state.client.clone();
-        let category = self.category;
-        let filter = self.filter;
-        sender.oneshot_command(async move {
-            let loaded = guarded(client, move |client| async move {
-                client.fetch_catalog(category, Some(filter), page).await
-            })
-            .await;
-            PageLoaded { page, loaded }
-        });
-    }
+pub fn page(state: &CatalogState, posters: &PosterStore) -> Page<Message> {
+    let title = tr!("nav-catalog");
+    let refresh =
+        icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
+    let bar = filter_bar(state);
+
+    let content: View<Message> = if state.paged.loading && state.paged.items.is_empty() {
+        loading_view(tr!("catalog-loading"))
+    } else if let Some(error) = &state.paged.error {
+        error_view(tr!("catalog-failed"), error, Message::RefreshActive)
+    } else if state.paged.items.is_empty() && state.paged.loaded_once {
+        empty_state("folder-videos-symbolic", tr!("catalog-empty")).into()
+    } else {
+        poster_grid(
+            &state.paged.items,
+            posters,
+            state.paged.loading_more,
+            Message::OpenMedia,
+            Message::CatalogScroll,
+        )
+    };
+
+    Page::new(content).title(title).pinned(bar).action(refresh)
 }
 
-fn category_at(index: u32) -> CatalogCategory {
-    match index {
-        1 => CatalogCategory::Films,
-        2 => CatalogCategory::Series,
-        3 => CatalogCategory::Cartoons,
-        4 => CatalogCategory::Animation,
-        _ => CatalogCategory::All,
-    }
-}
+fn filter_bar(state: &CatalogState) -> View<Message> {
+    let category_names: Vec<String> = CATEGORIES.into_iter().map(catalog_category_label).collect();
+    let category_idx = CATEGORIES
+        .iter()
+        .position(|candidate| *candidate == state.category)
+        .unwrap_or(0);
+    let category_drop = dropdown(category_names, category_idx, |index| {
+        Message::CatalogCategory(
+            CATEGORIES
+                .get(index)
+                .copied()
+                .unwrap_or(CatalogCategory::All),
+        )
+    })
+    .accessible_name(tr!("catalog-category"));
 
-fn filter_at(index: u32) -> &'static str {
-    match index {
-        1 => "watching",
-        2 => "new",
-        3 => "last",
-        _ => "popular",
-    }
-}
+    let sort_names: Vec<String> = SORTS.into_iter().map(catalog_sort_label).collect();
+    let sort_idx = SORTS
+        .iter()
+        .position(|candidate| *candidate == state.sort)
+        .unwrap_or(0);
+    let sort_drop = dropdown(sort_names, sort_idx, |index| {
+        Message::CatalogSort(SORTS.get(index).copied().unwrap_or("popular"))
+    })
+    .accessible_name(tr!("catalog-sort"));
 
-#[cfg(test)]
-mod tests {
-    use super::{category_at, filter_at};
-    use movo_core::client::models::CatalogCategory;
+    let country_text = match &state.country {
+        Some(code) => format!(
+            "{}: {}",
+            tr!("catalog-country"),
+            country_label_for_code(code)
+        ),
+        None => tr!("catalog-all-countries"),
+    };
+    let country_btn = button(country_text)
+        .when(state.country.is_some(), Button::suggested)
+        .on_press(Message::OpenCountryPicker(CountryPickerTarget::Catalog));
+    let clear_country = state.country.as_ref().map(|_| {
+        icon_button("edit-clear-symbolic", tr!("search-clear"))
+            .flat()
+            .on_press(Message::CatalogCountry(None))
+    });
 
-    #[test]
-    fn dropdown_indexes_map_to_provider_values() {
-        assert_eq!(category_at(0), CatalogCategory::All);
-        assert_eq!(category_at(4), CatalogCategory::Animation);
-        assert_eq!(category_at(99), CatalogCategory::All);
-        assert_eq!(filter_at(0), "popular");
-        assert_eq!(filter_at(3), "last");
-        assert_eq!(filter_at(99), "popular");
-    }
+    wrap_box![category_drop, sort_drop, country_btn, ..clear_country]
+        .spacing(8.0)
+        .margin(Insets::xy(PAGE_MARGIN, 8.0))
+        .into()
 }

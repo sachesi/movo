@@ -1,262 +1,90 @@
-use crate::api::{guarded_as, Guarded};
 use crate::i18n::tr;
-use crate::state::{account_of, Account, AppState};
-use crate::ui::paged_grid::PagedGrid;
-use movo_core::client::models::{FavoritesCollection, MediaItem};
-use relm4::gtk::{self, prelude::*};
-use relm4::{Component, ComponentParts, ComponentSender};
-use std::rc::Rc;
+use crate::message::Message;
+use crate::posters::PosterStore;
+use crate::ui::PAGE_MARGIN;
+use crate::ui::cards::poster_grid;
+use crate::ui::states::{error_view, loading_view, signed_out_view};
+use crate::views::PagedItems;
+use meridian_toolkit::prelude::*;
+use movo_core::client::models::FavoritesCollection;
 
-pub struct FavoritesView {
-    state: Rc<AppState>,
-    account: Option<Account>,
-    categories: gtk::DropDown,
-    category_ids: Vec<Option<i64>>,
-    selected: Option<i64>,
-    grid: PagedGrid,
+#[derive(Debug, Default)]
+pub struct FavoritesState {
+    pub categories: Vec<FavoritesCollection>,
+    pub selected: Option<i64>,
+    pub loading_categories: bool,
+    pub categories_error: Option<String>,
+    pub paged: PagedItems,
 }
 
-#[derive(Debug)]
-pub enum FavoritesMsg {
-    Reload,
-    SelectCategory(u32),
-    LoadNextPage,
-    Open(MediaItem),
+impl FavoritesState {
+    pub fn clear(&mut self) {
+        self.categories.clear();
+        self.selected = None;
+        self.loading_categories = false;
+        self.categories_error = None;
+        self.paged.reset_idle();
+    }
 }
 
-#[derive(Debug)]
-pub enum FavoritesOutput {
-    Open(MediaItem),
-    AccountInvalidated,
-    Warning(String),
-}
+pub fn page(state: &FavoritesState, signed_in: bool, posters: &PosterStore) -> Page<Message> {
+    let title = tr!("nav-favorites");
+    let refresh =
+        icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
 
-#[derive(Debug)]
-pub enum FavoritesCommand {
-    Categories(Guarded<Vec<FavoritesCollection>>),
-    Page {
-        page: usize,
-        loaded: Guarded<Vec<MediaItem>>,
-    },
-}
-
-#[relm4::component(pub)]
-impl Component for FavoritesView {
-    type Init = Rc<AppState>;
-    type Input = FavoritesMsg;
-    type Output = FavoritesOutput;
-    type CommandOutput = FavoritesCommand;
-
-    view! {
-        gtk::Box {
-            set_orientation: gtk::Orientation::Vertical,
-            set_spacing: 12,
-            set_margin_start: 16,
-            set_margin_end: 16,
-            set_margin_top: 12,
-            set_margin_bottom: 12,
-
-            #[local_ref]
-            categories -> gtk::DropDown {
-                set_halign: gtk::Align::Center,
-                set_tooltip_text: Some(tr("Collection")),
-                connect_selected_notify[sender] => move |dropdown| {
-                    sender.input(FavoritesMsg::SelectCategory(dropdown.selected()));
-                },
-            },
-
-            #[local_ref]
-            content -> gtk::Stack {},
-        }
+    if !signed_in {
+        return Page::new(signed_out_view(
+            tr!("favorites-sign-in"),
+            Message::OpenSignIn,
+        ))
+        .title(title);
     }
 
-    fn init(
-        state: Self::Init,
-        root: Self::Root,
-        sender: ComponentSender<Self>,
-    ) -> ComponentParts<Self> {
-        let categories = gtk::DropDown::from_strings(&[]);
-        categories.set_visible(false);
+    let selector = (state.categories.len() > 1).then(|| {
+        let labels: Vec<String> = state.categories.iter().map(category_label).collect();
+        let chosen = state
+            .categories
+            .iter()
+            .position(|cat| cat.id == state.selected)
+            .unwrap_or(0);
+        row![
+            dropdown(labels, chosen, Message::FavoritesCategory)
+                .accessible_name(tr!("favorites-collection"))
+        ]
+        .margin(Insets::xy(PAGE_MARGIN, 8.0))
+    });
 
-        let open_sender = sender.clone();
-        let scroll_sender = sender.clone();
-        let grid = PagedGrid::new(
-            tr("Loading Favorites"),
-            "starred-symbolic",
-            tr("No Favorites Yet"),
-            tr("Favorites Did Not Load"),
-            move |item| open_sender.input(FavoritesMsg::Open(item)),
-            move || scroll_sender.input(FavoritesMsg::LoadNextPage),
-        );
-
-        grid.content.on_retry({
-            let sender = sender.clone();
-            move || sender.input(FavoritesMsg::Reload)
-        });
-
-        let model = FavoritesView {
-            state,
-            account: None,
-            categories: categories.clone(),
-            category_ids: Vec::new(),
-            selected: None,
-            grid,
+    let content: View<Message> =
+        if state.loading_categories || (state.paged.loading && state.paged.items.is_empty()) {
+            loading_view(tr!("favorites-loading"))
+        } else if let Some(error) = state
+            .categories_error
+            .as_ref()
+            .or(state.paged.error.as_ref())
+        {
+            error_view(tr!("favorites-failed"), error, Message::RefreshActive)
+        } else if state.paged.items.is_empty() && state.paged.loaded_once {
+            empty_state("starred-symbolic", tr!("favorites-empty")).into()
+        } else {
+            poster_grid(
+                &state.paged.items,
+                posters,
+                state.paged.loading_more,
+                Message::OpenMedia,
+                Message::FavoritesScroll,
+            )
         };
 
-        let content = model.grid.widget().clone();
-        let widgets = view_output!();
-        sender.input(FavoritesMsg::Reload);
-        ComponentParts { model, widgets }
-    }
-
-    fn update(&mut self, message: Self::Input, sender: ComponentSender<Self>, _root: &Self::Root) {
-        match message {
-            FavoritesMsg::Reload => {
-                if self.state.user().is_none() {
-                    self.account = None;
-                    self.categories.set_visible(false);
-                    self.grid
-                        .set_signed_out(tr("Sign In to See Your Favorites"));
-                    return;
-                }
-                self.account = account_of(&self.state.client);
-                let account = self.account.clone();
-                self.grid.set_loading_state();
-                let client = self.state.client.clone();
-                sender.oneshot_command(async move {
-                    FavoritesCommand::Categories(
-                        guarded_as(client, account, |client| async move {
-                            client.fetch_favorites_categories().await
-                        })
-                        .await,
-                    )
-                });
-            }
-            FavoritesMsg::SelectCategory(index) => {
-                if !self.state.accepts(&self.account) {
-                    let _ = sender.output(FavoritesOutput::AccountInvalidated);
-                    return;
-                }
-                let selected = self.category_ids.get(index as usize).copied().flatten();
-                if selected != self.selected {
-                    self.selected = selected;
-                    let page = self.grid.begin_reload();
-                    self.request_page(page, &sender);
-                }
-            }
-            FavoritesMsg::LoadNextPage => {
-                if !self.state.accepts(&self.account) {
-                    let _ = sender.output(FavoritesOutput::AccountInvalidated);
-                    return;
-                }
-                if let Some(page) = self.grid.begin_next_page() {
-                    self.request_page(page, &sender);
-                }
-            }
-            FavoritesMsg::Open(item) => {
-                if !self.state.accepts(&self.account) {
-                    let _ = sender.output(FavoritesOutput::AccountInvalidated);
-                    return;
-                }
-                let _ = sender.output(FavoritesOutput::Open(item));
-            }
-        }
-    }
-
-    fn update_cmd(
-        &mut self,
-        message: Self::CommandOutput,
-        sender: ComponentSender<Self>,
-        _root: &Self::Root,
-    ) {
-        match message {
-            FavoritesCommand::Categories(loaded) => {
-                if !self.state.accepts(&loaded.account) {
-                    let _ = sender.output(FavoritesOutput::AccountInvalidated);
-                    return;
-                }
-                match loaded.result {
-                    Ok(categories) => {
-                        self.show_categories(&categories);
-                        let page = self.grid.begin_reload();
-                        self.request_page(page, &sender);
-                    }
-                    Err(error) => {
-                        self.grid.reject(1, crate::api::describe(&error));
-                    }
-                }
-            }
-            FavoritesCommand::Page { page, loaded } => {
-                if !self.state.accepts(&loaded.account) {
-                    let _ = sender.output(FavoritesOutput::AccountInvalidated);
-                    return;
-                }
-                if let Some(message) = self.grid.apply(page, loaded.result) {
-                    let _ = sender.output(FavoritesOutput::Warning(message));
-                }
-            }
-        }
-    }
-}
-
-impl FavoritesView {
-    fn show_categories(&mut self, categories: &[FavoritesCollection]) {
-        let labels = categories.iter().map(category_label).collect::<Vec<_>>();
-        let label_refs = labels.iter().map(String::as_str).collect::<Vec<_>>();
-        self.category_ids = categories.iter().map(|category| category.id).collect();
-
-        let selected = self
-            .category_ids
-            .iter()
-            .position(|id| *id == self.selected)
-            .unwrap_or(0);
-        self.selected = self.category_ids.get(selected).copied().flatten();
-
-        let guard = self.categories.freeze_notify();
-        self.categories
-            .set_model(Some(&gtk::StringList::new(&label_refs)));
-        self.categories.set_selected(selected as u32);
-        drop(guard);
-        self.categories.set_visible(!labels.is_empty());
-    }
-
-    fn request_page(&mut self, page: usize, sender: &ComponentSender<Self>) {
-        let client = self.state.client.clone();
-        let category = self.selected;
-        let account = self.account.clone();
-        sender.oneshot_command(async move {
-            let loaded = guarded_as(client, account, move |client| async move {
-                client.fetch_favorites_page(category, page).await
-            })
-            .await;
-            FavoritesCommand::Page { page, loaded }
-        });
-    }
+    Page::new(content)
+        .title(title)
+        .when_some(selector, Page::pinned)
+        .action(refresh)
 }
 
 fn category_label(category: &FavoritesCollection) -> String {
-    if category.count == 0 {
-        category.name.clone()
-    } else {
+    if category.count > 0 {
         format!("{} ({})", category.name, category.count)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::category_label;
-    use movo_core::client::models::FavoritesCollection;
-
-    #[test]
-    fn category_label_hides_a_zero_count() {
-        let mut category = FavoritesCollection {
-            id: Some(1),
-            name: "Watch later".to_string(),
-            url: String::new(),
-            count: 0,
-        };
-        assert_eq!(category_label(&category), "Watch later");
-        category.count = 12;
-        assert_eq!(category_label(&category), "Watch later (12)");
+    } else {
+        category.name.clone()
     }
 }

@@ -1,0 +1,204 @@
+use meridian_toolkit::prelude::*;
+use meridian_toolkit::testing::AppDriver;
+use movo::app::MovoApp;
+use movo::message::Message;
+use movo_core::client::RezkaClient;
+use movo_core::storage::settings::AppSettings;
+use movo_fake_provider::{FakeProvider, Fault, FaultKind};
+use std::sync::Arc;
+
+fn driver_against(provider: &FakeProvider) -> AppDriver<MovoApp> {
+    let url = provider.base_url();
+    AppDriver::with_size(1160.0, 760.0, move |sender| {
+        let client = Arc::new(RezkaClient::against(&url));
+        MovoApp::with_client(sender, client, AppSettings::default(), false)
+    })
+}
+
+#[test]
+fn message_size_stays_compact() {
+    let size = std::mem::size_of::<Message>();
+    assert!(
+        size <= 64,
+        "Message grew to {size} bytes; keep large variants boxed/Arc'd"
+    );
+}
+
+#[test]
+fn wide_and_narrow_sidebar_navigation_and_home_cache() {
+    let provider = FakeProvider::start().expect("fake provider");
+    let mut app = driver_against(&provider);
+
+    app.run_until("Home rails", |d| d.shows("Hot Now"));
+    assert!(app.shows("Тихий поезд 1"));
+
+    app.press("Catalog");
+    app.run_until("Catalog grid", |d| d.shows("Забытый сад 4"));
+
+    app.press("Collections");
+    app.run_until("Collections grid", |d| d.shows("Подборка 2"));
+
+    let announce_before = provider.requests_to("/announce").len();
+    app.resize(420.0, 680.0);
+    app.press("Show Sidebar");
+    app.press("Home");
+    assert!(app.shows("Hot Now"));
+    assert_eq!(
+        provider.requests_to("/announce").len(),
+        announce_before,
+        "returning to Home should reuse loaded sections"
+    );
+
+    // Library areas show signed-out prompts cleanly.
+    app.press("Show Sidebar");
+    app.press("Favorites");
+    assert!(app.shows("Sign In to See Your Favorites"));
+
+    app.press("Show Sidebar");
+    app.press("History");
+    assert!(app.shows("Sign In to See Your History"));
+
+    app.press("Show Sidebar");
+    app.press("Notifications");
+    assert!(app.shows("Sign In to See Notifications"));
+}
+
+#[test]
+fn details_comments_actor_and_back_navigation() {
+    let provider = FakeProvider::start().expect("fake provider");
+    let mut app = driver_against(&provider);
+
+    app.run_until("Home rails", |d| d.shows("Hot Now"));
+    let card_name = app
+        .texts()
+        .into_iter()
+        .find(|text| text.starts_with("Тихий поезд 1"))
+        .expect("first poster visible");
+    assert!(card_name.contains("Тихий поезд 1"));
+
+    // Open the first series title from Home.
+    app.press_nth(&card_name, 0);
+    app.run_until("Details loaded", |d| {
+        d.texts()
+            .iter()
+            .any(|text| text.contains("Описание тайтла номер 1"))
+    });
+    assert!(app.shows("Серия 1"));
+
+    let meta_lines: Vec<String> = app
+        .texts()
+        .into_iter()
+        .filter(|text| text.contains("IMDb"))
+        .collect();
+    assert_eq!(meta_lines.len(), 1, "expected one metadata line with IMDb");
+    assert_eq!(
+        meta_lines[0].matches("IMDb").count(),
+        1,
+        "IMDb listed twice: {}",
+        meta_lines[0]
+    );
+    assert!(
+        meta_lines[0].starts_with("TV Series · "),
+        "media type not localized: {}",
+        meta_lines[0]
+    );
+
+    app.press("Comments");
+    app.run_until("Comments loaded", |d| d.shows("Зритель 3"));
+    app.shortcut("Escape");
+    assert!(!app.shows("Зритель 3"));
+
+    app.press("Иван Актёр");
+    app.run_until("Actor profile", |d| d.shows("Filmography"));
+    app.shortcut("<Alt>Left");
+    assert!(
+        app.texts()
+            .iter()
+            .any(|text| text.contains("Описание тайтла номер 1"))
+    );
+
+    app.shortcut("<Alt>Left");
+    assert!(app.shows("Hot Now"));
+}
+
+#[test]
+fn search_markup_stays_literal_and_recovers_from_provider_503() {
+    let provider = FakeProvider::start().expect("fake provider");
+    let mut app = driver_against(&provider);
+    app.run_until("Home rails", |d| d.shows("Hot Now"));
+
+    app.press("Search");
+    assert!(app.shows("Search for Something"));
+
+    app.send(Message::SearchPickQuery("разметка".to_owned()));
+    app.run_until("Markup title", |d| {
+        d.texts().iter().any(|text| text.contains("<b>Жирный</b>"))
+    });
+
+    provider.inject(Fault::always("/", FaultKind::Status(503)));
+    app.send(Message::SearchPickQuery("тихий".to_owned()));
+    app.run_until("Provider error", |d| {
+        d.texts()
+            .iter()
+            .any(|text| text.contains("The provider is not answering properly"))
+    });
+    assert!(
+        !app.texts().iter().any(|text| text.contains("503")),
+        "transport status codes must stay off screen"
+    );
+
+    provider.clear_faults();
+    app.press("Try Again");
+    app.run_until("Recovered search", |d| d.shows("Тихий поезд 1"));
+}
+
+#[test]
+fn settings_dialog_and_country_picker_flows() {
+    let provider = FakeProvider::start().expect("fake provider");
+    let mut app = driver_against(&provider);
+    app.run_until("Home rails", |d| d.shows("Hot Now"));
+
+    app.shortcut("<Control>comma");
+    assert!(app.shows("HDRezka Account"));
+    assert!(app.shows("Not signed in"));
+
+    app.press("Playback");
+    assert!(app.shows("Default Quality"));
+    assert!(app.shows("Auto-Next Episode"));
+
+    app.press("Listings");
+    assert!(app.shows("Hidden Countries"));
+    app.press("Hidden Countries");
+    assert!(app.shows("Japan"));
+
+    // Escape closes the subpage back to Settings tabs, then closes Settings.
+    app.shortcut("Escape");
+    assert!(app.shows("Clear Image Cache"));
+    app.shortcut("Escape");
+    assert!(!app.shows("Clear Image Cache"));
+
+    // Catalog country picker opens and selects Japan.
+    app.press("Catalog");
+    app.run_until("Catalog grid", |d| d.shows("Забытый сад 4"));
+    app.press("All Countries");
+    assert!(app.shows("Japan"));
+    app.press("Japan");
+    assert!(app.shows("Country: Japan"));
+}
+
+#[test]
+fn window_close_hides_to_tray_and_quit_exits() {
+    let provider = FakeProvider::start().expect("fake provider");
+    let mut app = driver_against(&provider);
+    app.run_until("Home rails", |d| d.shows("Hot Now"));
+
+    assert!(app.with(|state| state.shows()));
+    app.send(Message::WindowCloseRequested);
+    assert!(!app.with(|state| state.shows()));
+
+    app.send(Message::WindowShow(None));
+    assert!(app.with(|state| state.shows()));
+
+    app.send(Message::Quit);
+    assert!(app.quit_requested());
+}

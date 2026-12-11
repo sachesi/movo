@@ -1,683 +1,581 @@
-use crate::api::{guarded_as, Guarded};
-use crate::i18n::{tr, trf};
-use crate::state::{account_of, Account, AppState};
-use crate::ui::content::{ContentStack, ContentState};
-use crate::ui::image::ImageToken;
-use crate::ui::poster_grid::{poster_row, PosterItem, PosterRow};
+use crate::i18n::tr;
+use crate::message::Message;
+use crate::posters::PosterStore;
+use crate::ui::cards::{poster_box, poster_rail};
+use crate::ui::states::{error_view, loading_view};
+use crate::ui::{CONTENT_MAX_WIDTH, PAGE_MARGIN};
+use crate::views::LoadState;
+use crate::views::details_logic::{
+    continue_point, link_media, metadata_line, season_title, translator_label,
+};
+use meridian_toolkit::{paint, prelude::*, style::DIM};
 use movo_core::client::models::{
-    FavoritesCollection, MediaDetails, MediaItem, MediaType, Season, Translator,
+    FavoritesCollection, LinkedItem, MediaDetails, MediaType, Person, Season, Translator,
 };
-use movo_core::storage::history::{WatchHistory, WatchHistoryEntry};
-use relm4::adw;
-use relm4::adw::prelude::*;
-use relm4::gtk::{
-    self,
-    prelude::{BoxExt, WidgetExt},
-};
-use std::cell::Cell;
-use std::rc::Rc;
-
-mod episodes;
-mod format;
-mod sections;
-mod sort;
-
-use format::link_media;
-use sort::sort_by_voice_rating;
-
-const POSTER_WIDTH: i32 = 165;
-const POSTER_HEIGHT: i32 = 248;
-
-pub struct DetailsView {
-    state: Rc<AppState>,
-    url: String,
-    account: Option<Account>,
-    details: Option<MediaDetails>,
-    favorite_categories: Vec<FavoritesCollection>,
-    translator: Option<Translator>,
-    season: Option<i64>,
-    /// What this account played last of this title, if anything.
-    resume: Option<WatchHistoryEntry>,
-    /// Where the account's history says this series stopped, for a player
-    /// that reports no progress of its own.
-    account_point: Option<(i64, i64)>,
-    /// The saved season has not been applied yet: the voice-over it was
-    /// watched in may still be loading its episodes.
-    resume_pending: bool,
-    content: ContentStack,
-    body: gtk::Box,
-    /// Rails keep their models alive for as long as they are shown.
-    rails: Vec<PosterRow>,
-    poster_token: ImageToken,
-    episodes: gtk::ListBox,
-    seasons: adw::ComboRow,
-    play_series: gtk::Button,
-    /// The episode `play_series` starts, once the seasons have loaded.
-    series_target: Option<(i64, i64)>,
-}
+use movo_core::storage::history::WatchHistoryEntry;
+use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Debug)]
-pub enum DetailsMsg {
-    Reload,
-    SelectTranslator(usize),
-    SelectSeason(usize),
-    Play(Option<i64>, Option<i64>),
-    PlaySeries,
-    ToggleFavorite(i64),
-    ToggleScheduleWatched(String),
-    ShowTrailer,
-    ShowRating,
-    ShowComments,
-    ShowActor(String),
-    Open(MediaItem),
-    OpenPath(String, String),
-    Notify(String),
+pub struct DetailsState {
+    pub id: u64,
+    pub title_hint: String,
+    pub url: String,
+    pub data: LoadState<DetailsLoaded>,
+    pub selected_translator: usize,
+    pub selected_season: usize,
+    pub loading_episodes: bool,
 }
 
-#[derive(Debug)]
-pub enum DetailsOutput {
-    /// Start playback: details, voice-over, season and episode.
-    Play(Box<MediaDetails>, i64, Option<i64>, Option<i64>),
-    Open(MediaItem),
-    OpenPath(String, String),
-    AccountInvalidated,
-    Notify(String),
+#[derive(Debug, Clone)]
+pub struct DetailsLoaded {
+    pub details: MediaDetails,
+    pub favorite_categories: Vec<FavoritesCollection>,
+    pub resume: Option<WatchHistoryEntry>,
+    pub account_point: Option<(i64, i64)>,
 }
 
-/// A title with the account's favorites groups, its last local playback, and
-/// failing that the season and episode the account's history stopped at.
-type LoadedDetails = (
-    MediaDetails,
-    Vec<FavoritesCollection>,
-    Option<WatchHistoryEntry>,
-    Option<(i64, i64)>,
-);
-
-#[derive(Debug)]
-pub enum DetailsCommand {
-    Loaded(Box<Guarded<LoadedDetails>>),
-    Episodes {
-        translator_id: i64,
-        loaded: Guarded<Vec<Season>>,
-    },
-    Trailer(Guarded<Option<String>>),
-    /// A mutation that only needs a success or failure report.
-    Changed(Guarded<()>, &'static str),
-}
-
-#[relm4::component(pub)]
-impl relm4::Component for DetailsView {
-    type Init = (Rc<AppState>, String);
-    type Input = DetailsMsg;
-    type Output = DetailsOutput;
-    type CommandOutput = DetailsCommand;
-
-    view! {
-        gtk::Box {
-            set_orientation: gtk::Orientation::Vertical,
-
-            #[local_ref]
-            content -> gtk::Stack {},
-        }
-    }
-
-    fn init(
-        (state, url): Self::Init,
-        root: Self::Root,
-        sender: relm4::ComponentSender<Self>,
-    ) -> relm4::ComponentParts<Self> {
-        let body = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(18)
-            .margin_start(18)
-            .margin_end(18)
-            .margin_top(18)
-            .margin_bottom(18)
-            .build();
-
-        let clamp = adw::Clamp::builder()
-            .maximum_size(800)
-            .tightening_threshold(500)
-            .child(&body)
-            .build();
-
-        let scrolled = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .vexpand(true)
-            .child(&clamp)
-            .build();
-
-        let content = ContentStack::new(&scrolled, tr("This Title Did Not Load"));
-
-        let episodes = crate::ui::activatable_list();
-
-        let play_series = gtk::Button::builder()
-            .label(tr("Watch"))
-            .css_classes(["suggested-action", "pill"])
-            .sensitive(false)
-            .build();
-        play_series.connect_clicked({
-            let sender = sender.clone();
-            move |_| sender.input(DetailsMsg::PlaySeries)
-        });
-
-        let model = DetailsView {
-            state,
+impl DetailsState {
+    pub fn new(id: u64, title_hint: String, url: String) -> Self {
+        Self {
+            id,
+            title_hint,
             url,
-            account: None,
-            details: None,
-            favorite_categories: Vec::new(),
-            translator: None,
-            season: None,
-            resume: None,
-            account_point: None,
-            resume_pending: false,
-            content,
-            body,
-            rails: Vec::new(),
-            poster_token: Rc::new(Cell::new(0)),
-            episodes,
-            seasons: adw::ComboRow::new(),
-            play_series,
-            series_target: None,
-        };
-
-        let content = model.content.widget.clone();
-        let widgets = view_output!();
-        sender.input(DetailsMsg::Reload);
-        relm4::ComponentParts { model, widgets }
-    }
-
-    fn update(
-        &mut self,
-        message: Self::Input,
-        sender: relm4::ComponentSender<Self>,
-        root: &Self::Root,
-    ) {
-        match message {
-            DetailsMsg::Reload => {
-                self.content.set(ContentState::Loading(tr("Loading")));
-                self.account = account_of(&self.state.client);
-
-                let client = self.state.client.clone();
-                let url = self.url.clone();
-                let user_id = self.state.user().map(|user| user.user_id);
-                let account = self.account.clone();
-                sender.oneshot_command(async move {
-                    DetailsCommand::Loaded(Box::new(
-                        guarded_as(client, account, move |client| async move {
-                            let details = client.fetch_details(&url).await?;
-                            let Some(user_id) = user_id else {
-                                return Ok((details, Vec::new(), None, None));
-                            };
-                            let categories = client
-                                .fetch_favorites_categories()
-                                .await
-                                .unwrap_or_default();
-                            let media_id = details.id;
-                            let resume = relm4::spawn_blocking(move || {
-                                WatchHistory::load(&user_id)
-                                    .map(|history| history.latest_for(media_id).cloned())
-                            })
-                            .await
-                            .map_err(|_| {
-                                tr("Loading local history stopped unexpectedly").to_string()
-                            })??;
-                            // Without a local position, the account's history
-                            // still names the episode a series stopped at.
-                            let is_series = details.media_type == MediaType::TVSeries
-                                || !details.seasons.is_empty();
-                            let account_point = if resume.is_none() && is_series {
-                                client
-                                    .fetch_history()
-                                    .await
-                                    .unwrap_or_default()
-                                    .iter()
-                                    .find(|row| row.media_id() == Some(media_id))
-                                    .and_then(|row| row.position())
-                            } else {
-                                None
-                            };
-                            Ok((details, categories, resume, account_point))
-                        })
-                        .await,
-                    ))
-                });
-            }
-            DetailsMsg::SelectTranslator(index) => {
-                let Some(details) = self.details.as_ref() else {
-                    return;
-                };
-                let Some(translator) = details.translators.get(index).cloned() else {
-                    return;
-                };
-                self.translator = Some(translator.clone());
-                if !details.seasons.is_empty() || details.media_type == MediaType::TVSeries {
-                    let client = self.state.client.clone();
-                    let post_id = details.id;
-                    let schedules = details.schedules.clone();
-                    let account = self.account.clone();
-                    sender.oneshot_command(async move {
-                        DetailsCommand::Episodes {
-                            translator_id: translator.id,
-                            loaded: guarded_as(client, account, move |client| async move {
-                                client
-                                    .fetch_episodes(post_id, translator.id, &schedules)
-                                    .await
-                            })
-                            .await,
-                        }
-                    });
-                }
-            }
-            DetailsMsg::SelectSeason(index) => {
-                let seasons = self
-                    .details
-                    .as_ref()
-                    .map(|details| details.seasons.clone())
-                    .unwrap_or_default();
-                self.season = seasons.get(index).map(|season| season.id);
-                self.show_episodes(&seasons, &sender);
-            }
-            DetailsMsg::Play(season, episode) => {
-                let (Some(details), Some(translator)) =
-                    (self.details.clone(), self.translator.clone())
-                else {
-                    return;
-                };
-                let _ = sender.output(DetailsOutput::Play(
-                    Box::new(details),
-                    translator.id,
-                    season,
-                    episode,
-                ));
-            }
-            DetailsMsg::PlaySeries => {
-                if let Some((season, episode)) = self.series_target {
-                    sender.input(DetailsMsg::Play(Some(season), Some(episode)));
-                }
-            }
-            DetailsMsg::ToggleFavorite(category_id) => {
-                let Some(details) = self.details.as_ref() else {
-                    return;
-                };
-                if !self.state.accepts(&self.account) {
-                    let _ = sender.output(DetailsOutput::AccountInvalidated);
-                    return;
-                }
-                if self.state.user().is_none() {
-                    let _ = sender.output(DetailsOutput::Notify(
-                        tr("Sign in to manage favorites").to_string(),
-                    ));
-                    return;
-                }
-                let favorite = !details.favorite_category_ids.contains(&category_id);
-                let client = self.state.client.clone();
-                let url = details.url.clone();
-                let post_id = details.id;
-                let account = self.account.clone();
-                sender.oneshot_command(async move {
-                    DetailsCommand::Changed(
-                        guarded_as(client, account, move |client| async move {
-                            client
-                                .set_favorite(&url, post_id, category_id, favorite)
-                                .await
-                        })
-                        .await,
-                        "favorite",
-                    )
-                });
-            }
-            DetailsMsg::ToggleScheduleWatched(id) => {
-                if !self.state.accepts(&self.account) {
-                    let _ = sender.output(DetailsOutput::AccountInvalidated);
-                    return;
-                }
-                let client = self.state.client.clone();
-                let account = self.account.clone();
-                sender.oneshot_command(async move {
-                    DetailsCommand::Changed(
-                        guarded_as(client, account, move |client| async move {
-                            client.toggle_schedule_watched(&id).await
-                        })
-                        .await,
-                        "schedule",
-                    )
-                });
-            }
-            DetailsMsg::ShowTrailer => {
-                let Some(details) = self.details.as_ref() else {
-                    return;
-                };
-                if !self.state.accepts(&self.account) {
-                    let _ = sender.output(DetailsOutput::AccountInvalidated);
-                    return;
-                }
-                let client = self.state.client.clone();
-                let post_id = details.id;
-                let account = self.account.clone();
-                sender.oneshot_command(async move {
-                    DetailsCommand::Trailer(
-                        guarded_as(client, account, move |client| async move {
-                            client.fetch_trailer(post_id).await
-                        })
-                        .await,
-                    )
-                });
-            }
-            DetailsMsg::ShowRating => {
-                let Some(details) = self.details.as_ref() else {
-                    return;
-                };
-                if self.state.user().is_none() {
-                    let _ = sender.output(DetailsOutput::Notify(
-                        tr("Sign in to rate this title").to_string(),
-                    ));
-                    return;
-                }
-                if !self.state.accepts(&self.account) {
-                    let _ = sender.output(DetailsOutput::AccountInvalidated);
-                    return;
-                }
-                let notify = sender.clone();
-                crate::dialogs::rating::present(
-                    root,
-                    self.state.clone(),
-                    details.id,
-                    self.account.clone(),
-                    move |result| {
-                        let message = match result {
-                            Ok(rating) => trf("Rated {} out of 10", &[&rating]),
-                            Err(error) => error,
-                        };
-                        notify.input(DetailsMsg::Notify(message));
-                    },
-                );
-            }
-            DetailsMsg::ShowComments => {
-                let Some(details) = self.details.as_ref() else {
-                    return;
-                };
-                if !self.state.accepts(&self.account) {
-                    let _ = sender.output(DetailsOutput::AccountInvalidated);
-                    return;
-                }
-                let notify = sender.clone();
-                crate::dialogs::comments::present(
-                    root,
-                    self.state.clone(),
-                    details.id,
-                    self.account.clone(),
-                    move |error| notify.input(DetailsMsg::Notify(error)),
-                );
-            }
-            DetailsMsg::ShowActor(url) => {
-                let open = sender.clone();
-                let notify = sender.clone();
-                crate::dialogs::actor::present(
-                    root,
-                    self.state.clone(),
-                    url,
-                    move |item| open.input(DetailsMsg::Open(item)),
-                    move |error| notify.input(DetailsMsg::Notify(error)),
-                );
-            }
-            DetailsMsg::Open(item) => {
-                let _ = sender.output(DetailsOutput::Open(item));
-            }
-            DetailsMsg::OpenPath(title, path) => {
-                let _ = sender.output(DetailsOutput::OpenPath(title, path));
-            }
-            DetailsMsg::Notify(message) => {
-                let _ = sender.output(DetailsOutput::Notify(message));
-            }
+            data: LoadState::Loading,
+            selected_translator: 0,
+            selected_season: 0,
+            loading_episodes: false,
         }
     }
 
-    fn update_cmd(
-        &mut self,
-        message: Self::CommandOutput,
-        sender: relm4::ComponentSender<Self>,
-        _root: &Self::Root,
-    ) {
-        match message {
-            DetailsCommand::Loaded(loaded) => {
-                // Narrower than `accepts`, which lets any signed-out result
-                // through as public: the page reloads under the account as soon
-                // as one appears, and the anonymous reply landing after that one
-                // would put the thinner, favorite-less version back on screen.
-                if loaded.account.is_none() && self.state.account().is_some() {
-                    return;
-                }
-                if !self.state.accepts(&loaded.account) {
-                    let _ = sender.output(DetailsOutput::AccountInvalidated);
-                    return;
-                }
-                self.account = loaded.account.clone();
-                match loaded.result {
-                    Ok((details, categories, resume, account_point)) => {
-                        self.favorite_categories = categories;
-                        self.render(details, resume, account_point, &sender);
-                    }
-                    Err(error) => self
-                        .content
-                        .set(ContentState::Error(&crate::api::describe(&error))),
-                }
-            }
-            DetailsCommand::Episodes {
-                translator_id,
-                loaded,
-            } => {
-                // Narrower than `accepts`, which lets any signed-out result
-                // through as public: the page reloads under the account as soon
-                // as one appears, and the anonymous reply landing after that one
-                // would put the thinner, favorite-less version back on screen.
-                if loaded.account.is_none() && self.state.account().is_some() {
-                    return;
-                }
-                if !self.state.accepts(&loaded.account) {
-                    let _ = sender.output(DetailsOutput::AccountInvalidated);
-                    return;
-                }
-                if self.translator.as_ref().map(|translator| translator.id) != Some(translator_id) {
-                    return;
-                }
-                match loaded.result {
-                    Ok(seasons) => {
-                        if let Some(details) = self.details.as_mut() {
-                            details.seasons = seasons.clone();
-                        }
-                        self.show_seasons(&seasons, &sender);
-                    }
-                    Err(error) => {
-                        // The page's own episode list is better than none.
-                        if let Some(seasons) = self.details.as_ref().map(|d| d.seasons.clone()) {
-                            if self.episodes.first_child().is_none() {
-                                self.show_seasons(&seasons, &sender);
-                            }
-                        }
-                        let _ = sender.output(DetailsOutput::Notify(crate::api::describe(&error)));
-                    }
-                }
-            }
-            DetailsCommand::Trailer(loaded) => {
-                if !self.state.accepts(&loaded.account) {
-                    let _ = sender.output(DetailsOutput::AccountInvalidated);
-                    return;
-                }
-                match loaded.result {
-                    Ok(Some(url)) => {
-                        let sender = sender.clone();
-                        relm4::spawn_local(async move {
-                            let launched = gtk::gio::AppInfo::launch_default_for_uri_future(
-                                &url,
-                                None::<&gtk::gio::AppLaunchContext>,
-                            )
-                            .await;
-                            if let Err(error) = launched {
-                                log::warn!("could not open the trailer {url}: {error}");
-                                let _ = sender.output(DetailsOutput::Notify(
-                                    tr("No application could open the trailer").to_string(),
-                                ));
-                            }
-                        });
-                    }
-                    Ok(None) => {
-                        let _ = sender.output(DetailsOutput::Notify(
-                            tr("No trailer is available for this title").to_string(),
-                        ));
-                    }
-                    Err(error) => {
-                        let _ = sender.output(DetailsOutput::Notify(crate::api::describe(&error)));
-                    }
-                }
-            }
-            DetailsCommand::Changed(changed, kind) => {
-                if !self.state.accepts(&changed.account) {
-                    let _ = sender.output(DetailsOutput::AccountInvalidated);
-                    return;
-                }
-                match changed.result {
-                    Ok(()) => {
-                        if matches!(kind, "favorite" | "schedule") {
-                            sender.input(DetailsMsg::Reload);
-                        }
-                    }
-                    Err(error) => {
-                        let _ = sender.output(DetailsOutput::Notify(crate::api::describe(&error)));
-                        sender.input(DetailsMsg::Reload);
-                    }
-                }
-            }
+    pub fn loaded(&self) -> Option<&DetailsLoaded> {
+        match &self.data {
+            LoadState::Ready(loaded) => Some(loaded),
+            _ => None,
+        }
+    }
+
+    pub fn loaded_mut(&mut self) -> Option<&mut DetailsLoaded> {
+        match &mut self.data {
+            LoadState::Ready(loaded) => Some(loaded),
+            _ => None,
+        }
+    }
+
+    pub fn current_translator(&self) -> Option<&Translator> {
+        self.loaded()?
+            .details
+            .translators
+            .get(self.selected_translator)
+    }
+
+    pub fn is_series(&self) -> bool {
+        self.loaded().is_some_and(|loaded| {
+            loaded.details.media_type == MediaType::TVSeries || !loaded.details.seasons.is_empty()
+        })
+    }
+
+    pub fn continue_target(&self) -> Option<(i64, i64)> {
+        let loaded = self.loaded()?;
+        continue_point(
+            loaded.resume.as_ref(),
+            loaded.account_point,
+            &loaded.details.seasons,
+        )
+    }
+
+    pub fn primary_series_target(&self) -> Option<(i64, i64)> {
+        let loaded = self.loaded()?;
+        self.continue_target().or_else(|| {
+            let season = loaded.details.seasons.first()?;
+            Some((season.id, season.episodes.first()?.id))
+        })
+    }
+
+    pub fn align_season_to_resume(&mut self) {
+        let Some((season_id, _)) = self.continue_target() else {
+            self.selected_season = 0;
+            return;
+        };
+        if let Some(loaded) = self.loaded() {
+            self.selected_season = loaded
+                .details
+                .seasons
+                .iter()
+                .position(|season| season.id == season_id)
+                .unwrap_or(0);
         }
     }
 }
 
-impl DetailsView {
-    fn render(
-        &mut self,
-        mut details: MediaDetails,
-        resume: Option<WatchHistoryEntry>,
-        account_point: Option<(i64, i64)>,
-        sender: &relm4::ComponentSender<Self>,
-    ) {
-        if self.state.settings().sort_voices {
-            sort_by_voice_rating(&mut details);
-        }
-        // Come back to the voice-over this title was last played in.
-        let translator = resume
-            .as_ref()
-            .and_then(|entry| entry.translator_id)
-            .and_then(|id| details.translators.iter().position(|t| t.id == id))
-            .unwrap_or(0);
-        self.translator = details.translators.get(translator).cloned();
-        self.season = None;
-        self.series_target = None;
-        self.play_series.set_sensitive(false);
-        self.resume = resume;
-        self.account_point = account_point;
-        self.resume_pending = self.resume.is_some() || self.account_point.is_some();
-        self.details = Some(details.clone());
-        self.rails.clear();
+pub fn page(state: &DetailsState, posters: &PosterStore, narrow: bool) -> Page<Message> {
+    let title = state
+        .loaded()
+        .map(|loaded| loaded.details.title.clone())
+        .unwrap_or_else(|| state.title_hint.clone());
+    let refresh =
+        icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
 
-        while let Some(child) = self.body.first_child() {
-            self.body.remove(&child);
-        }
-
-        self.body.append(&self.hero(&details, sender));
-
-        if !details.description.is_empty() {
-            let description = gtk::Label::builder()
-                .label(&details.description)
-                .wrap(true)
-                .xalign(0.0)
-                .selectable(true)
-                // Focus would otherwise select the whole text on the way past.
-                .focusable(false)
-                .build();
-            self.body.append(&description);
-        }
-
-        let is_series = details.media_type == MediaType::TVSeries || !details.seasons.is_empty();
-        self.body.append(&self.actions(&details, is_series, sender));
-        self.body
-            .append(&self.playback_group(&details, translator, is_series, sender));
-        if is_series {
-            let title = gtk::Label::builder()
-                .label(tr("Episodes"))
-                .xalign(0.0)
-                .build();
-            title.add_css_class("title-4");
-            self.body.append(&title);
-            self.body.append(&self.episodes);
-        }
-
-        if !details.schedules.is_empty() {
-            self.body.append(&self.schedule(&details, sender));
-        }
-
-        for (title, links) in [
-            (tr("Genres"), &details.genre_links),
-            (tr("Countries"), &details.country_links),
-            (tr("Collections"), &details.from_collections),
-            (tr("Included In"), &details.included_in),
-        ] {
-            if let Some(group) = self.links(title, links, sender) {
-                self.body.append(&group);
-            }
-        }
-
-        if !details.franchises.is_empty() {
-            let group = adw::PreferencesGroup::builder()
-                .title(tr("Franchise"))
-                .build();
-            for part in &details.franchises {
-                let row = adw::ActionRow::builder()
-                    .use_markup(false)
-                    .title(&part.title)
-                    .activatable(!part.is_current)
-                    .build();
-                if part.is_current {
-                    row.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic"));
-                } else {
-                    row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-                    let sender = sender.clone();
-                    let item = link_media(&part.title, &part.url);
-                    row.connect_activated(move |_| sender.input(DetailsMsg::Open(item.clone())));
-                }
-                group.add(&row);
-            }
-            self.body.append(&group);
-        }
-
-        if !details.related.is_empty() {
-            let title = gtk::Label::builder()
-                .label(tr("Related"))
-                .xalign(0.0)
-                .build();
-            title.add_css_class("title-4");
-
-            let open = sender.clone();
-            let mut rail = poster_row(move |item| open.input(DetailsMsg::Open(item)));
-            rail.extend_from_iter(details.related.iter().cloned().map(PosterItem::new));
-
-            let scrolled = gtk::ScrolledWindow::builder()
-                .vscrollbar_policy(gtk::PolicyType::Never)
-                .child(&rail.view)
-                .build();
-
-            self.body.append(&title);
-            self.body.append(&scrolled);
-            self.rails.push(rail);
-        }
-
-        self.content.set(ContentState::Content);
-
-        // The page lists the episodes of its first voice-over; selecting any
-        // other one above fetches its own list, which replaces these.
-        if !details.seasons.is_empty() && translator == 0 {
-            let seasons = details.seasons.clone();
-            self.show_seasons(&seasons, sender);
+    match &state.data {
+        LoadState::Idle | LoadState::Loading => Page::new(loading_view(tr!("loading")))
+            .title(title)
+            .back(Message::PopPage)
+            .action(refresh)
+            .key(("details", state.id)),
+        LoadState::Error(message) => Page::new(error_view(
+            tr!("details-failed"),
+            message,
+            Message::RefreshActive,
+        ))
+        .title(title)
+        .back(Message::PopPage)
+        .action(refresh)
+        .key(("details", state.id)),
+        LoadState::Ready(loaded) => {
+            let body = details_body(state, loaded, posters, narrow);
+            Page::scrolled(body)
+                .title(title)
+                .back(Message::PopPage)
+                .action(refresh)
+                .key(("details", state.id))
         }
     }
+}
+
+fn details_body(
+    state: &DetailsState,
+    loaded: &DetailsLoaded,
+    posters: &PosterStore,
+    narrow: bool,
+) -> View<Message> {
+    let details = &loaded.details;
+    let mut blocks: Vec<View<Message>> = vec![hero_section(state, loaded, posters, narrow)];
+
+    if let Some(playback) = playback_section(state, loaded) {
+        blocks.push(playback);
+    }
+    if let Some(schedule) = schedule_section(state.id, details) {
+        blocks.push(schedule);
+    }
+    if let Some(cast) = people_section(details) {
+        blocks.push(cast);
+    }
+    if let Some(tags) = links_section(details) {
+        blocks.push(tags);
+    }
+    if let Some(franchise) = franchise_section(details) {
+        blocks.push(franchise);
+    }
+
+    let inner = column(blocks)
+        .spacing(24.0)
+        .clamp(CONTENT_MAX_WIDTH, 400.0)
+        .margin(Insets::all(PAGE_MARGIN))
+        .align(Align::Center, Align::Start);
+
+    if details.related.is_empty() {
+        return inner.into();
+    }
+
+    let related = col![
+        label(tr!("details-related"))
+            .font(Font::TITLE)
+            .align(Align::Start, Align::Start)
+            .margin(Insets::x(PAGE_MARGIN)),
+        poster_rail(&details.related, posters, Message::OpenMedia),
+    ]
+    .spacing(8.0)
+    .margin(Insets::default().bottom(PAGE_MARGIN));
+
+    col![inner, related].spacing(12.0).into()
+}
+
+fn hero_section(
+    state: &DetailsState,
+    loaded: &DetailsLoaded,
+    posters: &PosterStore,
+    narrow: bool,
+) -> View<Message> {
+    let details = &loaded.details;
+    let poster_path = details
+        .poster_hq_url
+        .as_deref()
+        .or(details.poster_url.as_deref())
+        .and_then(|url| posters.path(url))
+        .map(Path::new);
+    let poster = poster_box(poster_path, 200.0, 300.0, details.rating_rezka);
+    let info = hero_info(state, loaded);
+
+    if narrow {
+        col![poster.align(Align::Center, Align::Start), info]
+            .spacing(18.0)
+            .into()
+    } else {
+        row![poster.align(Align::Start, Align::Start), info]
+            .spacing(24.0)
+            .align(Align::Fill, Align::Start)
+            .into()
+    }
+}
+
+fn hero_info(state: &DetailsState, loaded: &DetailsLoaded) -> View<Message> {
+    let details = &loaded.details;
+    let orig = details
+        .orig_title
+        .as_deref()
+        .filter(|text| !text.is_empty() && *text != details.title)
+        .map(|text| {
+            label(text)
+                .opacity(DIM)
+                .wrap_words()
+                .align(Align::Start, Align::Start)
+        });
+    let meta = label(metadata_line(details))
+        .font(Font::SMALL)
+        .opacity(DIM)
+        .wrap()
+        .align(Align::Start, Align::Start);
+    let genres = (!details.genres.is_empty()).then(|| {
+        label(tr!("details-genres-line", list = details.genres.join(", ")))
+            .font(Font::SMALL)
+            .opacity(DIM)
+            .wrap()
+            .align(Align::Start, Align::Start)
+    });
+    let countries = (!details.countries.is_empty()).then(|| {
+        label(tr!(
+            "details-country-line",
+            list = details.countries.join(", ")
+        ))
+        .font(Font::SMALL)
+        .opacity(DIM)
+        .wrap()
+        .align(Align::Start, Align::Start)
+    });
+    let description = (!details.description.trim().is_empty()).then(|| {
+        label(details.description.trim())
+            .wrap()
+            .selectable()
+            .align(Align::Start, Align::Start)
+    });
+
+    col![
+        label(&details.title)
+            .font(Font::LARGE_TITLE)
+            .wrap_words()
+            .selectable()
+            .align(Align::Start, Align::Start),
+        ..orig,
+        meta,
+        action_bar(state, loaded),
+        ..genres,
+        ..countries,
+        ..description,
+    ]
+    .spacing(10.0)
+    .expand_width()
+    .into()
+}
+
+fn action_bar(state: &DetailsState, loaded: &DetailsLoaded) -> View<Message> {
+    let details = &loaded.details;
+    let is_series = state.is_series();
+    let has_resume = if is_series {
+        state.continue_target().is_some()
+    } else {
+        loaded.resume.is_some()
+    };
+    let can_play = if is_series {
+        state.primary_series_target().is_some() && !details.translators.is_empty()
+    } else {
+        !details.translators.is_empty()
+    };
+    let primary_label = if has_resume {
+        tr!("details-continue")
+    } else {
+        tr!("details-watch")
+    };
+    let watch_btn = button(primary_label)
+        .suggested()
+        .enabled(can_play)
+        .on_press(Message::DetailsPlayPrimary(state.id));
+
+    let trailer_btn = details
+        .has_trailer
+        .then(|| button(tr!("details-trailer")).on_press(Message::DetailsOpenTrailer(state.id)));
+
+    let in_favorites = !details.favorite_category_ids.is_empty();
+    let fav_btn = button(tr!("details-favorite"))
+        .when(in_favorites, |btn| btn.foreground(paint::ACCENT_TEXT))
+        .on_press(Message::DetailsOpenFavorites(state.id));
+
+    let rate_label = if details.has_posted_rating {
+        tr!("details-rated")
+    } else {
+        tr!("details-rate")
+    };
+    let rate_btn = button(rate_label).on_press(Message::DetailsOpenRating(state.id));
+    let comments_btn =
+        button(tr!("details-comments")).on_press(Message::DetailsOpenComments(state.id));
+
+    wrap_box![watch_btn, ..trailer_btn, fav_btn, rate_btn, comments_btn]
+        .spacing(8.0)
+        .align(Align::Start, Align::Start)
+        .into()
+}
+
+fn playback_section(state: &DetailsState, loaded: &DetailsLoaded) -> Option<View<Message>> {
+    let details = &loaded.details;
+    if details.translators.is_empty() && details.seasons.is_empty() {
+        return None;
+    }
+    let page_id = state.id;
+    let mut controls: Vec<View<Message>> = Vec::new();
+    if !details.translators.is_empty() {
+        let names: Vec<String> = details
+            .translators
+            .iter()
+            .map(|translator| translator_label(translator, details))
+            .collect();
+        let chosen = state.selected_translator.min(names.len().saturating_sub(1));
+        controls.push(
+            combo_row(tr!("details-voice-over"), names, chosen, move |index| {
+                Message::DetailsSelectTranslator { page_id, index }
+            })
+            .into(),
+        );
+    }
+    if !details.seasons.is_empty() {
+        let names: Vec<String> = details.seasons.iter().map(season_title).collect();
+        let chosen = state.selected_season.min(names.len().saturating_sub(1));
+        controls.push(
+            combo_row(tr!("details-season"), names, chosen, move |index| {
+                Message::DetailsSelectSeason { page_id, index }
+            })
+            .into(),
+        );
+    }
+
+    let mut sec = section(tr!("details-playback")).rows(controls);
+    if state.loading_episodes {
+        sec = sec.content(
+            row![
+                spinner().min_size(20.0, 20.0),
+                label(tr!("loading")).opacity(DIM)
+            ]
+            .spacing(10.0)
+            .margin(Insets::y(8.0)),
+        );
+    } else if let Some(season) = details.seasons.get(state.selected_season) {
+        let rows = episode_rows(state, loaded, season);
+        if !rows.is_empty() {
+            sec = sec.rows(rows);
+        }
+    }
+    Some(sec.into())
+}
+
+fn episode_rows(
+    state: &DetailsState,
+    loaded: &DetailsLoaded,
+    season: &Season,
+) -> Vec<View<Message>> {
+    let continue_at = state.continue_target();
+    let page_id = state.id;
+    season
+        .episodes
+        .iter()
+        .map(|episode| {
+            episode_row(
+                page_id,
+                season.id,
+                episode,
+                loaded.resume.as_ref(),
+                continue_at,
+            )
+        })
+        .collect()
+}
+
+fn episode_row(
+    page_id: u64,
+    season_id: i64,
+    episode: &movo_core::client::models::Episode,
+    resume: Option<&WatchHistoryEntry>,
+    continue_at: Option<(i64, i64)>,
+) -> View<Message> {
+    let is_continue = continue_at == Some((season_id, episode.id));
+    let local_fraction = resume
+        .filter(|entry| {
+            entry.season == Some(season_id)
+                && entry.episode == Some(episode.id)
+                && entry.duration_secs > 0.0
+                && entry.position_secs > 1.0
+        })
+        .map(|entry| (entry.position_secs / entry.duration_secs).clamp(0.0, 1.0) as f32);
+
+    let continue_tag = is_continue.then(|| badge(tr!("details-continue"), BadgeKind::Accent));
+    let watched_icon = episode.is_watched.then(|| {
+        icon("object-select-symbolic", 16.0)
+            .color(paint::ACCENT_TEXT)
+            .tooltip(tr!("details-watched"))
+    });
+    let play_msg = Message::DetailsPlay {
+        page_id,
+        season: Some(season_id),
+        episode: Some(episode.id),
+    };
+    if let Some(fraction) = local_fraction {
+        progress_row(&episode.title, fraction)
+            .when_some(continue_tag, ProgressRow::suffix)
+            .when_some(watched_icon, ProgressRow::suffix)
+            .on_press(play_msg)
+            .key((season_id, episode.id))
+            .into()
+    } else {
+        list_row(&episode.title)
+            .when_some(continue_tag, ListRow::suffix)
+            .when_some(watched_icon, ListRow::suffix)
+            .suffix(icon("media-playback-start-symbolic", 16.0).opacity(DIM))
+            .on_press(play_msg)
+            .when(episode.is_watched && !is_continue, |row| row.opacity(DIM))
+            .key((season_id, episode.id))
+            .into()
+    }
+}
+
+fn schedule_section(page_id: u64, details: &MediaDetails) -> Option<View<Message>> {
+    if details.schedules.is_empty() {
+        return None;
+    }
+    let mut rows: Vec<View<Message>> = Vec::new();
+    for group in &details.schedules {
+        for item in &group.items {
+            let title = if item.title.is_empty() {
+                item.episode.clone()
+            } else {
+                format!("{} — {}", item.episode, item.title)
+            };
+            let subtitle = [
+                Some(group.name.as_str()),
+                item.date.as_deref(),
+                item.release_status.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+
+            let watched_btn = (!item.id.is_empty()).then(|| {
+                icon_button(
+                    if item.is_watched {
+                        "object-select-symbolic"
+                    } else {
+                        "radio-symbolic"
+                    },
+                    tr!("details-toggle-watched"),
+                )
+                .flat()
+                .when(item.is_watched, |btn| btn.foreground(paint::ACCENT_TEXT))
+                .on_press(Message::DetailsToggleScheduleWatched {
+                    page_id,
+                    id: item.id.clone(),
+                })
+            });
+            rows.push(
+                list_row(title)
+                    .subtitle(subtitle)
+                    .when_some(watched_btn, ListRow::suffix)
+                    .when(item.is_watched, |row| row.opacity(DIM))
+                    .key(("sched", item.id.clone(), item.episode.clone()))
+                    .into(),
+            );
+        }
+    }
+    (!rows.is_empty()).then(|| section(tr!("details-schedule")).rows(rows).into())
+}
+
+fn people_section(details: &MediaDetails) -> Option<View<Message>> {
+    if details.directors_details.is_empty() && details.actors_details.is_empty() {
+        return None;
+    }
+    let mut blocks: Vec<View<Message>> = Vec::new();
+    if !details.directors_details.is_empty() {
+        blocks.push(person_group(
+            tr!("details-director"),
+            &details.directors_details,
+        ));
+    }
+    if !details.actors_details.is_empty() {
+        blocks.push(person_group(tr!("details-cast"), &details.actors_details));
+    }
+    Some(column(blocks).spacing(12.0).into())
+}
+
+fn person_group(heading: String, people: &[Person]) -> View<Message> {
+    let chips = people.iter().map(|person| {
+        button(&person.name)
+            .small()
+            .on_press(Message::OpenActor {
+                name: person.name.clone(),
+                url: person.url.clone(),
+            })
+            .key(person.url.clone())
+    });
+    section(heading)
+        .content(wrap_box(chips).spacing(6.0))
+        .into()
+}
+
+fn links_section(details: &MediaDetails) -> Option<View<Message>> {
+    let groups: [(String, &[LinkedItem]); 4] = [
+        (tr!("details-genres"), &details.genre_links),
+        (tr!("details-countries"), &details.country_links),
+        (tr!("details-collections"), &details.from_collections),
+        (tr!("details-included-in"), &details.included_in),
+    ];
+    let rendered: Vec<View<Message>> = groups
+        .into_iter()
+        .filter(|(_, items)| !items.is_empty())
+        .map(|(heading, items)| {
+            let chips = items.iter().map(|item| {
+                button(&item.name)
+                    .small()
+                    .on_press(Message::OpenPath {
+                        title: item.name.clone(),
+                        path: item.url.clone(),
+                    })
+                    .key(item.url.clone())
+            });
+            section(heading)
+                .content(wrap_box(chips).spacing(6.0))
+                .into()
+        })
+        .collect();
+    (!rendered.is_empty()).then(|| column(rendered).spacing(12.0).into())
+}
+
+fn franchise_section(details: &MediaDetails) -> Option<View<Message>> {
+    if details.franchises.is_empty() {
+        return None;
+    }
+    let rows = details.franchises.iter().map(|part| {
+        if part.is_current {
+            list_row(&part.title)
+                .suffix(icon("object-select-symbolic", 16.0).color(paint::ACCENT_TEXT))
+                .key(part.url.clone())
+                .into_view()
+        } else {
+            list_row(&part.title)
+                .suffix(icon("go-next-symbolic", 16.0).opacity(DIM))
+                .on_press(Message::OpenMedia(Arc::new(link_media(
+                    &part.title,
+                    &part.url,
+                ))))
+                .key(part.url.clone())
+                .into_view()
+        }
+    });
+    Some(section(tr!("details-franchise")).rows(rows).into())
 }
