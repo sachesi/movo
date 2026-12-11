@@ -116,7 +116,12 @@
         <item quantity="other">%1$d countries hidden</item>
     </plurals>
     <string name="filter_countries">Filter countries</string>
-    <string name="done">Done</string>
+    <string name="country">Country</string>
+    <string name="all_countries">All countries</string>
+    <string name="browse_by_country">By country</string>
+    <string name="popular_countries">Popular</string>
+    <string name="apply">Apply</string>
+    <string name="no_countries_match">No matching countries</string>
     <string name="confirm">Confirm</string>
     <string name="clear_search">Clear search</string>
     <string name="watched">Watched</string>

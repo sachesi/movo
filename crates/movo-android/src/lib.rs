@@ -93,6 +93,8 @@ enum Command {
     Catalog {
         category: CatalogCategory,
         filter: Option<String>,
+        #[serde(default)]
+        country: Option<String>,
         page: usize,
     },
     Search {
@@ -303,10 +305,11 @@ async fn invoke_read(command: Command, client: &RezkaClient) -> Result<String, F
         Command::Catalog {
             category,
             filter,
+            country,
             page,
         } => encode_data(
             client
-                .fetch_catalog(category, filter.as_deref(), page)
+                .fetch_catalog_filtered(category, filter.as_deref(), country.as_deref(), page)
                 .await?,
         ),
         Command::SetHiddenCountries { countries } => {

@@ -75,6 +75,7 @@ class ProviderDeviceTest {
 
     @After
     fun signOut() {
+        compose.runOnUiThread { model.updateHiddenCountries("") }
         if (model.state.value.user != null) {
             compose.runOnUiThread { model.logout() }
             compose.waitUntil(WAIT_MS) { model.state.value.user == null }
@@ -139,5 +140,49 @@ class ProviderDeviceTest {
         compose.onAllNodesWithText("Тихий поезд 1").onFirst().performClick()
         expect("Описание тайтла номер 1")
         shot("details-series")
+    }
+
+    @Test
+    fun countryFilteringHidesAndBrowsesTitles() {
+        signIn()
+        expect("Тихий поезд 1")
+
+        // Open Settings -> Hidden countries picker and hide USA ("США").
+        compose.onAllNodes(hasText(text(R.string.settings_title)) or androidx.compose.ui.test.hasContentDescription(text(R.string.settings_title)))
+            .onFirst()
+            .performClick()
+        expect(text(R.string.hidden_countries))
+        compose.onNodeWithText(text(R.string.hidden_countries)).performClick()
+        expect(text(R.string.popular_countries))
+        compose.onAllNodes(hasText("США") or hasText("USA")).onFirst().performClick()
+        shot("country-picker-hidden")
+        compose.onAllNodes(hasText(text(R.string.apply), substring = true)).onFirst().performClick()
+
+        // Reloaded Home sections must not contain any USA titles.
+        compose.waitUntil(WAIT_MS) {
+            val sections = model.state.value.homeSections
+            sections.isNotEmpty() && sections.all { section ->
+                section.items.none { it.info.orEmpty().contains("США") }
+            }
+        }
+
+        // Browsing Catalog by Ukraine returns only Ukrainian titles.
+        compose.runOnUiThread {
+            model.updateHiddenCountries("")
+            model.openCountryCatalog("ua")
+        }
+        val drawerCatalog = compose.onAllNodes(androidx.compose.ui.test.hasTestTag("tv-drawer-catalog"))
+        if (drawerCatalog.fetchSemanticsNodes().isNotEmpty()) {
+            drawerCatalog.onFirst().performClick()
+        } else {
+            compose.onAllNodes(hasText(text(R.string.back)) or androidx.compose.ui.test.hasContentDescription(text(R.string.back)))
+                .onFirst()
+                .performClick()
+        }
+        compose.waitUntil(WAIT_MS) {
+            val items = model.state.value.items
+            items.isNotEmpty() && items.all { it.info.orEmpty().contains("Украина") }
+        }
+        shot("country-browse")
     }
 }

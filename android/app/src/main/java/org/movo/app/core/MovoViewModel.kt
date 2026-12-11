@@ -8,7 +8,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -18,7 +17,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -31,6 +29,7 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import org.movo.app.R
 import org.movo.app.player.selectStream
+import org.movo.app.settings.Keys
 import org.movo.app.settings.QualityMode
 import org.movo.app.settings.save
 import org.movo.app.settings.settings
@@ -51,6 +50,7 @@ data class AppState(
     val homeSections: List<HomeSection> = emptyList(),
     val category: CatalogCategory = CatalogCategory.All,
     val sort: String = "popular",
+    val country: String? = null,
     val page: Int = 1,
     val query: String = "",
     val suggestions: List<String> = emptyList(),
@@ -85,8 +85,9 @@ data class AppState(
     val detailAction: DetailAction? = null,
     /** The title a press is fetching, so the page can show the press landed. */
     val openingUrl: String? = null,
-    /** Countries the settings offer to hide, from the core. */
+    /** Countries the settings and catalog filter pickers offer, from the core. */
     val countries: List<Country> = emptyList(),
+    val countriesLoading: Boolean = false,
 )
 
 /**
@@ -100,13 +101,13 @@ sealed interface AppEffect {
 private const val SUGGEST_DEBOUNCE_MS = 300L
 private const val HOME_RAIL_COUNT = 5
 private const val RESTORE_TIMEOUT_MS = 10_000L
-private const val HIDDEN_COUNTRIES_SETTLE_MS = 600L
 private const val HISTORY_RECONCILE_PROTECT_MS = 5 * 60 * 1_000L
 
 private const val KEY_TAB = "nav.tab"
 private const val KEY_CATALOG_VIEW = "nav.catalogView"
 private const val KEY_CATEGORY = "nav.category"
 private const val KEY_SORT = "nav.sort"
+private const val KEY_COUNTRY = "nav.country"
 private const val KEY_QUERY = "nav.query"
 private const val KEY_COLLECTION_PATH = "nav.collectionPath"
 private const val KEY_COLLECTION_TITLE = "nav.collectionTitle"
@@ -117,7 +118,6 @@ enum class Tab { Catalog, Search, Collections, Favorites, History, Notifications
 enum class Screen { Restoring, Login, Player, Trailer, Details, Home }
 enum class DetailAction { Favorites, Comments, Rating }
 
-@OptIn(FlowPreview::class)
 class MovoViewModel(
     application: Application,
     private val savedState: SavedStateHandle,
@@ -172,6 +172,8 @@ class MovoViewModel(
     private val listings = HashMap<Tab, Listing>()
     private var favoriteGroupsCurrent = false
     private var appliedHiddenCountries: String? = null
+    private var pendingHiddenCountries: String? = null
+    private var hiddenCountriesJob: Job? = null
     private var homeBootstrapped = false
 
     init {
@@ -180,16 +182,9 @@ class MovoViewModel(
             getApplication<Application>().settings
                 .map { it.hiddenCountries }
                 .distinctUntilChanged()
-                .debounce(HIDDEN_COUNTRIES_SETTLE_MS)
                 .collect { hidden ->
-                    if (hidden == appliedHiddenCountries) return@collect
-                    val previous = appliedHiddenCountries
-                    applyHiddenCountries(hidden)
-                    if (previous != null || hidden.isNotBlank()) {
-                        listings.clear()
-                        detailsCache.clear()
-                        reloadListings()
-                    }
+                    if (hidden == appliedHiddenCountries || hidden == pendingHiddenCountries) return@collect
+                    applyAndReloadHiddenCountries(hidden)
                 }
         }
     }
@@ -197,6 +192,15 @@ class MovoViewModel(
     /** Writes a preference on [viewModelScope] so leaving Settings immediately cannot cancel it. */
     fun <T> saveSetting(key: Preferences.Key<T>, value: T) {
         viewModelScope.launch { getApplication<Application>().save(key, value) }
+    }
+
+    /** Saves and immediately pushes hidden countries to the core, purging every stale listing. */
+    fun updateHiddenCountries(hidden: String) {
+        viewModelScope.launch { getApplication<Application>().save(Keys.HIDDEN_COUNTRIES, hidden) }
+        if (hidden != appliedHiddenCountries && hidden != pendingHiddenCountries) {
+            hiddenCountriesJob?.cancel()
+            hiddenCountriesJob = viewModelScope.launch { applyAndReloadHiddenCountries(hidden) }
+        }
     }
 
     /**
@@ -237,6 +241,7 @@ class MovoViewModel(
         savedState[KEY_CATALOG_VIEW] = current.catalogView.name
         savedState[KEY_CATEGORY] = current.category.name
         savedState[KEY_SORT] = current.sort
+        savedState[KEY_COUNTRY] = current.country
         savedState[KEY_QUERY] = current.query
         savedState[KEY_COLLECTION_PATH] = current.collectionPath
         savedState[KEY_COLLECTION_TITLE] = current.collectionTitle
@@ -244,22 +249,54 @@ class MovoViewModel(
         savedState[KEY_DETAILS_STACK] = ArrayList(detailsBackStack)
     }
 
-    private suspend fun applyHiddenCountries(hidden: String) {
-        if (hidden.isNotBlank() || appliedHiddenCountries != null) {
-            attempt { NativeBridge.call("set_hidden_countries", buildJsonObject { put("countries", hidden) }) }
+    private suspend fun applyHiddenCountries(hidden: String): Boolean {
+        if (hidden.isBlank() && appliedHiddenCountries == null) {
+            appliedHiddenCountries = ""
+            return true
         }
-        appliedHiddenCountries = hidden
+        val applied = attempt {
+            NativeBridge.call("set_hidden_countries", buildJsonObject { put("countries", hidden) })
+        } != null
+        if (applied) appliedHiddenCountries = hidden
+        return applied
+    }
+
+    private suspend fun ensureHiddenCountriesSynced() {
+        if (appliedHiddenCountries != null) return
+        val hidden = runCatching { getApplication<Application>().settings.first().hiddenCountries }.getOrDefault("")
+        applyHiddenCountries(hidden)
+    }
+
+    private suspend fun applyAndReloadHiddenCountries(hidden: String) {
+        val previous = appliedHiddenCountries
+        pendingHiddenCountries = hidden
+        try {
+            if (!applyHiddenCountries(hidden)) return
+        } finally {
+            if (pendingHiddenCountries == hidden) pendingHiddenCountries = null
+        }
+        if (previous == null && hidden.isBlank()) return
+        listings.clear()
+        detailsCache.clear()
+        _state.update {
+            it.copy(
+                homeSections = emptyList(),
+                items = emptyList(),
+                page = 1,
+                hasMoreItems = true,
+            )
+        }
+        reloadListings()
     }
 
     private fun reloadListings() {
         val current = state.value
+        if (current.details != null || current.stream != null) return
+        val activePath = current.collectionPath
         when {
-            current.details != null || current.stream != null -> return
-            current.tab == Tab.Catalog && current.catalogView == CatalogView.Home -> {
-                _state.update { it.copy(homeSections = emptyList()) }
-                loadHome()
-            }
-            current.tab == Tab.Catalog && current.items.isNotEmpty() -> loadCatalog()
+            activePath != null -> loadPath(activePath)
+            current.tab == Tab.Catalog && current.catalogView == CatalogView.Home -> loadHome(force = true)
+            current.tab == Tab.Catalog -> loadCatalog()
             current.tab == Tab.Search && current.query.isNotBlank() -> search(current.query)
         }
     }
@@ -317,6 +354,7 @@ class MovoViewModel(
 
     private fun clearSavedNavigation() {
         savedState.remove<String>(KEY_TAB)
+        savedState.remove<String>(KEY_COUNTRY)
         savedState.remove<String>(KEY_COLLECTION_PATH)
         savedState.remove<String>(KEY_COLLECTION_TITLE)
         savedState.remove<String>(KEY_DETAILS_URL)
@@ -512,14 +550,48 @@ class MovoViewModel(
         }
     }
 
-    fun setCatalog(category: CatalogCategory = state.value.category, sort: String = state.value.sort) {
+    fun setCatalog(
+        category: CatalogCategory = state.value.category,
+        sort: String = state.value.sort,
+        country: String? = state.value.country,
+    ) {
+        val normalizedCountry = country?.trim()?.takeIf { it.isNotEmpty() }
         _state.update {
             it.copy(
                 catalogView = CatalogView.Browse,
                 category = category,
                 sort = sort,
+                country = normalizedCountry,
+                items = emptyList(),
+                page = 1,
                 hasMoreItems = true,
                 focusedUrl = null,
+            )
+        }
+        persistNavigation()
+        loadCatalog()
+    }
+
+    fun openCountryCatalog(countryCode: String) {
+        val normalized = countryCode.trim().takeIf { it.isNotEmpty() } ?: return
+        cancelRequests()
+        detailsBackStack.clear()
+        discoveryReturnUrl = null
+        pathReturnFocus = null
+        _state.update {
+            it.copy(
+                tab = Tab.Catalog,
+                catalogView = CatalogView.Browse,
+                category = CatalogCategory.All,
+                country = normalized,
+                collectionPath = null,
+                collectionTitle = null,
+                details = null,
+                items = emptyList(),
+                page = 1,
+                hasMoreItems = true,
+                focusedUrl = null,
+                error = null,
             )
         }
         persistNavigation()
@@ -530,6 +602,7 @@ class MovoViewModel(
         if (!force && state.value.homeSections.size >= HOME_RAIL_COUNT) return
         contentJob?.cancel()
         contentJob = run {
+            ensureHiddenCountriesSynced()
             val userId = state.value.user?.userId
             val shouldFetchHistory = (force || state.value.history.isEmpty()) && userId != null
             coroutineScope {
@@ -563,18 +636,26 @@ class MovoViewModel(
         if (append && !state.value.hasMoreItems) return
         contentJob?.cancel()
         contentJob = run {
+            ensureHiddenCountriesSynced()
             val category = state.value.category
             val sort = state.value.sort
+            val country = state.value.country
             val page = if (append) state.value.page + 1 else 1
             val items = NativeBridge.decode<List<MediaItem>>(
                 "catalog",
                 buildJsonObject {
                     put("category", category.name)
                     put("filter", sort)
+                    if (country != null) put("country", country)
                     put("page", page)
                 },
             )
-            if (state.value.tab == Tab.Catalog && state.value.category == category && state.value.sort == sort) {
+            if (
+                state.value.tab == Tab.Catalog &&
+                state.value.category == category &&
+                state.value.sort == sort &&
+                state.value.country == country
+            ) {
                 val combined = merged(state.value.items, items, append)
                 val more = items.isNotEmpty() && (!append || combined.size > state.value.items.size)
                 _state.update { it.copy(items = combined, page = page, hasMoreItems = more) }
@@ -612,6 +693,7 @@ class MovoViewModel(
             persistNavigation()
         }
         contentJob = run {
+            ensureHiddenCountriesSynced()
             val page = if (append) state.value.page + 1 else 1
             val items = NativeBridge.decode<List<MediaItem>>(
                 "search",
@@ -656,11 +738,17 @@ class MovoViewModel(
         }
     }
 
-    fun loadCountries() {
-        if (state.value.countries.isNotEmpty()) return
+    fun loadCountries(force: Boolean = false) {
+        if (!force && (state.value.countries.isNotEmpty() || state.value.countriesLoading)) return
         viewModelScope.launch {
-            attempt { NativeBridge.decode<List<Country>>("countries") }
-                ?.let { countries -> _state.update { it.copy(countries = countries) } }
+            _state.update { it.copy(countriesLoading = true) }
+            val loaded = attempt { NativeBridge.decode<List<Country>>("countries") }
+            _state.update {
+                it.copy(
+                    countries = loaded ?: it.countries,
+                    countriesLoading = false,
+                )
+            }
         }
     }
 
@@ -774,6 +862,7 @@ class MovoViewModel(
         if (append && !state.value.hasMoreItems) return
         contentJob?.cancel()
         contentJob = run {
+            ensureHiddenCountriesSynced()
             val page = if (append) state.value.page + 1 else 1
             val values = NativeBridge.decode<List<MediaItem>>(
                 "path",
@@ -1551,6 +1640,7 @@ private fun restoredInitialState(savedState: SavedStateHandle): AppState {
         catalogView = catalogView,
         category = category,
         sort = savedState.get<String>(KEY_SORT) ?: "popular",
+        country = savedState.get<String>(KEY_COUNTRY),
         query = savedState.get<String>(KEY_QUERY) ?: "",
         collectionPath = savedState.get<String>(KEY_COLLECTION_PATH),
         collectionTitle = savedState.get<String>(KEY_COLLECTION_TITLE),

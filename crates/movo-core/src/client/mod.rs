@@ -121,6 +121,10 @@ impl RezkaClient {
     }
 
     fn shown(&self, items: Vec<MediaItem>) -> Vec<MediaItem> {
+        self.shown_except(items, None)
+    }
+
+    fn shown_except(&self, items: Vec<MediaItem>, allowed_country: Option<&str>) -> Vec<MediaItem> {
         let hidden = self
             .hidden_countries
             .read()
@@ -128,9 +132,23 @@ impl RezkaClient {
         if hidden.is_empty() {
             return items;
         }
+        let allowed = allowed_country
+            .map(countries::canonical)
+            .filter(|code| !code.is_empty());
+        let active: Vec<String> = match allowed.as_deref() {
+            Some(code) => hidden
+                .iter()
+                .filter(|entry| entry.as_str() != code)
+                .cloned()
+                .collect(),
+            None => hidden.clone(),
+        };
+        if active.is_empty() {
+            return items;
+        }
         items
             .into_iter()
-            .filter(|item| !item.is_from(&hidden))
+            .filter(|item| !item.is_from(&active))
             .collect()
     }
 
@@ -162,8 +180,44 @@ impl RezkaClient {
         filter: Option<&str>,
         page: usize,
     ) -> Result<Vec<MediaItem>, ClientError> {
-        let items = catalog::fetch_catalog(&self.session, category, filter, page).await?;
-        Ok(self.shown(items))
+        self.fetch_catalog_filtered(category, filter, None, page)
+            .await
+    }
+
+    pub async fn fetch_catalog_filtered(
+        &self,
+        category: CatalogCategory,
+        filter: Option<&str>,
+        country: Option<&str>,
+        page: usize,
+    ) -> Result<Vec<MediaItem>, ClientError> {
+        let country = country.map(str::trim).filter(|value| !value.is_empty());
+        let raw =
+            catalog::fetch_catalog_for_country(&self.session, country, category, filter, page)
+                .await?;
+        let mut items = self.shown_except(raw.clone(), country);
+        // When hidden countries drop an entire first page, peek up to two
+        // subsequent pages so listings do not appear empty while matches exist.
+        if page == 1 && !raw.is_empty() && items.is_empty() {
+            for next in 2..=3 {
+                let extra = catalog::fetch_catalog_for_country(
+                    &self.session,
+                    country,
+                    category,
+                    filter,
+                    next,
+                )
+                .await?;
+                if extra.is_empty() {
+                    break;
+                }
+                items = self.shown_except(extra, country);
+                if !items.is_empty() {
+                    break;
+                }
+            }
+        }
+        Ok(items)
     }
 
     pub async fn search_full(
@@ -187,6 +241,7 @@ impl RezkaClient {
                 items: self.shown(section.items),
                 ..section
             })
+            .filter(|section| !section.items.is_empty())
             .collect())
     }
 

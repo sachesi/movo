@@ -1,5 +1,7 @@
 package org.movo.app
 
+import org.movo.app.core.Country
+import org.movo.app.core.CountryName
 import org.movo.app.core.Episode
 import org.movo.app.core.MediaItem
 import org.movo.app.core.Season
@@ -19,6 +21,9 @@ import org.movo.app.settings.QualityMode
 import org.movo.app.settings.ThemePref
 import org.movo.app.settings.save
 import org.movo.app.ui.TvFocusMemory
+import org.movo.app.ui.localizedCountryName
+import org.movo.app.ui.parseSelectedCountryCodes
+import org.movo.app.ui.partitionCountries
 import org.movo.app.player.PROGRESS_SAVE_INTERVAL_MS
 import org.movo.app.player.TV_TIMELINE_MAX_SEEK_SECONDS
 import org.movo.app.player.TV_TIMELINE_SEEK_SECONDS
@@ -355,6 +360,24 @@ class ModelsTest {
 
         assertEquals(true, SubtitleSize.Small.fraction < SubtitleSize.Normal.fraction)
         assertEquals(true, SubtitleSize.Normal.fraction < SubtitleSize.Large.fraction)
+    }
+
+    @Test fun countryPickerNormalizesPartitionsAndSearchesAcrossLocales() {
+        val countries = listOf(
+            Country("us", CountryName("USA", "США", "США"), listOf("usa", "сша", "united states")),
+            Country("ru", CountryName("Russia", "Россия", "Росія"), listOf("russia", "россия", "росія")),
+            Country("my", CountryName("Malaysia", "Малайзия", "Малайзія"), listOf("malaysia", "малайзия", "малайзія")),
+            Country("jp", CountryName("Japan", "Япония", "Японія"), listOf("japan", "япония", "японія")),
+        )
+        assertEquals(listOf("ru", "us"), parseSelectedCountryCodes("Росія, russia, США, ru", countries))
+        assertEquals("Японія", localizedCountryName("jp", countries, "uk"))
+
+        val grouped = partitionCountries(countries, "uk", "")
+        assertEquals(listOf("us", "ru", "jp"), grouped.popular.map { it.country.code })
+        assertEquals(listOf("my"), grouped.other.map { it.country.code })
+
+        val searched = partitionCountries(countries, "uk", "малай")
+        assertEquals(listOf("my"), searched.filtered?.map { it.country.code })
     }
 
 }

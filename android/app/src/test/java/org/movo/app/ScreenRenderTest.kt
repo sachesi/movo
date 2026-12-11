@@ -7,6 +7,8 @@ import androidx.test.core.app.ApplicationProvider
 import org.movo.app.core.AppState
 import org.movo.app.core.CatalogView
 import org.movo.app.core.CoreTransport
+import org.movo.app.core.Country
+import org.movo.app.core.CountryName
 import org.movo.app.core.Episode
 import org.movo.app.core.HomeSection
 import org.movo.app.core.MediaItem
@@ -24,6 +26,8 @@ import org.movo.app.settings.SettingsActions
 import org.movo.app.settings.SettingsContent
 import androidx.datastore.preferences.core.Preferences
 import org.movo.app.settings.AppSettings
+import org.movo.app.ui.MultiCountryPickerModal
+import org.movo.app.ui.SingleCountryPickerModal
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -166,6 +170,56 @@ class ScreenRenderTest {
         compose.setContent {
             MaterialTheme {
                 DetailsScreen(seriesState, isTv = false, wideContent = false, settings = AppSettings(), model = m)
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun multiCountryPickerRendersOnTv() {
+        val sampleCountries = listOf(
+            Country("us", CountryName("USA", "США", "США"), listOf("usa", "сша")),
+            Country("ua", CountryName("Ukraine", "Украина", "Україна"), listOf("ukraine", "украина", "україна")),
+            Country("my", CountryName("Malaysia", "Малайзия", "Малайзія"), listOf("malaysia", "малайзия")),
+        )
+        compose.setContent {
+            MaterialTheme {
+                MultiCountryPickerModal(
+                    title = "Hidden countries",
+                    hint = "Hide selected",
+                    countries = sampleCountries,
+                    loading = false,
+                    value = "us",
+                    isTv = true,
+                    onRetry = {},
+                    onApply = {},
+                    dismiss = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun singleCountryPickerRendersOnPhone() {
+        val sampleCountries = listOf(
+            Country("us", CountryName("USA", "США", "США"), listOf("usa", "сша")),
+            Country("ua", CountryName("Ukraine", "Украина", "Україна"), listOf("ukraine", "украина", "україна")),
+            Country("my", CountryName("Malaysia", "Малайзия", "Малайзія"), listOf("malaysia", "малайзия")),
+        )
+        compose.setContent {
+            MaterialTheme {
+                SingleCountryPickerModal(
+                    title = "Country",
+                    countries = sampleCountries,
+                    loading = false,
+                    selectedCode = "ua",
+                    allowAll = true,
+                    isTv = false,
+                    onRetry = {},
+                    onSelect = {},
+                    dismiss = {},
+                )
             }
         }
         compose.waitForIdle()

@@ -26,6 +26,7 @@ import org.movo.app.core.HomeSection
 import org.movo.app.core.HistoryResult
 import org.movo.app.core.LoginResult
 import org.movo.app.core.MediaDetails
+import org.movo.app.core.MediaItem
 import org.movo.app.core.MovoViewModel
 import org.movo.app.core.NativeBridge
 import org.movo.app.core.StreamBundle
@@ -161,5 +162,36 @@ class ProviderFlowTest {
         }
         compose.waitUntil(5_000) { compose.onAllNodes(hasText(details.title)).fetchSemanticsNodes().isNotEmpty() }
         save("details")
+    }
+
+    @Test
+    fun countryFilterAndHiddenCountriesWorkThroughJni() = runBlocking {
+        NativeBridge.call("set_hidden_countries", buildJsonObject { put("countries", "ru") })
+        try {
+            val filtered = NativeBridge.decode<List<MediaItem>>(
+                "catalog",
+                buildJsonObject {
+                    put("category", "All")
+                    put("filter", "popular")
+                    put("page", 1)
+                },
+            )
+            assertTrue(filtered.isNotEmpty())
+            assertTrue(filtered.none { it.info.orEmpty().contains("Россия") })
+
+            val ukraineFilms = NativeBridge.decode<List<MediaItem>>(
+                "catalog",
+                buildJsonObject {
+                    put("category", "Films")
+                    put("filter", "popular")
+                    put("country", "ua")
+                    put("page", 1)
+                },
+            )
+            assertTrue(ukraineFilms.isNotEmpty())
+            assertTrue(ukraineFilms.all { it.info.orEmpty().contains("Украина") })
+        } finally {
+            NativeBridge.call("set_hidden_countries", buildJsonObject { put("countries", "") })
+        }
     }
 }

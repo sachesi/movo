@@ -600,3 +600,54 @@ async fn client_errors_like_403_are_not_retried() {
     assert_eq!(error.kind, ErrorKind::Provider);
     assert_eq!(provider.requests_to("films").len(), 1);
 }
+
+#[tokio::test]
+async fn catalog_country_filter_combines_country_and_category() {
+    let (_provider, client) = start();
+
+    let ukraine_films = client
+        .fetch_catalog_filtered(CatalogCategory::Films, Some("popular"), Some("ua"), 1)
+        .await
+        .unwrap();
+
+    assert!(!ukraine_films.is_empty());
+    assert!(ukraine_films.iter().all(|item| item
+        .info
+        .as_deref()
+        .unwrap_or_default()
+        .contains("Украина")));
+    assert!(ukraine_films
+        .iter()
+        .all(|item| item.category.as_deref() == Some("films")));
+
+    let japan_series = client
+        .fetch_catalog_filtered(CatalogCategory::Series, Some("popular"), Some("jp"), 1)
+        .await
+        .unwrap();
+    assert!(!japan_series.is_empty());
+    assert!(japan_series.iter().all(|item| item
+        .info
+        .as_deref()
+        .unwrap_or_default()
+        .contains("Япония")));
+    assert!(japan_series
+        .iter()
+        .all(|item| item.category.as_deref() == Some("series")));
+
+    // Explicitly browsing a country overrides that same country in hidden_countries.
+    client.set_hidden_countries(parse_country_list("jp"));
+    let explicit_japan = client
+        .fetch_catalog_filtered(CatalogCategory::All, None, Some("jp"), 1)
+        .await
+        .unwrap();
+    assert!(!explicit_japan.is_empty());
+    let unfiltered_catalog = client
+        .fetch_catalog(CatalogCategory::All, None, 1)
+        .await
+        .unwrap();
+    assert!(unfiltered_catalog.iter().all(|item| !item
+        .info
+        .as_deref()
+        .unwrap_or_default()
+        .contains("Япония")));
+}

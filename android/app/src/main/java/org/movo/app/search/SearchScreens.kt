@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
@@ -85,6 +86,7 @@ import org.movo.app.core.Tab
 import org.movo.app.ui.AdaptiveModal
 import org.movo.app.ui.ChoiceRow
 import org.movo.app.ui.MovoChoiceChip
+import org.movo.app.ui.SingleCountryPickerModal
 import org.movo.app.ui.TV_OVERSCAN_HORIZONTAL
 import org.movo.app.ui.TV_OVERSCAN_VERTICAL
 import org.movo.app.ui.TvAssistChip
@@ -103,6 +105,7 @@ import androidx.tv.material3.Text as TvText
 internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) {
     var query by rememberSaveable { mutableStateOf(state.query) }
     var showFilters by remember { mutableStateOf(false) }
+    var showCountryPicker by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val voiceIntent = remember {
         Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -127,6 +130,10 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
     val openFilters = {
         showFilters = true
         if (state.searchFilters.isEmpty()) model.loadSearchFilters()
+    }
+    val openCountryPicker = {
+        showCountryPicker = true
+        model.loadCountries()
     }
 
     if (state.collectionPath != null) {
@@ -161,6 +168,7 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
             chooseHistory = ::search,
             clearHistory = model::clearSearchHistory,
             openFilters = openFilters,
+            openCountryPicker = openCountryPicker,
             open = { url -> model.openDetails(url, url) },
             loadMore = { model.search(state.query, true) },
         )
@@ -174,6 +182,19 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
                 showFilters = false
                 model.openPath(title, path)
             }
+        }
+        if (showCountryPicker) {
+            SingleCountryPickerModal(
+                title = stringResource(R.string.browse_by_country),
+                countries = state.countries,
+                loading = state.countriesLoading,
+                selectedCode = state.country,
+                allowAll = false,
+                isTv = true,
+                onRetry = { model.loadCountries(force = true) },
+                onSelect = { code -> if (code != null) model.openCountryCatalog(code) },
+                dismiss = { showCountryPicker = false },
+            )
         }
         return
     }
@@ -232,11 +253,19 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
                 }
             }
         }
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             FilledTonalButton(openFilters) {
                 Icon(Icons.Default.Tune, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.advanced_search))
+            }
+            FilledTonalButton(openCountryPicker) {
+                Icon(Icons.Default.Public, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.browse_by_country))
             }
         }
         key(state.query) {
@@ -266,6 +295,19 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
             model.openPath(title, path)
         }
     }
+    if (showCountryPicker) {
+        SingleCountryPickerModal(
+            title = stringResource(R.string.browse_by_country),
+            countries = state.countries,
+            loading = state.countriesLoading,
+            selectedCode = state.country,
+            allowAll = false,
+            isTv = false,
+            onRetry = { model.loadCountries(force = true) },
+            onSelect = { code -> if (code != null) model.openCountryCatalog(code) },
+            dismiss = { showCountryPicker = false },
+        )
+    }
 }
 
 @Composable
@@ -279,6 +321,7 @@ internal fun TvSearchContent(
     chooseHistory: (String) -> Unit,
     clearHistory: () -> Unit,
     openFilters: () -> Unit,
+    openCountryPicker: () -> Unit = {},
     open: (String) -> Unit,
     loadMore: () -> Unit,
 ) {
@@ -361,7 +404,10 @@ internal fun TvSearchContent(
                 }
             }
         }
-        Box(Modifier.padding(horizontal = TV_OVERSCAN_HORIZONTAL)) {
+        Row(
+            Modifier.padding(horizontal = TV_OVERSCAN_HORIZONTAL).focusRestorer().focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             TvButton(
                 onClick = openFilters,
                 modifier = Modifier.tvFocusMemory("search:filters").testTag("tv-search-filter-row"),
@@ -369,6 +415,14 @@ internal fun TvSearchContent(
                 TvIcon(Icons.Default.Tune, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 TvText(stringResource(R.string.advanced_search))
+            }
+            TvButton(
+                onClick = openCountryPicker,
+                modifier = Modifier.tvFocusMemory("search:country").testTag("tv-search-country-row"),
+            ) {
+                TvIcon(Icons.Default.Public, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                TvText(stringResource(R.string.browse_by_country))
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {

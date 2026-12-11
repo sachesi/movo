@@ -39,6 +39,16 @@ impl CatalogCategory {
             CatalogCategory::Animation => "Аниме",
         }
     }
+
+    pub fn genre_id(&self) -> Option<&'static str> {
+        match self {
+            CatalogCategory::All => None,
+            CatalogCategory::Films => Some("1"),
+            CatalogCategory::Series => Some("2"),
+            CatalogCategory::Cartoons => Some("3"),
+            CatalogCategory::Animation => Some("82"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,11 +67,11 @@ pub struct MediaItem {
 impl MediaItem {
     /// Whether the listing names one of `countries` as where the title was
     /// made. A listing's info reads "2019, США, Боевики", so the country is
-    /// matched as a whole comma-separated part, reduced to its code the way
-    /// [`parse_country_list`] reduces the names it is given.
+    /// matched as a whole comma- or slash-separated part, reduced to its code
+    /// the way [`parse_country_list`] reduces the names it is given.
     pub fn is_from(&self, countries: &[String]) -> bool {
         self.info.as_deref().is_some_and(|info| {
-            info.split(',')
+            info.split([',', '/'])
                 .map(super::countries::canonical)
                 .any(|part| countries.contains(&part))
         })

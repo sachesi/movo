@@ -22,13 +22,13 @@ import org.robolectric.RobolectricTestRunner
 /** Answers bridge requests from a canned table and records what was asked. */
 private class FakeCore(private val replies: Map<String, String>) : CoreTransport {
     val requested = mutableListOf<String>()
+    val payloads = mutableListOf<kotlinx.serialization.json.JsonObject>()
 
     override fun send(request: String): String {
-        val type = NativeBridge.json.parseToJsonElement(request)
-            .let { it as kotlinx.serialization.json.JsonObject }
-            .getValue("type")
-            .let { (it as kotlinx.serialization.json.JsonPrimitive).content }
+        val jsonObject = NativeBridge.json.parseToJsonElement(request) as kotlinx.serialization.json.JsonObject
+        val type = (jsonObject.getValue("type") as kotlinx.serialization.json.JsonPrimitive).content
         requested += type
+        payloads += jsonObject
         return replies[type] ?: """{"error":"no reply for $type"}"""
     }
 }
@@ -289,5 +289,58 @@ class MovoViewModelTest {
 
         assertEquals("/films/dune", model.state.value.details?.url)
         assertEquals(fetchesBeforeBack, twoTitles.requested.count { it == "details" })
+    }
+
+    @Test
+    fun updatingHiddenCountriesClearsStaleHomeSectionsFromOtherTabsAndAppliesImmediately() = runTest {
+        val homeReply = """{"data":[{"id":"hot","items":[{"id":1,"title":"Film A","url":"/films/a"}]}]}"""
+        val bridge = FakeCore(
+            mapOf(
+                "home" to homeReply,
+                "history" to """{"data":{"entries":[]}}""",
+                "set_hidden_countries" to """{"data":null}""",
+            ),
+        )
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        NativeBridge.transport = bridge
+        NativeBridge.dispatcher = dispatcher
+        val model = MovoViewModel(ApplicationProvider.getApplicationContext())
+        model.loadHome()
+        advanceUntilIdle()
+        assertEquals(1, model.state.value.homeSections.size)
+
+        // Move to another tab before updating hidden countries from Settings.
+        model.selectTab(Tab.History, isTv = false)
+        advanceUntilIdle()
+
+        model.updateHiddenCountries("ru")
+        advanceUntilIdle()
+
+        assertEquals(true, "set_hidden_countries" in bridge.requested)
+        assertEquals(emptyList<org.movo.app.core.HomeSection>(), model.state.value.homeSections)
+    }
+
+    @Test
+    fun countryCatalogFilterPassesCountryAndSwitchesToBrowse() = runTest {
+        val bridge = FakeCore(
+            mapOf(
+                "catalog" to CATALOG_REPLY,
+                "set_hidden_countries" to """{"data":null}""",
+            ),
+        )
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        NativeBridge.transport = bridge
+        NativeBridge.dispatcher = dispatcher
+        val model = MovoViewModel(ApplicationProvider.getApplicationContext())
+
+        model.openCountryCatalog("jp")
+        advanceUntilIdle()
+
+        assertEquals(Tab.Catalog, model.state.value.tab)
+        assertEquals("jp", model.state.value.country)
+        val catalogPayload = bridge.payloads.last { (it["type"] as kotlinx.serialization.json.JsonPrimitive).content == "catalog" }
+        assertEquals("jp", (catalogPayload["country"] as kotlinx.serialization.json.JsonPrimitive).content)
     }
 }

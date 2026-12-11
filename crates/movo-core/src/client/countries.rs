@@ -74,7 +74,7 @@ pub fn entries() -> Vec<CountryEntry> {
 }
 
 static ALIAS_TO_CODE: LazyLock<HashMap<String, &'static str>> = LazyLock::new(|| {
-    let mut map = HashMap::with_capacity(COUNTRIES.len() * 4);
+    let mut map = HashMap::with_capacity(COUNTRIES.len() * 5);
     for country in COUNTRIES {
         map.insert(country.code.to_string(), country.code);
         for name in country.names() {
@@ -85,13 +85,56 @@ static ALIAS_TO_CODE: LazyLock<HashMap<String, &'static str>> = LazyLock::new(||
 });
 
 /// The code of the country `name` refers to, or the name itself, trimmed and
-/// lower-cased, when no country is known by it.
+/// lower-cased, when no country is known by it. Handles parenthetical
+/// qualifiers such as `"Германия (ФРГ)"`.
 pub fn canonical(name: &str) -> String {
-    let name = name.trim().to_lowercase();
-    ALIAS_TO_CODE
-        .get(&name)
-        .map(|code| (*code).to_string())
-        .unwrap_or(name)
+    let normalized = name.trim().to_lowercase();
+    if let Some(code) = ALIAS_TO_CODE.get(&normalized) {
+        return (*code).to_string();
+    }
+    if let Some((base, rest)) = normalized.split_once('(') {
+        if let Some(code) = ALIAS_TO_CODE.get(base.trim()) {
+            return (*code).to_string();
+        }
+        let inner = rest.trim_end_matches(')').trim();
+        if let Some(code) = ALIAS_TO_CODE.get(inner) {
+            return (*code).to_string();
+        }
+    }
+    normalized
+}
+
+/// The provider's `/country/<name>/` path for `code_or_name`, using `+` for
+/// spaces and uppercase percent-encoding for UTF-8 bytes as the site expects.
+pub fn provider_path(code_or_name: &str) -> Option<String> {
+    let trimmed = code_or_name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let code = canonical(trimmed);
+    let site_name = COUNTRIES
+        .iter()
+        .find(|country| country.code == code)
+        .map(|country| country.ru)
+        .unwrap_or(trimmed);
+    Some(format!("country/{}/", encode_path_segment(site_name)))
+}
+
+fn encode_path_segment(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len() * 3);
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(byte as char);
+            }
+            b' ' => encoded.push('+'),
+            other => {
+                use std::fmt::Write as _;
+                let _ = write!(encoded, "%{other:02X}");
+            }
+        }
+    }
+    encoded
 }
 
 macro_rules! country {
@@ -107,7 +150,17 @@ macro_rules! country {
 }
 
 pub static COUNTRIES: &[Country] = &[
-    country!("us", "USA", "США", "США", "united states", "america"),
+    country!(
+        "us",
+        "USA",
+        "США",
+        "США",
+        "united states",
+        "america",
+        "соединенные штаты",
+        "соединённые штаты",
+        "сполучені штати"
+    ),
     country!(
         "gb",
         "United Kingdom",
@@ -120,10 +173,28 @@ pub static COUNTRIES: &[Country] = &[
         "англия",
         "англія"
     ),
-    country!("ru", "Russia", "Россия", "Росія", "russian federation"),
+    country!(
+        "ru",
+        "Russia",
+        "Россия",
+        "Росія",
+        "russian federation",
+        "рф",
+        "российская федерация",
+        "російська федерація"
+    ),
     country!("ua", "Ukraine", "Украина", "Україна"),
     country!("fr", "France", "Франция", "Франція"),
-    country!("de", "Germany", "Германия", "Німеччина"),
+    country!(
+        "de",
+        "Germany",
+        "Германия",
+        "Німеччина",
+        "германия (фрг)",
+        "германия (гдр)",
+        "фрг",
+        "гдр"
+    ),
     country!("it", "Italy", "Италия", "Італія"),
     country!("es", "Spain", "Испания", "Іспанія"),
     country!("jp", "Japan", "Япония", "Японія"),
@@ -135,9 +206,10 @@ pub static COUNTRIES: &[Country] = &[
         "korea",
         "южная корея",
         "корея",
-        "корея південна"
+        "корея південна",
+        "республика корея"
     ),
-    country!("cn", "China", "Китай", "Китай"),
+    country!("cn", "China", "Китай", "Китай", "кнр"),
     country!("in", "India", "Индия", "Індія"),
     country!("tr", "Turkey", "Турция", "Туреччина", "türkiye"),
     country!("ca", "Canada", "Канада", "Канада"),
@@ -157,14 +229,23 @@ pub static COUNTRIES: &[Country] = &[
     country!("nz", "New Zealand", "Новая Зеландия", "Нова Зеландія"),
     country!("hk", "Hong Kong", "Гонконг", "Гонконг"),
     country!("tw", "Taiwan", "Тайвань", "Тайвань"),
-    country!("th", "Thailand", "Таиланд", "Таїланд"),
-    country!("by", "Belarus", "Беларусь", "Білорусь", "белоруссия"),
+    country!("th", "Thailand", "Таиланд", "Таїланд", "тайланд"),
+    country!(
+        "by",
+        "Belarus",
+        "Беларусь",
+        "Білорусь",
+        "белоруссия",
+        "білорусія"
+    ),
     country!("kz", "Kazakhstan", "Казахстан", "Казахстан"),
     country!("ge", "Georgia", "Грузия", "Грузія"),
     country!("am", "Armenia", "Армения", "Вірменія"),
     country!("az", "Azerbaijan", "Азербайджан", "Азербайджан"),
     country!("uz", "Uzbekistan", "Узбекистан", "Узбекистан"),
     country!("kg", "Kyrgyzstan", "Киргизия", "Киргизстан", "кыргызстан"),
+    country!("tj", "Tajikistan", "Таджикистан", "Таджикистан"),
+    country!("tm", "Turkmenistan", "Туркменистан", "Туркменістан"),
     country!("md", "Moldova", "Молдова", "Молдова", "молдавия"),
     country!("lt", "Lithuania", "Литва", "Литва"),
     country!("lv", "Latvia", "Латвия", "Латвія"),
@@ -198,15 +279,60 @@ pub static COUNTRIES: &[Country] = &[
     country!("bg", "Bulgaria", "Болгария", "Болгарія"),
     country!("rs", "Serbia", "Сербия", "Сербія"),
     country!("hr", "Croatia", "Хорватия", "Хорватія"),
+    country!("si", "Slovenia", "Словения", "Словенія"),
     country!("sk", "Slovakia", "Словакия", "Словаччина"),
     country!("is", "Iceland", "Исландия", "Ісландія"),
     country!("lu", "Luxembourg", "Люксембург", "Люксембург"),
+    country!("cy", "Cyprus", "Кипр", "Кіпр"),
+    country!("mt", "Malta", "Мальта", "Мальта"),
+    country!("al", "Albania", "Албания", "Албанія"),
+    country!(
+        "ba",
+        "Bosnia and Herzegovina",
+        "Босния и Герцеговина",
+        "Боснія і Герцеговина"
+    ),
+    country!("me", "Montenegro", "Черногория", "Чорногорія"),
+    country!(
+        "mk",
+        "North Macedonia",
+        "Северная Македония",
+        "Північна Македонія",
+        "македония",
+        "македонія"
+    ),
     country!("co", "Colombia", "Колумбия", "Колумбія"),
     country!("cl", "Chile", "Чили", "Чилі"),
+    country!("pe", "Peru", "Перу", "Перу"),
+    country!("ve", "Venezuela", "Венесуэла", "Венесуела"),
+    country!("uy", "Uruguay", "Уругвай", "Уругвай"),
+    country!("cu", "Cuba", "Куба", "Куба"),
+    country!("do", "Dominican Republic", "Доминикана", "Домінікана"),
+    country!("my", "Malaysia", "Малайзия", "Малайзія"),
+    country!("sg", "Singapore", "Сингапур", "Сінгапур"),
     country!("ph", "Philippines", "Филиппины", "Філіппіни"),
     country!("id", "Indonesia", "Индонезия", "Індонезія"),
     country!("vn", "Vietnam", "Вьетнам", "В'єтнам"),
+    country!("mn", "Mongolia", "Монголия", "Монголія"),
+    country!("lk", "Sri Lanka", "Шри-Ланка", "Шрі-Ланка"),
+    country!("bd", "Bangladesh", "Бангладеш", "Бангладеш"),
+    country!("kh", "Cambodia", "Камбоджа", "Камбоджа"),
+    country!("ma", "Morocco", "Марокко", "Марокко"),
+    country!("tn", "Tunisia", "Тунис", "Туніс"),
+    country!("lb", "Lebanon", "Ливан", "Ліван"),
+    country!("jo", "Jordan", "Иордания", "Йорданія"),
+    country!("ps", "Palestine", "Палестина", "Палестина"),
+    country!("sy", "Syria", "Сирия", "Сирія"),
+    country!(
+        "kp",
+        "North Korea",
+        "Корея Северная",
+        "Північна Корея",
+        "северная корея"
+    ),
     country!("su", "USSR", "СССР", "СРСР", "soviet union"),
+    country!("cs", "Czechoslovakia", "Чехословакия", "Чехословаччина"),
+    country!("yu", "Yugoslavia", "Югославия", "Югославія"),
 ];
 
 #[cfg(test)]
@@ -221,6 +347,22 @@ mod tests {
         assert_eq!(canonical("ru"), "ru");
         assert_eq!(canonical("Корея Южная"), "kr");
         assert_eq!(canonical("Південна Корея"), "kr");
+        assert_eq!(canonical("Германия (ФРГ)"), "de");
+        assert_eq!(canonical("Малайзия"), "my");
+        assert_eq!(canonical("Чехословакия"), "cs");
+    }
+
+    #[test]
+    fn provider_path_encodes_site_names_with_plus_for_spaces() {
+        assert_eq!(
+            provider_path("us").as_deref(),
+            Some("country/%D0%A1%D0%A8%D0%90/")
+        );
+        assert_eq!(
+            provider_path("kr").as_deref(),
+            Some("country/%D0%9A%D0%BE%D1%80%D0%B5%D1%8F+%D0%AE%D0%B6%D0%BD%D0%B0%D1%8F/")
+        );
+        assert_eq!(provider_path("   "), None);
     }
 
     #[test]

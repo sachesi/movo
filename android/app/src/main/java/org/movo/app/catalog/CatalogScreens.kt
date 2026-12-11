@@ -11,6 +11,7 @@ package org.movo.app.catalog
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,11 +39,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -67,6 +70,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -84,6 +88,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -91,6 +96,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.os.ConfigurationCompat
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.SelectableChipScale
 import coil3.compose.AsyncImage
@@ -116,6 +122,7 @@ import org.movo.app.ui.MediaGridSkeleton
 import org.movo.app.ui.MovoChoiceChip
 import org.movo.app.ui.ScrollToTopButton
 import org.movo.app.ui.ScrollToTopOnReselect
+import org.movo.app.ui.SingleCountryPickerModal
 import org.movo.app.ui.TV_OVERSCAN_HORIZONTAL
 import org.movo.app.ui.TV_OVERSCAN_VERTICAL
 import org.movo.app.ui.TvCard
@@ -123,6 +130,7 @@ import org.movo.app.ui.TvFilterChip
 import org.movo.app.ui.TvFocusPivot
 import org.movo.app.ui.TvHomeSkeleton
 import org.movo.app.ui.TvIconButton
+import org.movo.app.ui.localizedCountryName
 import org.movo.app.ui.placeholderTile
 import org.movo.app.ui.sectionHeading
 import org.movo.app.ui.tvFocusMemory
@@ -136,8 +144,34 @@ internal fun CatalogScreen(
     compactHeight: Boolean,
     model: MovoViewModel,
 ) {
+    var showCountryPicker by remember { mutableStateOf(false) }
+    val language = ConfigurationCompat.getLocales(LocalConfiguration.current)[0]?.language
+    val selectedCountryLabel = remember(state.country, state.countries, language) {
+        localizedCountryName(state.country, state.countries, language)
+    }
+    LaunchedEffect(model, state.catalogView) {
+        if (state.catalogView == CatalogView.Browse) model.loadCountries()
+    }
     if (isTv) {
-        TvCatalogSurface(state, model)
+        TvCatalogSurface(
+            state = state,
+            countryLabel = selectedCountryLabel,
+            onOpenCountryPicker = { showCountryPicker = true; model.loadCountries() },
+            model = model,
+        )
+        if (showCountryPicker) {
+            SingleCountryPickerModal(
+                title = stringResource(R.string.country),
+                countries = state.countries,
+                loading = state.countriesLoading,
+                selectedCode = state.country,
+                allowAll = true,
+                isTv = true,
+                onRetry = { model.loadCountries(force = true) },
+                onSelect = { code -> model.setCatalog(country = code) },
+                dismiss = { showCountryPicker = false },
+            )
+        }
         return
     }
     if (state.catalogView == CatalogView.Home) {
@@ -166,7 +200,7 @@ internal fun CatalogScreen(
         }
         return
     }
-    key(state.category, state.sort) {
+    key(state.category, state.sort, state.country) {
         MediaGrid(
             items = state.items,
             isTv = false,
@@ -185,16 +219,41 @@ internal fun CatalogScreen(
                         onSelect = model::setCatalogView,
                         modifier = Modifier.padding(bottom = 4.dp),
                     )
-                    CatalogFilterControls(state, compactHeight, model = model)
+                    CatalogFilterControls(
+                        state = state,
+                        compactHeight = compactHeight,
+                        countryLabel = selectedCountryLabel,
+                        onOpenCountryPicker = { showCountryPicker = true; model.loadCountries() },
+                        onClearCountry = { model.setCatalog(country = null) },
+                        model = model,
+                    )
                 }
             },
             loadMore = { model.loadCatalog(true) },
         )
     }
+    if (showCountryPicker) {
+        SingleCountryPickerModal(
+            title = stringResource(R.string.country),
+            countries = state.countries,
+            loading = state.countriesLoading,
+            selectedCode = state.country,
+            allowAll = true,
+            isTv = false,
+            onRetry = { model.loadCountries(force = true) },
+            onSelect = { code -> model.setCatalog(country = code) },
+            dismiss = { showCountryPicker = false },
+        )
+    }
 }
 
 @Composable
-private fun TvCatalogSurface(state: AppState, model: MovoViewModel) {
+private fun TvCatalogSurface(
+    state: AppState,
+    countryLabel: String?,
+    onOpenCountryPicker: () -> Unit,
+    model: MovoViewModel,
+) {
     Column(Modifier.fillMaxSize()) {
         LazyRow(
             contentPadding = PaddingValues(
@@ -244,8 +303,48 @@ private fun TvCatalogSurface(state: AppState, model: MovoViewModel) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.focusRestorer().focusGroup(),
             ) {
+                item("tv-country-filter") {
+                    TvFilterChip(
+                        selected = state.country != null,
+                        onClick = onOpenCountryPicker,
+                        modifier = Modifier.tvFocusMemory("catalog:country"),
+                        scale = SelectableChipScale.None,
+                        trailingIcon = if (state.country != null) {
+                            { TvIcon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else null,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (state.country == null) {
+                                TvIcon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            TvText(countryLabel ?: stringResource(R.string.country))
+                        }
+                    }
+                }
+                if (state.country != null) {
+                    item("tv-country-clear") {
+                        TvFilterChip(
+                            selected = false,
+                            onClick = { model.setCatalog(country = null) },
+                            modifier = Modifier.tvFocusMemory("catalog:country:clear"),
+                            scale = SelectableChipScale.None,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                TvIcon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                TvText(stringResource(R.string.all_countries))
+                            }
+                        }
+                    }
+                }
                 items(SORT_OPTIONS, key = { it.first }) { (value, label) ->
                     TvFilterChip(
                         selected = state.sort == value,
@@ -255,7 +354,7 @@ private fun TvCatalogSurface(state: AppState, model: MovoViewModel) {
                     ) { TvText(stringResource(label)) }
                 }
             }
-            key(state.category, state.sort) {
+            key(state.category, state.sort, state.country) {
                 MediaGrid(
                     items = state.items,
                     isTv = true,
@@ -303,10 +402,36 @@ private fun CatalogModeHeader(
 private fun CatalogFilterControls(
     state: AppState,
     compactHeight: Boolean,
+    countryLabel: String?,
+    onOpenCountryPicker: () -> Unit,
+    onClearCountry: () -> Unit,
     model: MovoViewModel,
 ) {
     val categoryDesc = stringResource(R.string.category)
     val sortDesc = stringResource(R.string.sort_by)
+    val countryChip: @Composable () -> Unit = {
+        MovoChoiceChip(
+            selected = state.country != null,
+            onClick = onOpenCountryPicker,
+            label = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (state.country == null) {
+                        Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    Text(countryLabel ?: stringResource(R.string.country))
+                }
+            },
+            trailingIcon = if (state.country != null) {
+                {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = stringResource(R.string.all_countries),
+                        modifier = Modifier.size(16.dp).clickable(onClick = onClearCountry),
+                    )
+                }
+            } else null,
+        )
+    }
     if (compactHeight) {
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -321,6 +446,7 @@ private fun CatalogFilterControls(
                 )
             }
             item { VerticalDivider(Modifier.height(28.dp)) }
+            item("country-chip") { countryChip() }
             items(SORT_OPTIONS, key = { it.first }) { (value, label) ->
                 MovoChoiceChip(
                     selected = state.sort == value,
@@ -344,8 +470,10 @@ private fun CatalogFilterControls(
         }
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.semantics { contentDescription = sortDesc },
         ) {
+            item("country-chip") { countryChip() }
             items(SORT_OPTIONS, key = { it.first }) { (value, label) ->
                 MovoChoiceChip(
                     selected = state.sort == value,

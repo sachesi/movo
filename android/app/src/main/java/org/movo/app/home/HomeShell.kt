@@ -39,6 +39,7 @@ import org.movo.app.core.Country
 import org.movo.app.core.MovoViewModel
 import org.movo.app.core.Tab
 import org.movo.app.settings.AppSettings
+import org.movo.app.settings.Keys
 import org.movo.app.settings.save
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -204,7 +205,7 @@ internal fun HomeFlow(
                                 ) {
                                     HomeTabs(state, compactHeight, model)
                                 }
-                                Section.Settings -> SettingsDestination(settings, false, state.countries, model)
+                                Section.Settings -> SettingsDestination(settings, false, state.countries, state.countriesLoading, model)
                             }
                         }
                     }
@@ -287,7 +288,7 @@ private fun TvHomeFlow(
                 CompositionLocalProvider(LocalTvFocusMemory provides focusMemory) {
                     when (section) {
                         Section.Home -> HomeTabContent(state.tab, state, true, compactHeight, model)
-                        Section.Settings -> SettingsDestination(settings, true, state.countries, model)
+                        Section.Settings -> SettingsDestination(settings, true, state.countries, state.countriesLoading, model)
                     }
                 }
             }
@@ -556,16 +557,33 @@ private fun TvDrawerItem(
 }
 
 @Composable
-private fun SettingsDestination(settings: AppSettings, isTv: Boolean, countries: List<Country>, model: MovoViewModel) {
+private fun SettingsDestination(
+    settings: AppSettings,
+    isTv: Boolean,
+    countries: List<Country>,
+    countriesLoading: Boolean,
+    model: MovoViewModel,
+) {
     LaunchedEffect(model) { model.loadCountries() }
     val actions = remember(model) {
         object : SettingsActions {
             override fun <T> save(key: Preferences.Key<T>, value: T) {
-                model.saveSetting(key, value)
+                if (key == Keys.HIDDEN_COUNTRIES && value is String) {
+                    model.updateHiddenCountries(value)
+                } else {
+                    model.saveSetting(key, value)
+                }
             }
         }
     }
-    SettingsContent(settings = settings, isTv = isTv, actions = actions, countries = countries)
+    SettingsContent(
+        settings = settings,
+        isTv = isTv,
+        actions = actions,
+        countries = countries,
+        countriesLoading = countriesLoading,
+        onRetryCountries = { model.loadCountries(force = true) },
+    )
 }
 
 @Composable

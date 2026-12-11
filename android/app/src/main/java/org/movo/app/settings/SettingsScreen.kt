@@ -13,34 +13,26 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -71,14 +63,15 @@ import org.movo.app.R
 import org.movo.app.core.Country
 import org.movo.app.core.Tab
 import org.movo.app.home.label
-import org.movo.app.ui.AdaptiveModal
 import org.movo.app.ui.MovoChoiceChip
+import org.movo.app.ui.MultiCountryPickerModal
 import org.movo.app.ui.TV_OVERSCAN_HORIZONTAL
 import org.movo.app.ui.TV_OVERSCAN_VERTICAL
-import org.movo.app.ui.TvButton
 import org.movo.app.ui.TvFilterChip
 import org.movo.app.ui.TvFocusPivot
 import org.movo.app.ui.TvListItem
+import org.movo.app.ui.localizedCountryName
+import org.movo.app.ui.parseSelectedCountryCodes
 import org.movo.app.ui.sectionHeading
 import org.movo.app.ui.tvFocusMemory
 import androidx.tv.material3.Icon as TvIcon
@@ -100,6 +93,8 @@ fun SettingsContent(
     actions: SettingsActions,
     modifier: Modifier = Modifier,
     countries: List<Country> = emptyList(),
+    countriesLoading: Boolean = false,
+    onRetryCountries: () -> Unit = {},
 ) {
     var showCountriesPicker by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -286,11 +281,15 @@ fun SettingsContent(
     }
 
     if (showCountriesPicker) {
-        CountryPickerModal(
+        MultiCountryPickerModal(
+            title = stringResource(R.string.hidden_countries),
+            hint = stringResource(R.string.hidden_countries_hint),
             countries = countries,
+            loading = countriesLoading,
             value = settings.hiddenCountries,
             isTv = isTv,
-            onValueChange = { actions.save(Keys.HIDDEN_COUNTRIES, it) },
+            onRetry = onRetryCountries,
+            onApply = { actions.save(Keys.HIDDEN_COUNTRIES, it) },
             dismiss = { showCountriesPicker = false },
         )
     }
@@ -304,13 +303,10 @@ private fun HiddenCountriesSummaryRow(
     onOpen: () -> Unit,
 ) {
     val language = ConfigurationCompat.getLocales(LocalConfiguration.current)[0]?.language
-    val tokens = remember(value) { value.split(',').map { it.trim() }.filter { it.isNotEmpty() } }
-    val selectedNames = remember(tokens, countries, language) {
-        tokens.map { token ->
-            val lower = token.lowercase()
-            val match = countries.firstOrNull { lower in it.aliases || lower == it.code }
-            match?.localizedName(language) ?: token
-        }.distinct()
+    val selectedNames = remember(value, countries, language) {
+        parseSelectedCountryCodes(value, countries)
+            .mapNotNull { localizedCountryName(it, countries, language) }
+            .distinct()
     }
     val summary = when {
         selectedNames.isEmpty() -> stringResource(R.string.hidden_countries_none)
@@ -338,109 +334,6 @@ private fun HiddenCountriesSummaryRow(
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         )
     }
-}
-
-@Composable
-private fun CountryPickerModal(
-    countries: List<Country>,
-    value: String,
-    isTv: Boolean,
-    onValueChange: (String) -> Unit,
-    dismiss: () -> Unit,
-) {
-    val language = ConfigurationCompat.getLocales(LocalConfiguration.current)[0]?.language
-    val named = remember(countries, language) {
-        countries.map { it to it.localizedName(language) }.sortedBy { (_, name) -> name }
-    }
-    val tokens = remember(value) { value.split(',').map { it.trim() }.filter { it.isNotEmpty() } }
-    fun canonical(token: String) =
-        countries.firstOrNull { token.lowercase() in it.aliases || token.lowercase() == it.code }?.code ?: token.lowercase()
-    val hidden = remember(tokens, countries) { tokens.map(::canonical).toSet() }
-    var filter by remember { mutableStateOf("") }
-    val filtered = remember(named, filter) {
-        if (filter.isBlank()) named
-        else named.filter { (country, name) ->
-            name.contains(filter.trim(), ignoreCase = true) ||
-                country.aliases.any { it.contains(filter.trim(), ignoreCase = true) }
-        }
-    }
-
-    AdaptiveModal(isTv, dismiss) {
-        Column(
-            Modifier.fillMaxHeight(if (isTv) 1f else 0.85f).padding(horizontal = 24.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.hidden_countries), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.sectionHeading())
-                    Text(stringResource(R.string.hidden_countries_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (tokens.isNotEmpty()) {
-                    if (isTv) {
-                        TvButton(onClick = { onValueChange("") }) { TvText(stringResource(R.string.clear)) }
-                    } else {
-                        TextButton(onClick = { onValueChange("") }) { Text(stringResource(R.string.clear)) }
-                    }
-                }
-            }
-            if (!isTv) {
-                OutlinedTextField(
-                    value = filter,
-                    onValueChange = { filter = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.filter_countries)) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    trailingIcon = if (filter.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { filter = "" }) {
-                                Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.clear_search))
-                            }
-                        }
-                    } else null,
-                )
-            }
-            LazyColumn(
-                Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                items(filtered, key = { (country, _) -> country.code }) { (country, name) ->
-                    val selected = country.code in hidden
-                    val toggle = {
-                        val kept = tokens.filter { canonical(it) != country.code }
-                        onValueChange((if (selected) kept else kept + country.code).joinToString(", "))
-                    }
-                    if (isTv) {
-                        TvListItem(
-                            selected = false,
-                            onClick = toggle,
-                            headlineContent = { TvText(name) },
-                            trailingContent = { Checkbox(selected, null) },
-                            modifier = Modifier.fillMaxWidth(),
-                            scale = ListItemScale.None,
-                        )
-                    } else {
-                        ListItem(
-                            headlineContent = { Text(name) },
-                            trailingContent = { Checkbox(selected, null) },
-                            modifier = Modifier.toggleable(value = selected, role = Role.Checkbox, onValueChange = { toggle() }),
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        )
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                if (isTv) TvButton(onClick = dismiss) { TvText(stringResource(R.string.done)) }
-                else TextButton(onClick = dismiss) { Text(stringResource(R.string.done)) }
-            }
-        }
-    }
-}
-
-private fun Country.localizedName(language: String?): String = when (language) {
-    "uk" -> name.uk
-    "ru" -> name.ru
-    else -> name.en
 }
 
 @Composable

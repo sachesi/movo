@@ -109,7 +109,12 @@
         <item quantity="other">Приховано %1$d країни</item>
     </plurals>
     <string name="filter_countries">Пошук країни</string>
-    <string name="done">Готово</string>
+    <string name="country">Країна</string>
+    <string name="all_countries">Усі країни</string>
+    <string name="browse_by_country">За країною</string>
+    <string name="popular_countries">Популярні</string>
+    <string name="apply">Застосувати</string>
+    <string name="no_countries_match">Країни не знайдено</string>
     <string name="confirm">Підтвердити</string>
     <string name="clear_search">Очистити пошук</string>
     <string name="watched">Переглянуто</string>

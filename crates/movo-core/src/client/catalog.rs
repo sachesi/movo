@@ -33,17 +33,35 @@ pub async fn fetch_catalog(
     filter: Option<&str>, // "popular", "watching", "new", "last"
     page: usize,
 ) -> Result<Vec<MediaItem>, String> {
-    let mut url_path = category.path().to_string();
+    fetch_catalog_for_country(session, None, category, filter, page).await
+}
+
+pub async fn fetch_catalog_for_country(
+    session: &RezkaSession,
+    country: Option<&str>,
+    category: CatalogCategory,
+    filter: Option<&str>,
+    page: usize,
+) -> Result<Vec<MediaItem>, String> {
+    let mut url_path = match country.and_then(super::countries::provider_path) {
+        Some(country_path) => country_path,
+        None => category.path().to_string(),
+    };
 
     if page > 1 {
-        url_path.push_str(&format!("page/{}/", page));
+        url_path.push_str(&format!("page/{page}/"));
     }
 
     let mut query_params = Vec::new();
     if let Some(f) = filter {
         let f_clean = f.trim_matches('/');
         if !f_clean.is_empty() {
-            query_params.push(format!("filter={}", f_clean));
+            query_params.push(format!("filter={f_clean}"));
+        }
+    }
+    if country.and_then(super::countries::provider_path).is_some() {
+        if let Some(genre_id) = category.genre_id() {
+            query_params.push(format!("genre={genre_id}"));
         }
     }
 

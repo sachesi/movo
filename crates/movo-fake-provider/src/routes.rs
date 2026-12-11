@@ -203,11 +203,27 @@ fn get(request: &Request, state: &State, base: &str) -> Response {
         let announced: Vec<Title> = catalog::title(ANNOUNCED_TITLE_ID).into_iter().collect();
         return listing_response(&announced, page, account, base);
     }
-    if section == "new"
-        || section.starts_with("collections/")
-        || section.starts_with("country/")
-        || section.starts_with("year/")
-    {
+    if let Some(country) = section.strip_prefix("country/") {
+        let target = country.trim_matches('/').to_lowercase();
+        let genre_kind = request
+            .query
+            .get("genre")
+            .and_then(|value| match value.as_str() {
+                "1" => Some(Kind::Film),
+                "2" => Some(Kind::Series),
+                "3" => Some(Kind::Cartoon),
+                "82" => Some(Kind::Anime),
+                _ => None,
+            });
+        let matched: Vec<Title> = catalog::all()
+            .filter(|title| {
+                title.country.to_lowercase() == target
+                    && genre_kind.is_none_or(|kind| title.kind == kind)
+            })
+            .collect();
+        return listing_response(&matched, page, account, base);
+    }
+    if section == "new" || section.starts_with("collections/") || section.starts_with("year/") {
         let all: Vec<Title> = catalog::all().collect();
         return listing_response(&all, page, account, base);
     }

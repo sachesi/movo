@@ -44,6 +44,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
@@ -77,6 +78,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import org.movo.app.R
@@ -274,10 +277,14 @@ internal fun AdaptiveModal(
     content: @Composable () -> Unit,
 ) {
     if (isTv) {
-        BasicAlertDialog(onDismissRequest = dismiss) {
+        Dialog(
+            onDismissRequest = dismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
             Surface(
                 modifier = Modifier
-                    .widthIn(max = 760.dp)
+                    .fillMaxWidth(0.84f)
+                    .widthIn(max = 780.dp)
                     .fillMaxHeight(0.88f)
                     // Without a group to enter, the first press of the D-pad after the sheet
                     // opens lands nowhere.
