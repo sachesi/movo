@@ -149,6 +149,7 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
                     open = { url -> model.openDetails(url, url) },
                     emptyTitle = stringResource(R.string.collection_empty),
                     emptyIcon = Icons.Default.CollectionsBookmark,
+                    topPadding = 12.dp,
                     reselectTab = Tab.Search,
                     loadMore = { model.loadPath(append = true) },
                 )
@@ -272,13 +273,14 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
             MediaGrid(
                 items = state.items,
                 isTv = false,
-                loading = state.loading,
+                loading = state.loading && state.query.isNotBlank(),
                 hasMore = state.hasMoreItems,
                 focusedUrl = state.focusedUrl,
                 open = { url -> model.openDetails(url, url) },
                 emptyTitle = searchEmptyTitle(state.query),
                 emptyHint = searchEmptyHint(state.query),
                 emptyIcon = searchEmptyIcon(state.query),
+                topPadding = 8.dp,
                 reselectTab = Tab.Search,
                 loadMore = { model.search(state.query, true) },
             )
@@ -430,13 +432,14 @@ internal fun TvSearchContent(
                 MediaGrid(
                     items = state.items,
                     isTv = true,
-                    loading = state.loading,
+                    loading = state.loading && state.query.isNotBlank(),
                     hasMore = state.hasMoreItems,
                     focusedUrl = state.focusedUrl,
                     open = open,
                     emptyTitle = searchEmptyTitle(state.query),
                     emptyHint = searchEmptyHint(state.query),
                     emptyIcon = searchEmptyIcon(state.query),
+                    topPadding = 12.dp,
                     loadMore = loadMore,
                 )
             }

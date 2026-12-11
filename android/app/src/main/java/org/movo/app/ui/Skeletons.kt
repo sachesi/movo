@@ -77,32 +77,34 @@ internal fun Loading(label: String) = Box(
 }
 
 @Composable
-internal fun TvHomeSkeleton() {
+internal fun TvHomeSkeleton(topPadding: Dp = TV_OVERSCAN_VERTICAL) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("tv-home-placeholder-list"),
-        contentPadding = PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        contentPadding = PaddingValues(top = topPadding, bottom = TV_OVERSCAN_VERTICAL),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         items(5) { rail ->
             Column(
                 Modifier.testTag("tv-home-placeholder-rail-$rail"),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(
                     Modifier
+                        .padding(horizontal = TV_OVERSCAN_HORIZONTAL)
                         .width(180.dp)
                         .height(24.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                 )
                 LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     userScrollEnabled = false,
-                    modifier = Modifier.testTag("tv-home-placeholder-row-$rail"),
+                    modifier = Modifier.fillMaxWidth().testTag("tv-home-placeholder-row-$rail"),
                 ) {
                     items(7) { card ->
                         Column(
-                            Modifier.width(176.dp).testTag("tv-home-placeholder-card-$rail-$card"),
+                            Modifier.width(156.dp).testTag("tv-home-placeholder-card-$rail-$card"),
                         ) {
                             Box(
                                 Modifier
@@ -129,7 +131,10 @@ internal fun TvHomeSkeleton() {
 
 /** Shimmering poster placeholders that mirror the real grid geometry. */
 @Composable
-internal fun MediaGridSkeleton(isTv: Boolean) {
+internal fun MediaGridSkeleton(
+    isTv: Boolean,
+    topPadding: Dp = if (isTv) TV_OVERSCAN_VERTICAL else 12.dp,
+) {
     // A television draws the placeholders still: the pulse redraws the whole grid every frame
     // for as long as the load runs, on hardware that has no frames to spare.
     val alpha: () -> Float = if (isTv) {
@@ -151,9 +156,14 @@ internal fun MediaGridSkeleton(isTv: Boolean) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(if (isTv) 156.dp else 112.dp),
         contentPadding = if (isTv) {
-            PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL)
+            PaddingValues(
+                start = TV_OVERSCAN_HORIZONTAL,
+                end = TV_OVERSCAN_HORIZONTAL,
+                top = topPadding,
+                bottom = TV_OVERSCAN_VERTICAL,
+            )
         } else {
-            PaddingValues(12.dp)
+            PaddingValues(start = 12.dp, end = 12.dp, top = topPadding, bottom = 12.dp)
         },
         horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 10.dp),
         verticalArrangement = Arrangement.spacedBy(if (isTv) 20.dp else 14.dp),

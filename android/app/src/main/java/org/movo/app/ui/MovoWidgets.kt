@@ -43,6 +43,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
@@ -314,10 +315,11 @@ fun <T> ChoiceRow(
     modifier: Modifier = Modifier,
     isTv: Boolean = false,
 ) {
-    Column(modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium)
         LazyRow(
             Modifier.selectableGroup().then(if (isTv) Modifier.focusRestorer().focusGroup() else Modifier),
+            contentPadding = PaddingValues(vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(values, key = itemKey) { value ->

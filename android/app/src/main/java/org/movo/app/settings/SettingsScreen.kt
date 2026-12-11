@@ -12,10 +12,8 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -107,15 +105,19 @@ fun SettingsContent(
         TvFocusPivot {
             LazyColumn(
                 Modifier
-                    .widthIn(max = 720.dp)
+                    .widthIn(max = if (isTv) 860.dp else 720.dp)
                     .fillMaxWidth()
-                    .align(Alignment.TopCenter)
+                    .align(if (isTv) Alignment.TopStart else Alignment.TopCenter)
                     .then(if (isTv) Modifier.testTag("tv-settings-list") else Modifier)
                     .then(if (isTv) Modifier.focusRestorer().focusGroup() else Modifier),
-                contentPadding = if (isTv) PaddingValues(vertical = TV_OVERSCAN_VERTICAL) else PaddingValues(),
+                contentPadding = if (isTv) {
+                    PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL)
+                } else {
+                    PaddingValues(top = 8.dp, bottom = 24.dp)
+                },
             ) {
                 item("general") {
-                    SettingsGroup(title = stringResource(R.string.settings_group_general), isTv = isTv) {
+                    SettingsGroup(title = stringResource(R.string.settings_group_general), isTv = isTv, isFirst = true) {
                         ChoiceSection(
                             title = stringResource(R.string.layout_mode),
                             values = LayoutMode.entries,
@@ -265,7 +267,7 @@ fun SettingsContent(
 
                 if (version.isNotBlank()) {
                     item("version") {
-                        val inset = if (isTv) TV_OVERSCAN_HORIZONTAL else 20.dp
+                        val inset = if (isTv) 4.dp else 20.dp
                         Text(
                             "${stringResource(R.string.app_name)} · ${stringResource(R.string.about_version, version)}",
                             style = MaterialTheme.typography.labelMedium,
@@ -274,8 +276,6 @@ fun SettingsContent(
                         )
                     }
                 }
-
-                item("bottom-spacer") { Spacer(Modifier.height(if (isTv) TV_OVERSCAN_VERTICAL else 24.dp)) }
             }
         }
     }
@@ -340,25 +340,27 @@ private fun HiddenCountriesSummaryRow(
 private fun SettingsGroup(
     title: String,
     isTv: Boolean,
+    isFirst: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val inset = if (isTv) TV_OVERSCAN_HORIZONTAL else 16.dp
+    val inset = if (isTv) 0.dp else 16.dp
+    val topSpace = if (isFirst) 0.dp else 18.dp
     Text(
         text = title,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = inset + 4.dp, top = 20.dp, bottom = 4.dp).sectionHeading(),
+        modifier = Modifier.padding(start = inset + 4.dp, top = topSpace, bottom = 6.dp).sectionHeading(),
     )
     val modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = inset, vertical = 4.dp)
+        .padding(horizontal = inset, vertical = 2.dp)
     if (isTv) {
         TvSurface(
             modifier = modifier,
             shape = MaterialTheme.shapes.large,
             colors = SurfaceDefaults.colors(containerColor = TvMaterialTheme.colorScheme.surfaceVariant),
         ) {
-            Column(Modifier.padding(vertical = 4.dp).focusRestorer().focusGroup(), content = content)
+            Column(Modifier.padding(vertical = 8.dp).focusRestorer().focusGroup(), content = content)
         }
     } else {
         Card(
@@ -366,14 +368,14 @@ private fun SettingsGroup(
             shape = MaterialTheme.shapes.large,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp)),
         ) {
-            Column(Modifier.padding(vertical = 4.dp), content = content)
+            Column(Modifier.padding(vertical = 8.dp), content = content)
         }
     }
 }
 
 @Composable
 private fun SectionHeader(title: String, subtitle: String? = null) {
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(
             text = title,
             modifier = Modifier.sectionHeading(),
@@ -402,11 +404,11 @@ private fun <T> ChoiceSection(
     SectionHeader(title, subtitle)
     FlowRow(
         modifier = Modifier
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp)
             .selectableGroup()
             .then(if (isTv) Modifier.focusRestorer().focusGroup() else Modifier),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         values.forEach { value ->
             if (isTv) {

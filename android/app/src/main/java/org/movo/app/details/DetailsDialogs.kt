@@ -412,7 +412,7 @@ internal fun FavoriteFoldersSheet(
                     else Empty(stringResource(R.string.favorite_folders_empty), icon = Icons.Default.FavoriteBorder)
                 }
             } else {
-                LazyColumn {
+                LazyColumn(contentPadding = PaddingValues(top = if (isTv) 16.dp else 4.dp, bottom = 24.dp)) {
                     item {
                         Text(
                             stringResource(R.string.favorite_folders),
@@ -446,7 +446,6 @@ internal fun FavoriteFoldersSheet(
                             }
                         }
                     }
-                    item { Spacer(Modifier.height(24.dp)) }
                 }
             }
         }
@@ -480,8 +479,10 @@ internal fun PlaybackSheet(
     }
     AdaptiveModal(isTv, dismiss) {
         Column(
-            modifier = Modifier.fillMaxHeight(if (isTv) 1f else 0.85f),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier
+                .fillMaxHeight(if (isTv) 1f else 0.85f)
+                .padding(top = if (isTv) 20.dp else 4.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
                 stringResource(R.string.choose_playback),

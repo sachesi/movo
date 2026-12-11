@@ -117,6 +117,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.ListItemScale
 import androidx.tv.material3.SelectableChipScale
+import androidx.tv.material3.SurfaceDefaults
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import org.movo.app.R
@@ -439,93 +440,105 @@ private fun TvAccountScreen(state: AppState, requestLogout: () -> Unit) {
             .orEmpty()
     }
     var aboutExpanded by rememberSaveable { mutableStateOf(false) }
-    Box(
-        Modifier.fillMaxSize().padding(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        TvSurface(Modifier.widthIn(max = 720.dp).fillMaxHeight()) {
-            LazyColumn(
-                Modifier.fillMaxSize().focusRestorer().focusGroup(),
-                contentPadding = PaddingValues(24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item("profile") {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    TvFocusPivot {
+        LazyColumn(
+            Modifier.fillMaxSize().focusRestorer().focusGroup(),
+            contentPadding = PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            item("account-card") {
+                TvSurface(
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = SurfaceDefaults.colors(containerColor = TvMaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    Column(
+                        Modifier.padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        val tile = placeholderTile()
-                        AsyncImage(
-                            user.avatarUrl,
-                            null,
-                            Modifier.size(112.dp).clip(RoundedCornerShape(18.dp)),
-                            placeholder = tile,
-                            error = tile,
-                            fallback = tile,
-                            contentScale = ContentScale.Crop,
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(user.username, style = MaterialTheme.typography.headlineSmall)
-                            user.email?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            val days = state.premiumDays ?: user.premiumDays
-                            if (user.vip || days != null) {
-                                Text(
-                                    days?.let { pluralStringResource(R.plurals.premium_days, it, it) }
-                                        ?: stringResource(R.string.premium_active),
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            val tile = placeholderTile()
+                            AsyncImage(
+                                user.avatarUrl,
+                                null,
+                                Modifier.size(96.dp).clip(RoundedCornerShape(18.dp)),
+                                placeholder = tile,
+                                error = tile,
+                                fallback = tile,
+                                contentScale = ContentScale.Crop,
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(user.username, style = MaterialTheme.typography.headlineSmall)
+                                user.email?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                val days = state.premiumDays ?: user.premiumDays
+                                if (user.vip || days != null) {
+                                    Text(
+                                        days?.let { pluralStringResource(R.plurals.premium_days, it, it) }
+                                            ?: stringResource(R.string.premium_active),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
                             }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            stringResource(R.string.official_account),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TvButton(
+                            onClick = requestLogout,
+                            modifier = Modifier.tvFocusMemory("account:logout"),
+                        ) {
+                            TvIcon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            TvText(stringResource(R.string.menu_sign_out))
                         }
                     }
                 }
-                item("official") {
-                    Text(
-                        stringResource(R.string.official_account),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                item("logout") {
-                    TvButton(
-                        onClick = requestLogout,
-                        modifier = Modifier.tvFocusMemory("account:logout"),
-                    ) {
-                        TvIcon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        TvText(stringResource(R.string.menu_sign_out))
-                    }
-                }
-                item("about") {
-                    TvListItem(
-                        selected = aboutExpanded,
-                        onClick = { aboutExpanded = !aboutExpanded },
-                        modifier = Modifier.tvFocusMemory("account:about"),
-                        headlineContent = { TvText(stringResource(R.string.about_title)) },
-                        leadingContent = { TvIcon(Icons.Default.Info, contentDescription = null) },
-                        trailingContent = {
-                            TvIcon(
-                                if (aboutExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = stringResource(if (aboutExpanded) R.string.collapse else R.string.more),
-                            )
-                        },
-                        scale = ListItemScale.None,
-                    )
-                    if (aboutExpanded) {
-                        Column(
-                            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(stringResource(R.string.about_body), style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                stringResource(R.string.about_disclaimer),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                stringResource(R.string.about_version, version),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+            }
+            item("about-card") {
+                TvSurface(
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = SurfaceDefaults.colors(containerColor = TvMaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    Column(Modifier.padding(vertical = 6.dp)) {
+                        TvListItem(
+                            selected = aboutExpanded,
+                            onClick = { aboutExpanded = !aboutExpanded },
+                            modifier = Modifier.fillMaxWidth().tvFocusMemory("account:about"),
+                            headlineContent = { TvText(stringResource(R.string.about_title)) },
+                            leadingContent = { TvIcon(Icons.Default.Info, contentDescription = null) },
+                            trailingContent = {
+                                TvIcon(
+                                    if (aboutExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = stringResource(if (aboutExpanded) R.string.collapse else R.string.more),
+                                )
+                            },
+                            scale = ListItemScale.None,
+                        )
+                        if (aboutExpanded) {
+                            Column(
+                                Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(stringResource(R.string.about_body), style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    stringResource(R.string.about_disclaimer),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    stringResource(R.string.about_version, version),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -621,6 +634,7 @@ internal fun FavoritesScreen(state: AppState, isTv: Boolean, model: MovoViewMode
                 emptyHint = stringResource(R.string.favorites_empty_hint),
                 emptyIcon = Icons.Default.FavoriteBorder,
                 entryFocusRequester = if (isTv) gridFocusRequester else null,
+                topPadding = if (isTv) 12.dp else 4.dp,
                 reselectTab = Tab.Favorites,
                 loadMore = { model.loadFavorites(append = true) },
             )
@@ -636,7 +650,12 @@ internal fun TvFavoriteFilters(
     select: (Long?) -> Unit,
 ) {
     LazyRow(
-        contentPadding = PaddingValues(start = TV_OVERSCAN_HORIZONTAL, end = TV_OVERSCAN_HORIZONTAL, top = TV_OVERSCAN_VERTICAL),
+        contentPadding = PaddingValues(
+            start = TV_OVERSCAN_HORIZONTAL,
+            end = TV_OVERSCAN_HORIZONTAL,
+            top = TV_OVERSCAN_VERTICAL,
+            bottom = 4.dp,
+        ),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
             .focusProperties { down = gridFocusRequester }
@@ -682,7 +701,7 @@ internal fun HistoryScreen(state: AppState, isTv: Boolean, model: MovoViewModel)
                 modifier = Modifier
                     .widthIn(max = 1100.dp)
                     .fillMaxSize()
-                    .align(Alignment.TopCenter)
+                    .align(if (isTv) Alignment.TopStart else Alignment.TopCenter)
                     .then(if (isTv) Modifier.focusRestorer().focusGroup() else Modifier.focusGroup()),
             ) {
                 items(state.history, key = { it.id }) { entry ->

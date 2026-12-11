@@ -698,9 +698,10 @@ fun PlayerScreen(
                     VideoFit.Cover -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     VideoFit.Fill -> AspectRatioFrameLayout.RESIZE_MODE_FILL
                 }
-                if (it.tag != settings.subtitleSize) {
-                    applySubtitleStyle(it.subtitleView, settings.subtitleSize)
-                    it.tag = settings.subtitleSize
+                val subtitleKey = settings.subtitleSize to isTv
+                if (it.tag != subtitleKey) {
+                    applySubtitleStyle(it.subtitleView, settings.subtitleSize, isTv)
+                    it.tag = subtitleKey
                 }
             },
             modifier = Modifier

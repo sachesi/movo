@@ -473,7 +473,10 @@ internal fun DetailsScreen(
 
                             if (links.isNotEmpty()) {
                                 item("links") {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    LazyRow(
+                                        contentPadding = PaddingValues(vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
                                         items(links, key = { "${it.url}:${it.name}" }) { link ->
                                             LinkChip(link.name, isTv) { model.openDiscoveryPath(Tab.Search, link.name, link.url) }
                                         }
@@ -489,7 +492,10 @@ internal fun DetailsScreen(
                                             style = if (isTv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                                             modifier = Modifier.sectionHeading(),
                                         )
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        LazyRow(
+                                            contentPadding = PaddingValues(vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
                                             items(franchises, key = { "${it.url}:${it.title}" }) { part ->
                                                 val openPart = {
                                                     if (!part.current && part.url.isNotBlank()) model.openDetails(part.url)
@@ -528,7 +534,10 @@ internal fun DetailsScreen(
                                 item("people") {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(stringResource(R.string.people), style = MaterialTheme.typography.titleLarge, modifier = Modifier.sectionHeading())
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        LazyRow(
+                                            contentPadding = PaddingValues(vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
                                             items(people, key = { "${it.url}:${it.name}" }) { person ->
                                                 LinkChip(person.name, isTv, enabled = person.url.isNotBlank(), icon = Icons.Default.Person) {
                                                     model.openActor(person.url)
@@ -603,7 +612,10 @@ internal fun DetailsScreen(
                                 item("collections") {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(stringResource(R.string.from_collections), style = MaterialTheme.typography.titleLarge, modifier = Modifier.sectionHeading())
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        LazyRow(
+                                            contentPadding = PaddingValues(vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
                                             items(collectionLinks, key = { "${it.url}:${it.name}" }) { link ->
                                                 LinkChip(link.name, isTv) { model.openDiscoveryPath(Tab.Collections, link.name, link.url) }
                                             }
@@ -616,9 +628,12 @@ internal fun DetailsScreen(
                                 item("related") {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(stringResource(R.string.related), style = MaterialTheme.typography.titleLarge, modifier = Modifier.sectionHeading())
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                        ) {
                                             items(related, key = { it.url }) { item ->
-                                                Box(Modifier.width(if (isTv) 176.dp else 132.dp)) {
+                                                Box(Modifier.width(if (isTv) 156.dp else 132.dp)) {
                                                     MediaCard(item, isTv) { model.openDetails(item.url) }
                                                 }
                                             }
@@ -1088,6 +1103,7 @@ private fun InlineSeriesBrowser(
                 modifier = Modifier.sectionHeading(),
             )
             LazyRow(
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = if (isTv) Modifier.focusRestorer().focusGroup() else Modifier,
             ) {

@@ -530,25 +530,30 @@ private fun TvDrawerItem(
                 )
             }
         } else {
+            val iconSlotWidth = RAIL_WIDTH - RAIL_PADDING * 2
             Row(
-                item.height(DRAWER_ITEM_HEIGHT).padding(end = 14.dp),
+                item.height(DRAWER_ITEM_HEIGHT),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    Modifier
-                        .width(3.dp)
-                        .height(22.dp)
-                        .clip(MaterialTheme.shapes.extraSmall)
-                        .background(if (selected && !focused) colors.primary else Color.Transparent),
-                )
-                Box(Modifier.padding(start = 2.dp)) { BadgedIcon(icon, badge) }
+                Box(Modifier.width(iconSlotWidth).fillMaxHeight()) {
+                    Box(
+                        Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 3.dp)
+                            .width(3.dp)
+                            .height(22.dp)
+                            .clip(MaterialTheme.shapes.extraSmall)
+                            .background(if (selected && !focused) colors.primary else Color.Transparent),
+                    )
+                    Box(Modifier.align(Alignment.Center)) { BadgedIcon(icon, badge) }
+                }
                 if (expanded) {
                     Text(
                         label,
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 4.dp, end = 16.dp),
                     )
                 }
             }

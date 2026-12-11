@@ -95,6 +95,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.os.ConfigurationCompat
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -295,7 +296,7 @@ private fun TvCatalogSurface(
                 }
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (state.loading || state.error == null) TvHomeSkeleton()
+                    if (state.loading || state.error == null) TvHomeSkeleton(topPadding = 10.dp)
                     else Empty(stringResource(R.string.home_failed), stringResource(R.string.home_failed_hint), Icons.Default.CloudOff)
                 }
             }
@@ -365,6 +366,7 @@ private fun TvCatalogSurface(
                     emptyTitle = stringResource(R.string.catalog_empty),
                     emptyHint = stringResource(R.string.catalog_empty_hint),
                     emptyIcon = Icons.Default.GridView,
+                    topPadding = 12.dp,
                     loadMore = { model.loadCatalog(true) },
                 )
             }
@@ -594,30 +596,26 @@ internal fun TvHomeScreen(
         LazyColumn(
             Modifier.fillMaxSize().testTag("tv-home-list").focusRestorer().focusGroup(),
             state = rememberLazyListState(initialFirstVisibleItemIndex = railIndex),
-            contentPadding = PaddingValues(
-                start = TV_OVERSCAN_HORIZONTAL,
-                end = TV_OVERSCAN_HORIZONTAL,
-                top = topPadding,
-                bottom = TV_OVERSCAN_VERTICAL,
-            ),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            contentPadding = PaddingValues(top = topPadding, bottom = TV_OVERSCAN_VERTICAL),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (hasContinue) {
                 item("continue") {
                     Column(
                         Modifier.testTag("tv-home-rail-continue"),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
                             stringResource(R.string.home_continue),
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.sectionHeading(),
+                            modifier = Modifier.padding(horizontal = TV_OVERSCAN_HORIZONTAL).sectionHeading(),
                         )
                         LazyRow(
                             state = rememberLazyListState(initialFirstVisibleItemIndex = if (railIndex == 0) cardIndex else 0),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.focusRestorer().focusGroup(),
+                            contentPadding = PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.fillMaxWidth().focusRestorer().focusGroup(),
                         ) {
                             items(history, key = { it.id }) { entry ->
                                 val key = "continue:${entry.url}"
@@ -637,18 +635,19 @@ internal fun TvHomeScreen(
                 item(section.id) {
                     Column(
                         Modifier.testTag("tv-home-rail-${section.id}"),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
                             stringResource(section.title),
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.sectionHeading(),
+                            modifier = Modifier.padding(horizontal = TV_OVERSCAN_HORIZONTAL).sectionHeading(),
                         )
                         LazyRow(
                             state = rememberLazyListState(initialFirstVisibleItemIndex = if (listIndex == railIndex) cardIndex else 0),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.focusRestorer().focusGroup(),
+                            contentPadding = PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.fillMaxWidth().focusRestorer().focusGroup(),
                         ) {
                             items(section.items, key = { media -> media.url }) { media ->
                                 val key = "${section.id}:${media.url}"
@@ -699,7 +698,9 @@ private fun ContinueWatchingCardContent(
         )
         if (progress != null && progress.positionMs > 0L) {
             Surface(
-                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = if (progress.fraction > 0f) 9.dp else 6.dp),
                 color = if (isTv) Color(0xFF141820) else Color.Black.copy(alpha = 0.72f),
                 contentColor = Color.White,
                 shape = RoundedCornerShape(6.dp),
@@ -720,7 +721,7 @@ private fun ContinueWatchingCardContent(
             }
         }
     }
-    Column(Modifier.padding(if (isTv) 10.dp else 8.dp)) {
+    Column(Modifier.padding(if (isTv) 10.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             entry.title.ifEmpty { stringResource(R.string.unknown) },
             minLines = 2,
@@ -795,6 +796,7 @@ internal fun CollectionsScreen(state: AppState, isTv: Boolean, model: MovoViewMo
                     open = { url -> model.openDetails(url, url) },
                     emptyTitle = stringResource(R.string.collection_empty),
                     emptyIcon = Icons.Default.CollectionsBookmark,
+                    topPadding = 12.dp,
                     reselectTab = Tab.Collections,
                     loadMore = { model.loadPath(append = true) },
                 )
@@ -871,7 +873,12 @@ internal fun PathHeader(title: String, isTv: Boolean, back: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = if (isTv) TV_OVERSCAN_HORIZONTAL else 12.dp, vertical = if (isTv) TV_OVERSCAN_VERTICAL else 4.dp)
+            .padding(
+                start = if (isTv) TV_OVERSCAN_HORIZONTAL else 12.dp,
+                end = if (isTv) TV_OVERSCAN_HORIZONTAL else 12.dp,
+                top = if (isTv) TV_OVERSCAN_VERTICAL else 4.dp,
+                bottom = 4.dp,
+            )
             .then(if (isTv) Modifier.focusRestorer().focusGroup() else Modifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -900,7 +907,7 @@ private fun CollectionCardContent(collection: CollectionItem) {
         contentScale = ContentScale.Crop,
     )
     ListItem(
-        headlineContent = { Text(collection.title, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        headlineContent = { Text(collection.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = { Text(pluralStringResource(R.plurals.collection_items, collection.count, collection.count)) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     )
@@ -918,6 +925,7 @@ internal fun MediaGrid(
     emptyIcon: ImageVector = Icons.Default.Inbox,
     entryFocusRequester: FocusRequester? = null,
     hasMore: Boolean = true,
+    topPadding: Dp = if (isTv) TV_OVERSCAN_VERTICAL else 12.dp,
     reselectTab: Tab? = null,
     header: (@Composable () -> Unit)? = null,
     loadMore: (() -> Unit)? = null,
@@ -927,7 +935,7 @@ internal fun MediaGrid(
             if (header != null) {
                 Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { header() }
             }
-            if (loading) MediaGridSkeleton(isTv)
+            if (loading) MediaGridSkeleton(isTv, topPadding = topPadding)
             else Empty(emptyTitle, emptyHint, emptyIcon)
         }
         return
@@ -951,9 +959,14 @@ internal fun MediaGrid(
                 state = gridState,
                 columns = GridCells.Adaptive(if (isTv) 156.dp else 112.dp),
                 contentPadding = if (isTv) {
-                    PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL, vertical = TV_OVERSCAN_VERTICAL)
+                    PaddingValues(
+                        start = TV_OVERSCAN_HORIZONTAL,
+                        end = TV_OVERSCAN_HORIZONTAL,
+                        top = topPadding,
+                        bottom = TV_OVERSCAN_VERTICAL,
+                    )
                 } else {
-                    PaddingValues(12.dp)
+                    PaddingValues(start = 12.dp, end = 12.dp, top = topPadding, bottom = 12.dp)
                 },
                 horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 10.dp),
                 verticalArrangement = Arrangement.spacedBy(if (isTv) 20.dp else 14.dp),
@@ -1108,7 +1121,7 @@ private fun MediaCardContent(item: MediaItem, isTv: Boolean, shape: Shape) {
             }
         }
     }
-    Column(Modifier.padding(if (isTv) 10.dp else 8.dp)) {
+    Column(Modifier.padding(if (isTv) 10.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             item.title,
             minLines = 2,
