@@ -50,9 +50,9 @@ impl MovoApp {
                 translator_id,
                 loaded,
             } => self.on_episodes_loaded(page_id, translator_id, loaded),
-            Message::DetailsSelectSeason { page_id, index } => {
+            Message::DetailsToggleSeason { page_id, index } => {
                 if let Some(state) = self.details_mut(page_id) {
-                    state.selected_season = index;
+                    state.toggle_season(index);
                 }
             }
             Message::DetailsPlay {

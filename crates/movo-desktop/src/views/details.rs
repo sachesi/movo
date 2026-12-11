@@ -6,11 +6,14 @@ use crate::ui::states::{error_view, loading_view};
 use crate::ui::{CONTENT_MAX_WIDTH, PAGE_MARGIN};
 use crate::views::LoadState;
 use crate::views::details_logic::{
-    continue_point, link_media, metadata_line, season_title, translator_label,
+    continue_point, episode_chip_label, episode_tooltip, link_media, metadata_line, season_summary,
+    season_title, translator_label,
 };
 use meridian_toolkit::{paint, prelude::*, style::DIM};
+use movo_core::client::details::schedule_item_for;
 use movo_core::client::models::{
-    FavoritesCollection, LinkedItem, MediaDetails, MediaType, Person, Season, Translator,
+    FavoritesCollection, LinkedItem, MediaDetails, MediaType, Person, ScheduleGroup, Season,
+    Translator,
 };
 use movo_core::storage::history::WatchHistoryEntry;
 use std::path::Path;
@@ -23,7 +26,7 @@ pub struct DetailsState {
     pub url: String,
     pub data: LoadState<DetailsLoaded>,
     pub selected_translator: usize,
-    pub selected_season: usize,
+    pub expanded_season: Option<usize>,
     pub loading_episodes: bool,
     pub page_scroll: ScrollTrack,
     pub related_scroll: ScrollTrack,
@@ -45,7 +48,7 @@ impl DetailsState {
             url,
             data: LoadState::Loading,
             selected_translator: 0,
-            selected_season: 0,
+            expanded_season: Some(0),
             loading_episodes: false,
             page_scroll: ScrollTrack::default(),
             related_scroll: ScrollTrack::default(),
@@ -98,16 +101,25 @@ impl DetailsState {
 
     pub fn align_season_to_resume(&mut self) {
         let Some((season_id, _)) = self.continue_target() else {
-            self.selected_season = 0;
+            self.expanded_season = Some(0);
             return;
         };
         if let Some(loaded) = self.loaded() {
-            self.selected_season = loaded
+            let index = loaded
                 .details
                 .seasons
                 .iter()
                 .position(|season| season.id == season_id)
                 .unwrap_or(0);
+            self.expanded_season = Some(index);
+        }
+    }
+
+    pub fn toggle_season(&mut self, index: usize) {
+        if self.expanded_season == Some(index) {
+            self.expanded_season = None;
+        } else {
+            self.expanded_season = Some(index);
         }
     }
 }
@@ -255,23 +267,24 @@ fn hero_info(state: &DetailsState, loaded: &DetailsLoaded) -> View<Message> {
         .opacity(DIM)
         .wrap()
         .align(Align::Start, Align::Start);
-    let genres = (!details.genres.is_empty()).then(|| {
+    let genres = (details.genre_links.is_empty() && !details.genres.is_empty()).then(|| {
         label(tr!("details-genres-line", list = details.genres.join(", ")))
             .font(Font::SMALL)
             .opacity(DIM)
             .wrap()
             .align(Align::Start, Align::Start)
     });
-    let countries = (!details.countries.is_empty()).then(|| {
-        label(tr!(
-            "details-country-line",
-            list = details.countries.join(", ")
-        ))
-        .font(Font::SMALL)
-        .opacity(DIM)
-        .wrap()
-        .align(Align::Start, Align::Start)
-    });
+    let countries =
+        (details.country_links.is_empty() && !details.countries.is_empty()).then(|| {
+            label(tr!(
+                "details-country-line",
+                list = details.countries.join(", ")
+            ))
+            .font(Font::SMALL)
+            .opacity(DIM)
+            .wrap()
+            .align(Align::Start, Align::Start)
+        });
     let description = (!details.description.trim().is_empty()).then(|| {
         label(details.description.trim())
             .wrap()
@@ -350,7 +363,7 @@ fn playback_section(state: &DetailsState, loaded: &DetailsLoaded) -> Option<View
         return None;
     }
     let page_id = state.id;
-    let mut controls: Vec<View<Message>> = Vec::new();
+    let mut rows: Vec<View<Message>> = Vec::new();
     if !details.translators.is_empty() {
         let names: Vec<String> = details
             .translators
@@ -358,25 +371,29 @@ fn playback_section(state: &DetailsState, loaded: &DetailsLoaded) -> Option<View
             .map(|translator| translator_label(translator, details))
             .collect();
         let chosen = state.selected_translator.min(names.len().saturating_sub(1));
-        controls.push(
+        rows.push(
             combo_row(tr!("details-voice-over"), names, chosen, move |index| {
                 Message::DetailsSelectTranslator { page_id, index }
             })
             .into(),
         );
     }
-    if !details.seasons.is_empty() {
-        let names: Vec<String> = details.seasons.iter().map(season_title).collect();
-        let chosen = state.selected_season.min(names.len().saturating_sub(1));
-        controls.push(
-            combo_row(tr!("details-season"), names, chosen, move |index| {
-                Message::DetailsSelectSeason { page_id, index }
-            })
-            .into(),
-        );
+
+    if !state.loading_episodes {
+        let continue_at = state.continue_target();
+        for (index, season) in details.seasons.iter().enumerate() {
+            rows.push(season_expander_row(
+                page_id,
+                index,
+                state.expanded_season == Some(index),
+                season,
+                loaded,
+                continue_at,
+            ));
+        }
     }
 
-    let mut sec = section(tr!("details-playback")).rows(controls);
+    let mut sec = section(tr!("details-playback")).rows(rows);
     if state.loading_episodes {
         sec = sec.content(
             row![
@@ -386,46 +403,55 @@ fn playback_section(state: &DetailsState, loaded: &DetailsLoaded) -> Option<View
             .spacing(10.0)
             .margin(Insets::y(8.0)),
         );
-    } else if let Some(season) = details.seasons.get(state.selected_season) {
-        let rows = episode_rows(state, loaded, season);
-        if !rows.is_empty() {
-            sec = sec.rows(rows);
-        }
     }
     Some(sec.into())
 }
 
-fn episode_rows(
-    state: &DetailsState,
-    loaded: &DetailsLoaded,
+fn season_expander_row(
+    page_id: u64,
+    index: usize,
+    expanded: bool,
     season: &Season,
-) -> Vec<View<Message>> {
-    let continue_at = state.continue_target();
-    let page_id = state.id;
-    season
+    loaded: &DetailsLoaded,
+    continue_at: Option<(i64, i64)>,
+) -> View<Message> {
+    let watched = season.episodes.iter().filter(|ep| ep.is_watched).count();
+    let chips: Vec<View<Message>> = season
         .episodes
         .iter()
-        .map(|episode| {
-            episode_row(
-                page_id,
-                season.id,
-                episode,
-                loaded.resume.as_ref(),
-                continue_at,
-            )
-        })
-        .collect()
+        .map(|episode| episode_chip(page_id, season.id, episode, loaded, continue_at))
+        .collect();
+    let body: View<Message> = overlay![
+        wrap_box(chips)
+            .spacing(8.0)
+            .margin(Insets {
+                top: 10.0,
+                right: 16.0,
+                bottom: 12.0,
+                left: 0.0,
+            })
+            .align(Align::Start, Align::Start)
+    ]
+    .into();
+
+    expander_row(season_title(season), [body])
+        .subtitle(season_summary(season.episodes.len(), watched))
+        .on_expand(expanded, Message::DetailsToggleSeason { page_id, index })
+        .key(("season", season.id))
+        .into()
 }
 
-fn episode_row(
+fn episode_chip(
     page_id: u64,
     season_id: i64,
     episode: &movo_core::client::models::Episode,
-    resume: Option<&WatchHistoryEntry>,
+    loaded: &DetailsLoaded,
     continue_at: Option<(i64, i64)>,
 ) -> View<Message> {
     let is_continue = continue_at == Some((season_id, episode.id));
-    let local_fraction = resume
+    let local_fraction = loaded
+        .resume
+        .as_ref()
         .filter(|entry| {
             entry.season == Some(season_id)
                 && entry.episode == Some(episode.id)
@@ -434,58 +460,63 @@ fn episode_row(
         })
         .map(|entry| (entry.position_secs / entry.duration_secs).clamp(0.0, 1.0) as f32);
 
-    let continue_tag = is_continue.then(|| badge(tr!("details-continue"), BadgeKind::Accent));
-    let watched_icon = episode.is_watched.then(|| {
-        icon("object-select-symbolic", 16.0)
-            .color(paint::ACCENT_TEXT)
-            .tooltip(tr!("details-watched"))
-    });
+    let title = episode_chip_label(episode, local_fraction);
+    let schedule = schedule_item_for(&loaded.details.schedules, season_id, episode.id);
+    let tip = episode_tooltip(schedule, is_continue, episode.is_watched);
     let play_msg = Message::DetailsPlay {
         page_id,
         season: Some(season_id),
         episode: Some(episode.id),
     };
-    if let Some(fraction) = local_fraction {
-        progress_row(&episode.title, fraction)
-            .when_some(continue_tag, ProgressRow::suffix)
-            .when_some(watched_icon, ProgressRow::suffix)
-            .on_press(play_msg)
-            .key((season_id, episode.id))
-            .into()
-    } else {
-        list_row(&episode.title)
-            .when_some(continue_tag, ListRow::suffix)
-            .when_some(watched_icon, ListRow::suffix)
-            .suffix(icon("media-playback-start-symbolic", 16.0).opacity(DIM))
-            .on_press(play_msg)
-            .when(episode.is_watched && !is_continue, |row| row.opacity(DIM))
-            .key((season_id, episode.id))
-            .into()
-    }
+
+    button(title)
+        .small()
+        .when(is_continue, |btn| {
+            btn.icon("media-playback-start-symbolic").suggested()
+        })
+        .when(episode.is_watched && !is_continue, |btn| {
+            btn.icon("object-select-symbolic")
+        })
+        .on_press(play_msg)
+        .when(episode.is_watched && !is_continue, |btn| btn.opacity(DIM))
+        .when_some(tip, Button::tooltip)
+        .key((season_id, episode.id))
+        .into()
 }
 
 fn schedule_section(page_id: u64, details: &MediaDetails) -> Option<View<Message>> {
-    if details.schedules.is_empty() {
-        return None;
-    }
-    let mut rows: Vec<View<Message>> = Vec::new();
-    for group in &details.schedules {
-        for item in &group.items {
+    let groups: Vec<View<Message>> = details
+        .schedules
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| !group.items.is_empty())
+        .map(|(idx, group)| schedule_group_expander(page_id, idx, group))
+        .collect();
+    (!groups.is_empty()).then(|| section(tr!("details-schedule")).rows(groups).into())
+}
+
+fn schedule_group_expander(page_id: u64, idx: usize, group: &ScheduleGroup) -> View<Message> {
+    let watched = group.items.iter().filter(|item| item.is_watched).count();
+    let heading = if group.name.trim().is_empty() {
+        tr!("details-schedule")
+    } else {
+        group.name.clone()
+    };
+    let rows: Vec<View<Message>> = group
+        .items
+        .iter()
+        .map(|item| {
             let title = if item.title.is_empty() {
                 item.episode.clone()
             } else {
-                format!("{} — {}", item.episode, item.title)
+                format!("{} · {}", item.episode, item.title)
             };
-            let subtitle = [
-                Some(group.name.as_str()),
-                item.date.as_deref(),
-                item.release_status.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ");
+            let subtitle = [item.date.as_deref(), item.release_status.as_deref()]
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
 
             let watched_btn = (!item.id.is_empty()).then(|| {
                 icon_button(
@@ -503,17 +534,20 @@ fn schedule_section(page_id: u64, details: &MediaDetails) -> Option<View<Message
                     id: item.id.clone(),
                 })
             });
-            rows.push(
-                list_row(title)
-                    .subtitle(subtitle)
-                    .when_some(watched_btn, ListRow::suffix)
-                    .when(item.is_watched, |row| row.opacity(DIM))
-                    .key(("sched", item.id.clone(), item.episode.clone()))
-                    .into(),
-            );
-        }
-    }
-    (!rows.is_empty()).then(|| section(tr!("details-schedule")).rows(rows).into())
+            list_row(title)
+                .when(!subtitle.is_empty(), |row| row.subtitle(subtitle))
+                .when_some(watched_btn, ListRow::suffix)
+                .when(item.is_watched, |row| row.opacity(DIM))
+                .key(("sched", item.id.clone(), item.episode.clone()))
+                .into()
+        })
+        .collect();
+
+    expander_row(heading, rows)
+        .subtitle(season_summary(group.items.len(), watched))
+        .default_expanded(false)
+        .key(("sched-group", idx, group.name.clone()))
+        .into()
 }
 
 fn people_section(details: &MediaDetails) -> Option<View<Message>> {
@@ -580,22 +614,34 @@ fn franchise_section(details: &MediaDetails) -> Option<View<Message>> {
     if details.franchises.is_empty() {
         return None;
     }
-    let rows = details.franchises.iter().map(|part| {
-        if part.is_current {
-            list_row(&part.title)
-                .suffix(icon("object-select-symbolic", 16.0).color(paint::ACCENT_TEXT))
-                .key(part.url.clone())
-                .into_view()
-        } else {
-            list_row(&part.title)
-                .suffix(icon("go-next-symbolic", 16.0).opacity(DIM))
-                .on_press(Message::OpenMedia(Arc::new(link_media(
-                    &part.title,
-                    &part.url,
-                ))))
-                .key(part.url.clone())
-                .into_view()
-        }
-    });
-    Some(section(tr!("details-franchise")).rows(rows).into())
+    let rows: Vec<View<Message>> = details
+        .franchises
+        .iter()
+        .map(|part| {
+            if part.is_current {
+                list_row(&part.title)
+                    .suffix(icon("object-select-symbolic", 16.0).color(paint::ACCENT_TEXT))
+                    .key(part.url.clone())
+                    .into_view()
+            } else {
+                list_row(&part.title)
+                    .suffix(icon("go-next-symbolic", 16.0).opacity(DIM))
+                    .on_press(Message::OpenMedia(Arc::new(link_media(
+                        &part.title,
+                        &part.url,
+                    ))))
+                    .key(part.url.clone())
+                    .into_view()
+            }
+        })
+        .collect();
+    if rows.len() > 5 {
+        let count = rows.len();
+        let row = expander_row(tr!("details-parts-count", count = count), rows)
+            .default_expanded(false)
+            .key("franchise-expander");
+        Some(section(tr!("details-franchise")).rows([row]).into())
+    } else {
+        Some(section(tr!("details-franchise")).rows(rows).into())
+    }
 }

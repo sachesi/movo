@@ -131,6 +131,17 @@ details-voice-over = Voice-over
 details-season = Season
 details-season-number = Season { $number }
 details-episodes = Episodes
+details-episodes-count =
+    { $count ->
+        [one] { $count } episode
+       *[other] { $count } episodes
+    }
+details-episodes-watched = { $watched } watched
+details-parts-count =
+    { $count ->
+        [one] { $count } title
+       *[other] { $count } titles
+    }
 details-schedule = Episode Schedule
 details-genres = Genres
 details-countries = Countries

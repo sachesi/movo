@@ -325,7 +325,7 @@ impl App for MovoApp {
             | Message::DetailsRelatedWheel { .. }
             | Message::DetailsSelectTranslator { .. }
             | Message::DetailsEpisodesLoaded { .. }
-            | Message::DetailsSelectSeason { .. }
+            | Message::DetailsToggleSeason { .. }
             | Message::DetailsPlay { .. }
             | Message::DetailsPlayPrimary(_)
             | Message::DetailsOpenTrailer(_)

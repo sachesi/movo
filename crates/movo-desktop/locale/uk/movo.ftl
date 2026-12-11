@@ -132,6 +132,19 @@ details-voice-over = Озвучення
 details-season = Сезон
 details-season-number = Сезон { $number }
 details-episodes = Серії
+details-episodes-count =
+    { $count ->
+        [one] { $count } серія
+        [few] { $count } серії
+       *[other] { $count } серій
+    }
+details-episodes-watched = переглянуто { $watched }
+details-parts-count =
+    { $count ->
+        [one] { $count } частина
+        [few] { $count } частини
+       *[other] { $count } частин
+    }
 details-schedule = Розклад серій
 details-genres = Жанри
 details-countries = Країни

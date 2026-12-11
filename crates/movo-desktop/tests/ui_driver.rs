@@ -80,6 +80,11 @@ fn details_comments_actor_and_back_navigation() {
             .any(|text| text.contains("Описание тайтла номер 1"))
     });
     assert!(app.shows("Серия 1"));
+    // Collapsing Season 1 hides its episodes; expanding Season 2 reveals its own.
+    app.press("Сезон 1");
+    assert!(!app.shows("Серия 1"));
+    app.press("Сезон 2");
+    assert!(app.shows("Серия 1"));
 
     let meta_lines: Vec<String> = app
         .texts()

@@ -241,7 +241,7 @@ pub enum Message {
         translator_id: i64,
         loaded: Arc<Guarded<Vec<Season>>>,
     },
-    DetailsSelectSeason {
+    DetailsToggleSeason {
         page_id: u64,
         index: usize,
     },

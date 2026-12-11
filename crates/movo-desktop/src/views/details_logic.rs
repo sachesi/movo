@@ -1,6 +1,8 @@
 use crate::i18n::tr;
 use crate::ui::media_type_label;
-use movo_core::client::models::{MediaDetails, MediaItem, Season, Translator};
+use movo_core::client::models::{
+    Episode, MediaDetails, MediaItem, ScheduleItem, Season, Translator,
+};
 use movo_core::storage::history::WatchHistoryEntry;
 
 pub fn metadata_line(details: &MediaDetails) -> String {
@@ -61,6 +63,52 @@ pub fn season_title(season: &Season) -> String {
     } else {
         season.title.clone()
     }
+}
+
+pub fn season_summary(total: usize, watched: usize) -> String {
+    let count = tr!("details-episodes-count", count = total);
+    if watched > 0 {
+        format!(
+            "{count} · {}",
+            tr!("details-episodes-watched", watched = watched)
+        )
+    } else {
+        count
+    }
+}
+
+pub fn episode_chip_label(episode: &Episode, progress: Option<f32>) -> String {
+    match progress {
+        Some(fraction) => format!("{} · {:.0}%", episode.title, fraction * 100.0),
+        None => episode.title.clone(),
+    }
+}
+
+pub fn episode_tooltip(
+    schedule: Option<&ScheduleItem>,
+    is_continue: bool,
+    is_watched: bool,
+) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(item) = schedule {
+        if !item.title.trim().is_empty() {
+            parts.push(item.title.trim().to_owned());
+        }
+        if let Some(date) = item
+            .date
+            .as_deref()
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+        {
+            parts.push(date.to_owned());
+        }
+    }
+    if is_continue {
+        parts.push(tr!("details-continue"));
+    } else if is_watched {
+        parts.push(tr!("details-watched"));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 pub fn sort_by_voice_rating(details: &mut MediaDetails) {
@@ -290,5 +338,40 @@ mod tests {
         );
         assert_eq!(continue_point(None, Some((1, 1)), &seasons), Some((2, 1)));
         assert_eq!(season_title(&seasons[0]), "Season 1");
+    }
+
+    #[test]
+    fn season_summary_and_episode_helpers_stay_concise() {
+        use super::{episode_chip_label, episode_tooltip, season_summary};
+        use movo_core::client::models::ScheduleItem;
+
+        assert_eq!(season_summary(1, 0), "1 episode");
+        assert_eq!(season_summary(12, 4), "12 episodes · 4 watched");
+
+        let ep = Episode {
+            id: 3,
+            season_id: 1,
+            title: "Серия 3".to_owned(),
+            watch_id: None,
+            is_watched: false,
+        };
+        assert_eq!(episode_chip_label(&ep, None), "Серия 3");
+        assert_eq!(episode_chip_label(&ep, Some(0.45)), "Серия 3 · 45%");
+
+        let sched = ScheduleItem {
+            id: "1".to_owned(),
+            episode: "3 серия".to_owned(),
+            title: "Pilot".to_owned(),
+            original_title: None,
+            date: Some("4 Jan 2024".to_owned()),
+            release_status: None,
+            is_released: true,
+            is_watched: false,
+        };
+        assert_eq!(
+            episode_tooltip(Some(&sched), true, false).as_deref(),
+            Some("Pilot · 4 Jan 2024 · Continue")
+        );
+        assert_eq!(episode_tooltip(None, false, false), None);
     }
 }
