@@ -23,7 +23,6 @@ nav-favorites = Favorites
 nav-history = History
 
 # Shortcuts dialog sections and labels
-shortcuts-general = General
 shortcuts-navigation = Navigation
 shortcuts-home = Home
 shortcuts-catalog = Catalog

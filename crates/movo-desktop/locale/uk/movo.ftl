@@ -23,7 +23,6 @@ nav-favorites = Обране
 nav-history = Історія
 
 # Shortcuts dialog sections and labels
-shortcuts-general = Загальне
 shortcuts-navigation = Навігація
 shortcuts-home = Головна
 shortcuts-catalog = Каталог

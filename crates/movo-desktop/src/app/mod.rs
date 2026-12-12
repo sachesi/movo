@@ -267,7 +267,6 @@ impl App for MovoApp {
         match message {
             Message::WindowShow(token) => self.show_window(token),
             Message::WindowCloseRequested => self.window_visible = false,
-            Message::Quit => self.sender.quit(),
             Message::Tray(event) => self.handle_tray_event(*event),
             Message::PostersLoaded => return self.posters.drain_completions(),
 
@@ -410,7 +409,6 @@ impl App for MovoApp {
 }
 
 fn attach_shortcuts(body: Body<Message>) -> Body<Message> {
-    let general = tr!("shortcuts-general");
     let nav = tr!("shortcuts-navigation");
     let area_shortcuts = [
         (tr!("shortcuts-home"), "<Alt>1", Area::Home),
@@ -426,9 +424,8 @@ fn attach_shortcuts(body: Body<Message>) -> Body<Message> {
         ),
     ];
     let body = body
-        .shortcut_in(&general, tr!("quit"), "<Control>q", Message::Quit)
         .shortcut_in(
-            &general,
+            "General",
             tr!("shortcuts-preferences"),
             "<Control>comma",
             Message::OpenSettings,

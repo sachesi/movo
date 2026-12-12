@@ -1,5 +1,6 @@
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::testing::AppDriver;
+use meridian_toolkit::tray::TrayEvent;
 use movo::app::MovoApp;
 use movo::message::Message;
 use movo_core::client::RezkaClient;
@@ -200,7 +201,15 @@ fn window_close_hides_to_tray_and_quit_exits() {
     app.send(Message::WindowShow(None));
     assert!(app.with(|state| state.shows()));
 
-    app.send(Message::Quit);
+    app.shortcut("<Control>question");
+    assert!(app.shows("Quit"));
+    assert!(app.shows("Open Preferences"));
+    app.shortcut("Escape");
+
+    app.send(Message::Tray(Box::new(TrayEvent::MenuItem {
+        id: "quit".to_owned(),
+        activation_token: None,
+    })));
     assert!(app.quit_requested());
 }
 

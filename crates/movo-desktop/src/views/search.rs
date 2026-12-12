@@ -32,7 +32,6 @@ pub fn page(state: &SearchState, posters: &PosterStore, narrow: bool) -> Page<Me
     } else if state.paged.items.is_empty() && state.paged.loaded_once {
         empty_state("system-search-symbolic", tr!("search-empty"))
             .description(tr!("search-empty-hint"))
-            .margin(Insets::x(20.0))
             .into()
     } else {
         poster_grid(
@@ -94,8 +93,7 @@ fn search_header(state: &SearchState, narrow: bool) -> View<Message> {
 
 fn idle_body(state: &SearchState, clearance: f32) -> View<Message> {
     let prompt = empty_state("system-search-symbolic", tr!("search-prompt"))
-        .description(tr!("search-prompt-hint"))
-        .margin(Insets::x(20.0));
+        .description(tr!("search-prompt-hint"));
     if state.recent.is_empty() {
         return prompt.into();
     }
