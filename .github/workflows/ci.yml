@@ -30,10 +30,10 @@ jobs:
     steps:
       - name: Install the build dependencies
         run: >
-          dnf install -y --setopt=install_weak_deps=False
+          dnf install -y --enablerepo=fedora-cisco-openh264 --setopt=install_weak_deps=False
           git-core rust cargo rustfmt clippy just gcc clang-devel cmake ninja-build
           desktop-file-utils appstream
-          fontconfig-devel libxkbcommon-devel pipewire-devel
+          fontconfig-devel libxkbcommon-devel pipewire-devel openh264
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Lint and test
         run: just check && just test
