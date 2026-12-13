@@ -25,8 +25,9 @@ stream encoding.
   episode list.
 - Sign in, and read and write favorites, watch history and episode notifications
   through the account rather than a local copy.
-- Play a stream at a chosen quality with subtitles: through mpv or another
-  desktop player on Linux, through Media3 on Android.
+- Play a stream at a chosen quality with subtitles: through the built-in player
+  (modal, in-window mini-player, or detached window) or an external player on
+  Linux, and through Media3 on Android.
 - Keep playing in a picture-in-picture window on an Android phone when you
   leave the app.
 - Resume where playback stopped. Resume positions are stored locally per
@@ -43,7 +44,7 @@ Linux desktop:
 - Development headers for `fontconfig` and `libxkbcommon`
 - A Wayland session and a Vulkan 1.3 driver (ICD) for client-side rendering
 - `meridian-picture-loader` on `PATH` or in `/usr/libexec` for decoding poster images (`cargo install meridian-picture-loader`)
-- `mpv`, or any player that can open a URL, for playback
+- `mpv` or another external player (optional; Movo plays streams in its built-in player by default)
 
 Android:
 
@@ -147,8 +148,6 @@ every write is verified by reading the authoritative state back.
 - Tests that talk to the live site are marked `#[ignore]`; run them with
   `cargo test --workspace -- --ignored` when you want to check the provider
   against reality.
-- Desktop playback shells out to an external player; there is no in-window video
-  surface yet.
 - The desktop client requires a Wayland session.
 
 ## License

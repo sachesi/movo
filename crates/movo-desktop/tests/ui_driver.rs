@@ -3,6 +3,7 @@ use meridian_toolkit::testing::AppDriver;
 use meridian_toolkit::tray::TrayEvent;
 use movo::app::MovoApp;
 use movo::message::Message;
+use movo::playback::builtin::PlayerMode;
 use movo_core::client::RezkaClient;
 use movo_core::storage::settings::AppSettings;
 use movo_fake_provider::{FakeProvider, Fault, FaultKind};
@@ -165,6 +166,7 @@ fn settings_dialog_and_country_picker_flows() {
     assert!(app.shows("Not Signed In"));
 
     app.press("Playback");
+    assert!(app.shows("Built-in"));
     assert!(app.shows("Default Quality"));
     assert!(app.shows("Auto-Next Episode"));
 
@@ -241,4 +243,95 @@ fn failed_sign_in_keeps_focus_on_password_for_retry() {
     });
     assert_eq!(app.focused().as_deref(), Some("Password"));
     assert_eq!(app.value_of("Username or Email").as_deref(), Some("tester"));
+}
+
+fn sign_in_tester(app: &mut AppDriver<MovoApp>) {
+    app.shortcut("<Control>comma");
+    app.press("Sign In");
+    app.type_into("Username or Email", "tester");
+    app.type_into("Password", "secret");
+    app.press("Sign In");
+    app.run_until("Signed in", |d| {
+        d.shows("tester") || d.shows("Signed In for This Session Only")
+    });
+    app.shortcut("Escape");
+    if app.shows("HDRezka Account") {
+        app.shortcut("Escape");
+    }
+}
+
+#[test]
+fn builtin_player_modal_mini_detach_fullscreen_and_error_recovery() {
+    let provider = FakeProvider::start().expect("fake provider");
+    let mut app = driver_against(&provider);
+    app.run_until("Home rails", |d| d.shows("Hot Now"));
+
+    sign_in_tester(&mut app);
+    app.run_until("Home reloaded", |d| d.shows("Тихий поезд 1"));
+
+    let card_name = app
+        .texts()
+        .into_iter()
+        .find(|text| text.starts_with("Тихий поезд 1"))
+        .expect("first poster visible");
+    app.press_nth(&card_name, 0);
+    app.run_until("Details loaded", |d| {
+        d.texts()
+            .iter()
+            .any(|text| text.contains("Описание тайтла номер 1"))
+    });
+
+    // Trigger stream failure first to verify the error card and Open Externally fallback.
+    provider.inject(Fault::always("/stream/", FaultKind::Status(503)));
+    if app.shows("Continue") {
+        app.press("Continue");
+    } else {
+        app.press("Watch");
+    }
+    app.run_until("Player failed", |d| d.shows("Playback Could Not Start"));
+    assert!(app.shows("Try Again"));
+    assert!(app.shows("Open Externally"));
+
+    // Clear the fault and retry to open the real HTTP range MP4 stream.
+    provider.clear_faults();
+    app.press("Try Again");
+    app.run_until("Player ready", |d| {
+        d.shows("Minimize Player") && d.shows("Detach Player") && d.shows("Seek")
+    });
+
+    // Controls auto-hide when the hide timer fires during playback and return on pointer/input wake.
+    app.run_until("Controls auto-hide while playing", |d| {
+        !d.shows("Minimize Player") && !d.shows("Seek")
+    });
+    app.send(Message::PlayerRevealControls);
+    assert!(app.shows("Minimize Player") && app.shows("Seek"));
+
+    // Minimize into the non-modal attached mini-player so Details stays accessible.
+    app.press("Minimize Player");
+    app.run_until("Details accessible beside mini-player", |d| {
+        d.shows("Expand Player") && d.shows("Comments")
+    });
+
+    // Detach into an independent ExtraWindow, then attach back to Modal.
+    app.press("Detach Player");
+    assert_eq!(app.with(|state| state.windows().len()), 1);
+    assert!(!app.shows("Expand Player"));
+
+    app.send(Message::PlayerSetMode(PlayerMode::Modal));
+    assert_eq!(app.with(|state| state.windows().len()), 0);
+    assert!(app.shows("Minimize Player"));
+
+    // Fullscreen toggles via button; first Escape exits fullscreen, second closes player.
+    app.press("Fullscreen");
+    assert_eq!(app.fullscreen_asked(), Some(true));
+    app.shortcut("Escape");
+    assert_eq!(app.fullscreen_asked(), Some(false));
+    assert!(app.shows("Minimize Player"));
+
+    app.shortcut("Escape");
+    assert!(!app.shows("Minimize Player"));
+    app.run_until("Details restored after close", |d| d.shows("Comments"));
+
+    let history_file = movo_core::storage::history::WatchHistory::file_path("42");
+    let _ = std::fs::remove_file(&history_file);
 }

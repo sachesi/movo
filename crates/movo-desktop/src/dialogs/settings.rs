@@ -173,6 +173,7 @@ fn player_picker_rows(modal: &SettingsModal, settings: &AppSettings) -> Vec<View
             .unwrap_or(PLAYERS.len() - 1)
     };
     let player_names = [
+        tr!("settings-player-builtin"),
         tr!("settings-player-mpv"),
         tr!("settings-player-vlc"),
         tr!("settings-player-ask"),
@@ -202,6 +203,9 @@ fn player_picker_rows(modal: &SettingsModal, settings: &AppSettings) -> Vec<View
 }
 
 fn player_hint(command: &str) -> String {
+    if command == "builtin" {
+        return tr!("settings-player-builtin-hint");
+    }
     let handled_by_desktop = matches!(command, "" | "default" | "ask");
     if !handled_by_desktop && !on_path(command) {
         tr!("settings-player-missing", command = command)

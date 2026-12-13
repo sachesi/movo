@@ -1,5 +1,7 @@
+use crate::playback::builtin::PlayerMode;
 use crate::playback::{PlayRequest, PlaybackEvent};
 use crate::runtime::Guarded;
+use meridian_toolkit::video::{VideoEvent, VideoState};
 use meridian_toolkit::{ScrollBounds, Secret, tray::TrayEvent};
 use movo_core::client::SyncedHistory;
 use movo_core::client::models::{
@@ -286,6 +288,28 @@ pub enum Message {
     PlaybackLaunchReady(Box<LaunchReadyPayload>),
     WatchSynced(Arc<Guarded<()>>),
     Playback(Box<PlaybackEvent>),
+    PlayerResumeReady {
+        session_id: u64,
+        start_secs: f64,
+        duration_secs: f64,
+    },
+    PlayerOpened(u64),
+    PlayerSubtitlesLoaded {
+        session_id: u64,
+        default_index: Option<usize>,
+    },
+    PlayerStateUpdated(Box<VideoState>),
+    PlayerEvent(VideoEvent),
+    PlayerRevealControls,
+    PlayerHideControls(u64),
+    PlayerSetMode(PlayerMode),
+    PlayerSetFullscreen(bool),
+    PlayerEscape,
+    PlayerPreviousEpisode,
+    PlayerNextEpisode,
+    PlayerRetry,
+    PlayerOpenExternal,
+    PlayerClose,
 
     OpenCountryPicker(CountryPickerTarget),
     CountryPickerQuery(String),

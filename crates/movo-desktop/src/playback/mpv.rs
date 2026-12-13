@@ -259,13 +259,13 @@ fn parse_event(line: &str) -> Option<MpvEvent> {
     }
 }
 
-async fn persist(history: HistorySeed, position: f64, duration: f64) -> Result<(), String> {
+pub async fn persist(history: HistorySeed, position: f64, duration: f64) -> Result<(), String> {
     tokio::task::spawn_blocking(move || persist_blocking(&history, position, duration))
         .await
         .unwrap_or_else(|_| Err(tr!("play-save-stopped")))
 }
 
-fn persist_blocking(history: &HistorySeed, position: f64, duration: f64) -> Result<(), String> {
+pub fn persist_blocking(history: &HistorySeed, position: f64, duration: f64) -> Result<(), String> {
     let episode_title = history
         .season
         .zip(history.episode)

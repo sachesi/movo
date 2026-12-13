@@ -1,4 +1,5 @@
 mod browse;
+mod builtin_player;
 mod details;
 mod playback;
 mod settings;
@@ -6,6 +7,7 @@ mod settings;
 use crate::dialogs::{Modal, render_modal};
 use crate::i18n::tr;
 use crate::message::{Area, Message};
+use crate::playback::builtin::{BuiltinPlayerSession, PlayerMode, PlayerOpenedPayload};
 use crate::posters::PosterStore;
 use crate::runtime;
 use crate::ui::navigation::{apply_root_chrome, narrow_bottom_bar};
@@ -19,6 +21,7 @@ use crate::views::{
     home::{self, HomeState},
     listing::{self, ListingState},
     notifications::{self, NotificationsState},
+    player as player_view,
     search::{self, SearchState},
 };
 use meridian_toolkit::prelude::*;
@@ -28,6 +31,8 @@ use movo_core::client::RezkaClient;
 use movo_core::client::models::MediaItem;
 use movo_core::storage::cache::ImageCache;
 use movo_core::storage::settings::AppSettings;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -60,6 +65,9 @@ pub struct MovoApp {
 
     pub(super) posters: PosterStore,
     pub(super) modal: Option<Modal>,
+    pub(super) player: Option<BuiltinPlayerSession>,
+    pub(super) pending_player: Rc<RefCell<Option<PlayerOpenedPayload>>>,
+    pub(super) next_player_id: u64,
     pub(super) search_debounce: Option<Timer>,
 }
 
@@ -104,6 +112,9 @@ impl MovoApp {
             notifications: NotificationsState::default(),
             posters: PosterStore::default(),
             modal: None,
+            player: None,
+            pending_player: Rc::new(RefCell::new(None)),
+            next_player_id: 1,
             search_debounce: None,
         };
 
@@ -220,7 +231,10 @@ impl MovoApp {
                 activation_token,
             } => match id.as_str() {
                 "open" => self.show_window(activation_token),
-                "quit" => self.sender.quit(),
+                "quit" => {
+                    self.close_builtin_player();
+                    self.sender.quit();
+                }
                 _ => {}
             },
             _ => {}
@@ -256,7 +270,23 @@ impl App for MovoApp {
         if let Some(tray) = &self.tray {
             subs.push(tray.events().map(|event| Message::Tray(Box::new(event))));
         }
+        if let Some(player) = self.player.as_ref().and_then(BuiltinPlayerSession::player) {
+            subs.push(
+                player
+                    .updates()
+                    .map(|state| Message::PlayerStateUpdated(Box::new(state))),
+            );
+        }
         subs
+    }
+
+    fn windows(&self) -> Vec<ExtraWindow<Message>> {
+        match self.player.as_ref() {
+            Some(session) if session.mode == PlayerMode::Detached => {
+                vec![player_view::detached_window(session, self.sender.clone())]
+            }
+            _ => Vec::new(),
+        }
     }
 
     fn update(&mut self, message: Message) {
@@ -266,7 +296,10 @@ impl App for MovoApp {
     fn update_changed(&mut self, message: Message) -> bool {
         match message {
             Message::WindowShow(token) => self.show_window(token),
-            Message::WindowCloseRequested => self.window_visible = false,
+            Message::WindowCloseRequested => {
+                self.pause_attached_player_on_hide();
+                self.window_visible = false;
+            }
             Message::Tray(event) => self.handle_tray_event(*event),
             Message::PostersLoaded => return self.posters.drain_completions(),
 
@@ -353,6 +386,22 @@ impl App for MovoApp {
             | Message::WatchSynced(_)
             | Message::Playback(_) => self.handle_playback(message),
 
+            Message::PlayerResumeReady { .. }
+            | Message::PlayerOpened(_)
+            | Message::PlayerSubtitlesLoaded { .. }
+            | Message::PlayerStateUpdated(_)
+            | Message::PlayerEvent(_)
+            | Message::PlayerRevealControls
+            | Message::PlayerHideControls(_)
+            | Message::PlayerSetMode(_)
+            | Message::PlayerSetFullscreen(_)
+            | Message::PlayerEscape
+            | Message::PlayerPreviousEpisode
+            | Message::PlayerNextEpisode
+            | Message::PlayerRetry
+            | Message::PlayerOpenExternal
+            | Message::PlayerClose => return self.handle_builtin_player(message),
+
             Message::SessionRestored(_)
             | Message::OpenSettings
             | Message::CloseModal
@@ -397,6 +446,18 @@ impl App for MovoApp {
 
         let narrow_nav =
             (cx.narrow() && self.stack.is_empty()).then(|| narrow_bottom_bar(self.area));
+        let mini_player = self
+            .player
+            .as_ref()
+            .filter(|session| session.mode == PlayerMode::Mini)
+            .map(|session| player_view::mini_overlay(session, cx.narrow(), narrow_nav.is_some()));
+        let modal_player = self
+            .player
+            .as_ref()
+            .filter(|session| session.mode == PlayerMode::Modal)
+            .map(|session| {
+                player_view::modal_overlay(session, cx.fullscreen(), self.sender.clone())
+            });
 
         attach_shortcuts(
             Body::pages(pages, Message::PopTo)
@@ -404,7 +465,9 @@ impl App for MovoApp {
                 .on_close(Message::WindowCloseRequested),
         )
         .when_some(narrow_nav, |body, bar| body.over([bar]))
+        .when_some(mini_player, |body, mini| body.over([mini]))
         .when_some(modal, |body, sheet| body.over([sheet]))
+        .when_some(modal_player, |body, overlay| body.over([overlay]))
     }
 }
 

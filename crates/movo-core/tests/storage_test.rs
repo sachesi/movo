@@ -44,7 +44,7 @@ fn test_history_paths_are_account_scoped() {
 fn test_settings_defaults() {
     let settings = AppSettings::default();
     assert_eq!(settings.default_quality, "1080p");
-    assert_eq!(settings.external_player, "mpv");
+    assert_eq!(settings.external_player, "builtin");
 }
 
 #[test]

@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod builtin;
 pub mod mpv;
 
 use crate::i18n::tr;
@@ -8,7 +9,7 @@ use std::path::Path;
 pub const QUALITIES: [&str; 6] = ["360p", "480p", "720p", "1080p", "1080p Ultra", "4K (2160p)"];
 
 /// Ordered player modes matching the Settings player picker.
-pub const PLAYERS: [&str; 5] = ["mpv", "vlc", "ask", "default", ""];
+pub const PLAYERS: [&str; 6] = ["builtin", "mpv", "vlc", "ask", "default", ""];
 
 #[derive(Debug, Clone)]
 pub struct PlayRequest {
@@ -28,6 +29,7 @@ pub enum PlaybackEvent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerKind {
+    BuiltIn,
     Default,
     Ask,
     Mpv,
@@ -37,6 +39,9 @@ pub enum PlayerKind {
 
 pub fn player_kind(command: &str) -> PlayerKind {
     let command = command.trim();
+    if command == "builtin" {
+        return PlayerKind::BuiltIn;
+    }
     if command.is_empty() || matches!(command, "default" | "xdg-open" | "gio") {
         return PlayerKind::Default;
     }
@@ -102,7 +107,15 @@ pub fn quality_labels(bundle: &StreamBundle) -> Vec<String> {
         .collect()
 }
 
+pub fn prev_episode_request(current: &PlayRequest) -> Option<PlayRequest> {
+    adjacent_episode_request(current, -1)
+}
+
 pub fn next_episode_request(current: &PlayRequest) -> Option<PlayRequest> {
+    adjacent_episode_request(current, 1)
+}
+
+fn adjacent_episode_request(current: &PlayRequest, delta: isize) -> Option<PlayRequest> {
     let (season_id, episode_id) = (current.season?, current.episode?);
     let season = current
         .details
@@ -113,12 +126,13 @@ pub fn next_episode_request(current: &PlayRequest) -> Option<PlayRequest> {
         .episodes
         .iter()
         .position(|episode| episode.id == episode_id)?;
-    let next = season.episodes.get(position + 1)?;
+    let target = position.checked_add_signed(delta)?;
+    let neighbor = season.episodes.get(target)?;
     Some(PlayRequest {
         details: current.details.clone(),
         translator_id: current.translator_id,
         season: Some(season_id),
-        episode: Some(next.id),
+        episode: Some(neighbor.id),
     })
 }
 
@@ -140,6 +154,7 @@ mod tests {
 
     #[test]
     fn classifies_player_commands() {
+        assert_eq!(player_kind("builtin"), PlayerKind::BuiltIn);
         assert_eq!(player_kind("mpv"), PlayerKind::Mpv);
         assert_eq!(player_kind("/usr/bin/mpv"), PlayerKind::Mpv);
         assert_eq!(player_kind("vlc"), PlayerKind::Vlc);
@@ -242,5 +257,8 @@ mod tests {
         let next = next_episode_request(&request).expect("next episode");
         assert_eq!((next.season, next.episode), (Some(1), Some(2)));
         assert!(next_episode_request(&next).is_none());
+        let prev = super::prev_episode_request(&next).expect("previous episode");
+        assert_eq!((prev.season, prev.episode), (Some(1), Some(1)));
+        assert!(super::prev_episode_request(&prev).is_none());
     }
 }

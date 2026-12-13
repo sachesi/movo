@@ -8,6 +8,7 @@ pub mod history;
 pub mod home;
 pub mod listing;
 pub mod notifications;
+pub mod player;
 pub mod search;
 
 use crate::ui::cards::CardEntry;

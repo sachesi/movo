@@ -125,6 +125,22 @@ impl MovoApp {
         index: usize,
         account: Account,
     ) {
+        let command = self.settings.external_player.trim().to_owned();
+        if player_kind(&command) == PlayerKind::BuiltIn {
+            self.open_builtin_player(request, bundle, index, account);
+            return;
+        }
+        self.launch_external_stream(request, bundle, index, account, command);
+    }
+
+    pub(super) fn launch_external_stream(
+        &mut self,
+        request: Arc<PlayRequest>,
+        bundle: Arc<StreamBundle>,
+        index: usize,
+        account: Account,
+        command: String,
+    ) {
         let Some(url) = bundle
             .streams
             .get(index)
@@ -136,7 +152,6 @@ impl MovoApp {
             return;
         };
 
-        let command = self.settings.external_player.trim().to_owned();
         let remote = self.remote.clone();
         let monitor_remote = self.remote.clone();
         let request_clone = Arc::clone(&request);
@@ -205,7 +220,7 @@ impl MovoApp {
         self.sync_watch(picker.request, picker.account);
     }
 
-    fn sync_watch(&self, request: Arc<PlayRequest>, account: Account) {
+    pub(super) fn sync_watch(&self, request: Arc<PlayRequest>, account: Account) {
         let expected = Some(account);
         if !accepts(&self.client, &expected) {
             self.notify_session_ended();
@@ -260,7 +275,7 @@ impl MovoApp {
         }
     }
 
-    fn refresh_history_after_playback(&mut self) {
+    pub(super) fn refresh_history_after_playback(&mut self) {
         if self.area == Area::History {
             self.load_history();
         } else {
@@ -313,7 +328,7 @@ async fn run_player(
     remote: meridian_toolkit::RemoteSender<Message>,
 ) -> Result<LaunchOutcome, String> {
     match player_kind(&command) {
-        PlayerKind::Default => Ok(LaunchOutcome::OpenSystem(request.url)),
+        PlayerKind::BuiltIn | PlayerKind::Default => Ok(LaunchOutcome::OpenSystem(request.url)),
         PlayerKind::Ask => Ok(LaunchOutcome::ChooseApp(request.url)),
         PlayerKind::Mpv => run_mpv(command, request, remote).await,
         PlayerKind::Vlc => {

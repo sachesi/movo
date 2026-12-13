@@ -36,7 +36,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             default_quality: "1080p".to_string(),
-            external_player: "mpv".to_string(),
+            external_player: "builtin".to_string(),
             user_id: None,
             sort_voices: false,
             theme: default_theme(),
