@@ -13,7 +13,7 @@ use crate::playback::mpv::persist;
 use crate::playback::{PlayRequest, next_episode_request, on_path, prev_episode_request};
 use crate::runtime::{self, Account, accepts};
 use meridian_toolkit::video::{MprisIdentity, VideoEvent, VideoPlayer, VideoState};
-use meridian_toolkit::{Drag, DragPhase, Finger, Key};
+use meridian_toolkit::{Drag, DragPhase, Finger};
 use movo_core::client::models::StreamBundle;
 use movo_core::storage::history::WatchHistory;
 use std::path::PathBuf;
@@ -444,7 +444,7 @@ impl MovoApp {
             session.fullscreen = false;
             match prev_mode {
                 PlayerMode::Modal => self.sender.fullscreen(false),
-                PlayerMode::Detached => set_detached_fullscreen(&self.sender, false),
+                PlayerMode::Detached => self.sender.fullscreen_window(PLAYER_WINDOW_KEY, false),
                 PlayerMode::Mini => {}
             }
         }
@@ -480,7 +480,7 @@ impl MovoApp {
         schedule_controls_autohide(&self.sender, session);
         match session.mode {
             PlayerMode::Modal => self.sender.fullscreen(fullscreen),
-            PlayerMode::Detached => set_detached_fullscreen(&self.sender, fullscreen),
+            PlayerMode::Detached => self.sender.fullscreen_window(PLAYER_WINDOW_KEY, fullscreen),
             PlayerMode::Mini => {}
         }
         true
@@ -569,19 +569,13 @@ impl MovoApp {
         if session.fullscreen {
             match session.mode {
                 PlayerMode::Modal => self.sender.fullscreen(false),
-                PlayerMode::Detached => set_detached_fullscreen(&self.sender, false),
+                PlayerMode::Detached => self.sender.fullscreen_window(PLAYER_WINDOW_KEY, false),
                 PlayerMode::Mini => {}
             }
         }
         persist_session_progress(&session, false);
         Some(session)
     }
-}
-
-fn set_detached_fullscreen(sender: &meridian_toolkit::Sender<Message>, fullscreen: bool) {
-    // Workaround for meridian-toolkit 0.2.0 double-hashing `ExtraWindow::key`
-    // (`windowed.rs:506` passes `Key` into `managed_window(impl Hash)`).
-    sender.fullscreen_window(Key::of(PLAYER_WINDOW_KEY), fullscreen);
 }
 
 fn stage_size_for(session: &BuiltinPlayerSession, window_size: (f32, f32)) -> (f32, f32) {
