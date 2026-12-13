@@ -28,6 +28,23 @@
   <url type="homepage">https://github.com/sachesi/movo</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.7.0" date="2026-12-13">
+      <description>
+        <p>
+          The Linux desktop client now runs on meridian-toolkit with a built-in
+          video player, smoother 120 Hz scrolling and resizing, and catalog
+          country filtering. The Android client adds tablet and TV layout
+          updates, touch gestures, and an opt-in updater.
+        </p>
+        <ul>
+          <li>Added a built-in desktop video player with modal, in-window mini-player, and detached window modes, subtitles, quality switching, double-click and double-tap fullscreen, and touch vertical slides for volume and display brightness.</li>
+          <li>Rebuilt the Linux desktop interface on meridian-toolkit with toolbar tabs, narrow bottom navigation, collapsible season episode lists, and virtualized Home and History scrolling.</li>
+          <li>Added catalog country filtering and synchronized hidden-country exclusions across desktop and Android.</li>
+          <li>Added an opt-in Android updater, TV Continue Watching rail, Up Next prompt, and Media3 player reuse across episode switches.</li>
+          <li>Fixed session persistence across startup races, stale load overwrites, Android multi-episode player state, and duplicate-language subtitle selection.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-11-04" />
     <release version="0.5.0" date="2026-09-20" />
     <release version="0.4.4" date="2026-09-12" />

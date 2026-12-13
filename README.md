@@ -11,7 +11,7 @@ favorites, history or premium streams.
 
 ## Status
 
-Version 0.6.0, usable but young. The Linux desktop client is built on
+Version 0.7.0, usable but young. The Linux desktop client is built on
 `meridian-toolkit` and the Android client uses Jetpack Compose. Expect the
 provider layer to need maintenance whenever the site changes its markup or its
 stream encoding.
