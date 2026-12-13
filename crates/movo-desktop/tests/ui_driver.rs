@@ -268,7 +268,8 @@ fn sign_in_tester(app: &mut AppDriver<MovoApp>) {
     app.type_into("Password", "secret");
     app.press("Sign In");
     app.run_until("Signed in", |d| {
-        d.shows("tester") || d.shows("Signed In for This Session Only")
+        !d.shows("Username or Email")
+            && (d.shows("tester") || d.shows("Signed In for This Session Only"))
     });
     app.shortcut("Escape");
     if app.shows("HDRezka Account") {
