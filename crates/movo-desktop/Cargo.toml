@@ -26,6 +26,7 @@ meridian-toolkit = { version = "0.2.0", features = ["streaming", "symphonia"] }
 tokio = { version = "1.43", features = ["rt-multi-thread", "sync", "time", "net", "io-util"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde_json = "1.0"
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 
 # Logging
 log = "0.4"

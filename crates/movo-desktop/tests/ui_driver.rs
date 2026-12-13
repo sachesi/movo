@@ -237,9 +237,22 @@ fn update_changed_skips_noop_poster_and_pop_messages() {
 
     assert!(!state.update_changed(Message::PostersLoaded));
     assert!(!state.update_changed(Message::PopTo(1)));
-    assert!(!state.update_changed(Message::WindowWidthChanged(1140.0)));
-    assert!(state.update_changed(Message::WindowWidthChanged(720.0)));
-    assert!(!state.update_changed(Message::WindowWidthChanged(700.0)));
+    assert!(!state.update_changed(Message::WindowGeometryChanged {
+        width: 1140.0,
+        height: 760.0,
+    }));
+    assert!(state.update_changed(Message::WindowGeometryChanged {
+        width: 720.0,
+        height: 760.0,
+    }));
+    assert!(!state.update_changed(Message::WindowGeometryChanged {
+        width: 700.0,
+        height: 760.0,
+    }));
+    assert!(!state.update_changed(Message::PlayerDetachedGeometry {
+        width: 800.0,
+        height: 450.0,
+    }));
     assert!(state.update_changed(Message::OpenSettings));
 }
 
@@ -342,12 +355,61 @@ fn builtin_player_modal_mini_detach_fullscreen_and_error_recovery() {
     assert_eq!(app.with(|state| state.windows().len()), 0);
     assert!(app.shows("Minimize Player"));
 
-    // Fullscreen toggles via button; first Escape exits fullscreen, second closes player.
+    // Fullscreen toggles via button and via stage double-click/double-tap (without the trailing
+    // single-tap from the second press immediately hiding controls).
     app.press("Fullscreen");
     assert_eq!(app.fullscreen_asked(), Some(true));
     app.shortcut("Escape");
     assert_eq!(app.fullscreen_asked(), Some(false));
     assert!(app.shows("Minimize Player"));
+
+    app.send(Message::PlayerStageDoubleTap);
+    app.send(Message::PlayerToggleControls);
+    assert_eq!(app.fullscreen_asked(), Some(true));
+    assert!(app.shows("Minimize Player"));
+    app.send(Message::PlayerStageDoubleTap);
+    app.send(Message::PlayerToggleControls);
+    assert_eq!(app.fullscreen_asked(), Some(false));
+    assert!(app.shows("Minimize Player"));
+
+    // Touch vertical drag on the left half adjusts volume and shows the percentage HUD;
+    // pointer vertical drag is ignored.
+    let pointer_drag = |phase, dy| {
+        Message::PlayerStageDrag(Box::new(
+            Drag::new(phase)
+                .finger(Finger::Pointer)
+                .x(180.0)
+                .y(320.0 + dy)
+                .dy(dy),
+        ))
+    };
+    app.send(pointer_drag(DragPhase::Began, 40.0));
+    app.send(pointer_drag(DragPhase::Moved, 120.0));
+    app.send(pointer_drag(DragPhase::Ended, 120.0));
+    assert!(
+        !app.texts().iter().any(|text| text.ends_with('%')),
+        "pointer drag must not trigger touch slide HUD"
+    );
+
+    let touch_drag = |phase, dy| {
+        Message::PlayerStageDrag(Box::new(
+            Drag::new(phase)
+                .finger(Finger::Touch(1))
+                .x(180.0)
+                .y(320.0 + dy)
+                .dy(dy),
+        ))
+    };
+    app.send(touch_drag(DragPhase::Began, 60.0));
+    app.send(touch_drag(DragPhase::Moved, 140.0));
+    assert!(
+        app.texts().iter().any(|text| text.ends_with('%')),
+        "left-side touch drag should render the volume HUD"
+    );
+    app.send(touch_drag(DragPhase::Ended, 140.0));
+    app.run_until("Gesture HUD auto-hides", |d| {
+        !d.texts().iter().any(|text| text.ends_with('%'))
+    });
 
     app.shortcut("Escape");
     assert!(!app.shows("Minimize Player"));

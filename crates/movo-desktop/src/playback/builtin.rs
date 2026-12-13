@@ -1,3 +1,4 @@
+use super::brightness::{BrightnessController, MIN_BRIGHTNESS};
 use super::mpv::{HistorySeed, valid_media_url};
 use super::{PlayRequest, next_episode_request, prev_episode_request, stream_title};
 use crate::i18n::tr;
@@ -17,7 +18,52 @@ use std::time::{Duration, Instant};
 pub const PLAYER_WINDOW_KEY: &str = "player";
 pub const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 pub const CONTROLS_HIDE_DELAY: Duration = Duration::from_secs(3);
+pub const GESTURE_HUD_HIDE_DELAY: Duration = Duration::from_millis(700);
+pub const DOUBLE_TAP_SUPPRESS_WINDOW: Duration = Duration::from_millis(50);
+pub const BRIGHTNESS_REFRESH_COOLDOWN: Duration = Duration::from_secs(3);
+pub const DEFAULT_DETACHED_SIZE: (f32, f32) = (960.0, 540.0);
 const MAX_MIRRORS: usize = 16;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageGestureKind {
+    Volume,
+    Brightness,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ActiveStageDrag {
+    pub kind: StageGestureKind,
+    pub start_level: f32,
+    pub last_applied: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GestureHud {
+    pub kind: StageGestureKind,
+    pub level: f32,
+}
+
+pub fn gesture_kind_for_x(start_x: f32, stage_width: f32) -> StageGestureKind {
+    if start_x < stage_width * 0.5 {
+        StageGestureKind::Volume
+    } else {
+        StageGestureKind::Brightness
+    }
+}
+
+pub fn drag_adjusted_level(
+    start_level: f32,
+    dy: f32,
+    stage_height: f32,
+    kind: StageGestureKind,
+) -> f32 {
+    let span = (stage_height * 0.55).clamp(180.0, 360.0);
+    let min_level = match kind {
+        StageGestureKind::Volume => 0.0,
+        StageGestureKind::Brightness => MIN_BRIGHTNESS,
+    };
+    (start_level - dy / span).clamp(min_level, 1.0)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerMode {
@@ -50,6 +96,15 @@ pub struct BuiltinPlayerSession {
     pub hide_gen: u64,
     pub hide_timer: Option<Timer>,
     pub last_pointer_wake: Rc<Cell<Option<Instant>>>,
+    pub detached_size: (f32, f32),
+    pub suppress_tap_until: Option<Instant>,
+    pub brightness: Option<BrightnessController>,
+    pub brightness_level: Option<f32>,
+    pub last_brightness_refresh: Option<Instant>,
+    pub active_drag: Option<ActiveStageDrag>,
+    pub gesture_hud: Option<GestureHud>,
+    pub hud_gen: u64,
+    pub hud_timer: Option<Timer>,
     pub request: Arc<PlayRequest>,
     pub bundle: Arc<StreamBundle>,
     pub account: Account,
@@ -82,6 +137,15 @@ impl BuiltinPlayerSession {
             hide_gen: 0,
             hide_timer: None,
             last_pointer_wake: Rc::new(Cell::new(None)),
+            detached_size: DEFAULT_DETACHED_SIZE,
+            suppress_tap_until: None,
+            brightness: None,
+            brightness_level: None,
+            last_brightness_refresh: None,
+            active_drag: None,
+            gesture_hud: None,
+            hud_gen: 0,
+            hud_timer: None,
             request,
             bundle,
             account,
@@ -279,7 +343,10 @@ fn resolution_hint(quality: &str) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_stream_options, resolution_hint, subtitle_source};
+    use super::{
+        MIN_BRIGHTNESS, StageGestureKind, build_stream_options, drag_adjusted_level,
+        gesture_kind_for_x, resolution_hint, subtitle_source,
+    };
     use crate::playback::PlayRequest;
     use movo_core::client::models::{
         MediaDetails, MediaType, StreamBundle, StreamEntry, SubtitleTrack,
@@ -400,5 +467,29 @@ mod tests {
         };
         assert!(subtitle_source(&bad_sub, &Default::default()).is_none());
         assert_eq!(resolution_hint("4K (2160p)"), Some((3840, 2160)));
+    }
+
+    #[test]
+    fn stage_gesture_maps_left_to_volume_right_to_brightness_and_clamps_vertical_slide() {
+        assert_eq!(gesture_kind_for_x(120.0, 1000.0), StageGestureKind::Volume);
+        assert_eq!(
+            gesture_kind_for_x(520.0, 1000.0),
+            StageGestureKind::Brightness
+        );
+
+        let louder = drag_adjusted_level(0.5, -100.0, 600.0, StageGestureKind::Volume);
+        assert!(louder > 0.7 && louder < 0.9);
+        assert_eq!(
+            drag_adjusted_level(0.2, 500.0, 600.0, StageGestureKind::Volume),
+            0.0
+        );
+        assert_eq!(
+            drag_adjusted_level(0.2, 500.0, 600.0, StageGestureKind::Brightness),
+            MIN_BRIGHTNESS
+        );
+        assert_eq!(
+            drag_adjusted_level(0.8, -500.0, 600.0, StageGestureKind::Brightness),
+            1.0
+        );
     }
 }

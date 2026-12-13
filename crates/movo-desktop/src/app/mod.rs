@@ -49,6 +49,7 @@ pub struct MovoApp {
     pub(super) remote: RemoteSender<Message>,
     pub(super) tray: Option<Tray>,
     pub(super) window_visible: bool,
+    pub(super) window_size: (f32, f32),
     pub(super) compact_nav: bool,
     pub(super) active_playbacks: usize,
 
@@ -100,6 +101,7 @@ impl MovoApp {
             remote,
             tray,
             window_visible: true,
+            window_size: (1160.0, 760.0),
             compact_nav: false,
             active_playbacks: 0,
             area: initial_area,
@@ -313,7 +315,8 @@ impl App for MovoApp {
                 self.pause_attached_player_on_hide();
                 self.window_visible = false;
             }
-            Message::WindowWidthChanged(width) => {
+            Message::WindowGeometryChanged { width, height } => {
+                self.window_size = (width, height);
                 let next = width < COMPACT_NAV_WIDTH;
                 if self.compact_nav == next {
                     return false;
@@ -415,6 +418,11 @@ impl App for MovoApp {
             | Message::PlayerRevealControls
             | Message::PlayerToggleControls
             | Message::PlayerHideControls(_)
+            | Message::PlayerStageDoubleTap
+            | Message::PlayerStageDrag(_)
+            | Message::PlayerDetachedGeometry { .. }
+            | Message::PlayerBrightnessSynced(_)
+            | Message::PlayerHideGestureHud(_)
             | Message::PlayerSetMode(_)
             | Message::PlayerSetFullscreen(_)
             | Message::PlayerEscape
@@ -486,7 +494,10 @@ impl App for MovoApp {
             Body::pages(pages, Message::PopTo)
                 .menu([[prefs_item]])
                 .on_close(Message::WindowCloseRequested)
-                .on_window_change(|geo| Message::WindowWidthChanged(geo.width)),
+                .on_window_change(|geo| Message::WindowGeometryChanged {
+                    width: geo.width,
+                    height: geo.height,
+                }),
         )
         .when_some(narrow_nav, |body, bar| body.over([bar]))
         .when_some(mini_player, |body, mini| body.over([mini]))

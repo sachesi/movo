@@ -2,7 +2,7 @@ use crate::playback::builtin::PlayerMode;
 use crate::playback::{PlayRequest, PlaybackEvent};
 use crate::runtime::Guarded;
 use meridian_toolkit::video::{VideoEvent, VideoState};
-use meridian_toolkit::{ScrollBounds, Secret, tray::TrayEvent};
+use meridian_toolkit::{Drag, ScrollBounds, Secret, tray::TrayEvent};
 use movo_core::client::SyncedHistory;
 use movo_core::client::models::{
     AccountData, ActorDetails, CatalogCategory, Collection, CommentsPage, FavoritesCollection,
@@ -76,7 +76,10 @@ pub struct LaunchReadyPayload {
 pub enum Message {
     WindowShow(Option<String>),
     WindowCloseRequested,
-    WindowWidthChanged(f32),
+    WindowGeometryChanged {
+        width: f32,
+        height: f32,
+    },
     Tray(Box<TrayEvent>),
 
     SelectArea(Area),
@@ -305,6 +308,14 @@ pub enum Message {
     PlayerRevealControls,
     PlayerToggleControls,
     PlayerHideControls(u64),
+    PlayerStageDoubleTap,
+    PlayerStageDrag(Box<Drag>),
+    PlayerDetachedGeometry {
+        width: f32,
+        height: f32,
+    },
+    PlayerBrightnessSynced(Option<f32>),
+    PlayerHideGestureHud(u64),
     PlayerSetMode(PlayerMode),
     PlayerSetFullscreen(bool),
     PlayerEscape,

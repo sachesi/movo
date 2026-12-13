@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod brightness;
 pub mod builtin;
 pub mod mpv;
 

@@ -1,6 +1,8 @@
 use crate::i18n::tr;
 use crate::message::Message;
-use crate::playback::builtin::{BuiltinPlayerSession, PLAYER_WINDOW_KEY, PlayerMode, PlayerStage};
+use crate::playback::builtin::{
+    BuiltinPlayerSession, GestureHud, PLAYER_WINDOW_KEY, PlayerMode, PlayerStage, StageGestureKind,
+};
 use meridian_toolkit::video::{VideoEvent, VideoPlayer, VideoState};
 use meridian_toolkit::{paint, prelude::*, style::DIM};
 use std::cell::Cell;
@@ -58,7 +60,7 @@ pub fn modal_overlay(
 ) -> View<Message> {
     let snapshot = StageSnapshot::from_session(session);
     let show_chrome = session.controls_visible || snapshot.active_error().is_some();
-    let stage = stage_content(&snapshot);
+    let stage = stage_content(&snapshot, session.gesture_hud);
 
     let mut box_view = lightbox(stage, Message::PlayerEscape).scrim_opacity(0.94);
 
@@ -161,6 +163,7 @@ struct DetachedView {
     has_next: bool,
     snapshot: StageSnapshot,
     controls_visible: bool,
+    gesture_hud: Option<GestureHud>,
     sender: Sender<Message>,
     last_wake: Rc<Cell<Option<Instant>>>,
 }
@@ -176,13 +179,19 @@ pub fn detached_window(
         has_next: session.has_next_episode(),
         snapshot: StageSnapshot::from_session(session),
         controls_visible: session.controls_visible,
+        gesture_hud: session.gesture_hud,
         sender,
         last_wake: Rc::clone(&session.last_pointer_wake),
     };
 
     ExtraWindow::new(PLAYER_WINDOW_KEY, window_title, move |win_cx| {
         let page = detached_page(spec, win_cx.fullscreen());
-        Body::page(page).on_close(Message::PlayerClose)
+        Body::page(page)
+            .on_close(Message::PlayerClose)
+            .on_window_change(|geo| Message::PlayerDetachedGeometry {
+                width: geo.width,
+                height: geo.height,
+            })
     })
     .size(DETACHED_SIZE.0, DETACHED_SIZE.1)
     .min_size(DETACHED_MIN_SIZE.0, DETACHED_MIN_SIZE.1)
@@ -192,7 +201,7 @@ pub fn detached_window(
 
 fn detached_page(spec: DetachedView, fullscreen: bool) -> Page<Message> {
     let show_chrome = spec.controls_visible || spec.snapshot.active_error().is_some();
-    let stage = stage_content(&spec.snapshot);
+    let stage = stage_content(&spec.snapshot, spec.gesture_hud);
     let controls = match &spec.snapshot {
         StageSnapshot::Ready { player, state } if show_chrome && state.error.is_none() => Some(
             player
@@ -270,7 +279,7 @@ fn attach_pointer_wake(
     })
 }
 
-fn stage_content(snapshot: &StageSnapshot) -> View<Message> {
+fn stage_content(snapshot: &StageSnapshot, hud: Option<GestureHud>) -> View<Message> {
     if let Some(error) = snapshot.active_error() {
         return error_stage(error);
     }
@@ -278,14 +287,65 @@ fn stage_content(snapshot: &StageSnapshot) -> View<Message> {
         StageSnapshot::Loading => loading_stage(),
         StageSnapshot::Ready { player, .. } => {
             let subs = player.subtitle_overlay();
-            overlay![player.surface(), ..subs]
+            let hud_overlay = hud.map(gesture_hud_pill);
+            overlay![player.surface(), ..subs, ..hud_overlay]
                 .expand()
                 .background(STAGE_BG)
                 .input_region()
                 .on_tap(Message::PlayerToggleControls)
+                .on_double_click(Message::PlayerStageDoubleTap)
+                .on_double_tap(Message::PlayerStageDoubleTap)
+                .on_drag_along(Axis::Down, |drag| Message::PlayerStageDrag(Box::new(drag)))
+                .key("player-stage")
                 .into()
         }
         StageSnapshot::Failed(error) => error_stage(error),
+    }
+}
+
+fn gesture_hud_pill(hud: GestureHud) -> View<Message> {
+    let icon_name = match hud.kind {
+        StageGestureKind::Volume => volume_icon_name(hud.level),
+        StageGestureKind::Brightness => "display-brightness-symbolic",
+    };
+    let percent = format!("{}%", (hud.level * 100.0).round().clamp(0.0, 100.0) as u8);
+    let content = row![
+        icon(icon_name, 18.0)
+            .color(WHITE_TEXT)
+            .align(Align::Center, Align::Center),
+        progress(paint::ACCENT, hud.level)
+            .fixed_width(112.0)
+            .align(Align::Center, Align::Center),
+        label(percent)
+            .font(Font::SMALL.bold())
+            .color(WHITE_TEXT)
+            .fixed_width(36.0)
+            .align(Align::End, Align::Center),
+    ]
+    .spacing(10.0)
+    .align(Align::Center, Align::Center);
+
+    pill(content, Insets::xy(14.0, 8.0))
+        .align(Align::Center, Align::Start)
+        .margin(Insets {
+            top: 72.0,
+            right: 0.0,
+            bottom: 0.0,
+            left: 0.0,
+        })
+        .fade_transition(Spring::QUICK)
+        .key("player-gesture-hud")
+}
+
+fn volume_icon_name(level: f32) -> &'static str {
+    if level <= 0.005 {
+        "audio-volume-muted-symbolic"
+    } else if level < 0.34 {
+        "audio-volume-low-symbolic"
+    } else if level < 0.67 {
+        "audio-volume-medium-symbolic"
+    } else {
+        "audio-volume-high-symbolic"
     }
 }
 
@@ -308,6 +368,9 @@ fn loading_stage() -> View<Message> {
         .background(STAGE_BG)
         .input_region()
         .on_tap(Message::PlayerToggleControls)
+        .on_double_click(Message::PlayerStageDoubleTap)
+        .on_double_tap(Message::PlayerStageDoubleTap)
+        .key("player-stage")
         .into()
 }
 
