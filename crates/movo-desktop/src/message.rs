@@ -302,6 +302,7 @@ pub enum Message {
     PlayerStateUpdated(Box<VideoState>),
     PlayerEvent(VideoEvent),
     PlayerRevealControls,
+    PlayerToggleControls,
     PlayerHideControls(u64),
     PlayerSetMode(PlayerMode),
     PlayerSetFullscreen(bool),

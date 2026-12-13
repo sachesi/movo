@@ -58,12 +58,7 @@ pub fn modal_overlay(
 ) -> View<Message> {
     let snapshot = StageSnapshot::from_session(session);
     let show_chrome = session.controls_visible || snapshot.active_error().is_some();
-    let stage = attach_pointer_wake(
-        stage_content(&snapshot),
-        sender,
-        Rc::clone(&session.last_pointer_wake),
-        session.controls_visible,
-    );
+    let stage = stage_content(&snapshot);
 
     let mut box_view = lightbox(stage, Message::PlayerEscape).scrim_opacity(0.94);
 
@@ -87,8 +82,13 @@ pub fn modal_overlay(
         );
     }
 
-    let view: View<Message> = box_view.into();
-    attach_player_shortcuts(view, &snapshot, fullscreen)
+    let view: View<Message> = attach_pointer_wake(
+        box_view.into(),
+        sender,
+        Rc::clone(&session.last_pointer_wake),
+        session.controls_visible,
+    );
+    attach_player_shortcuts(view, &snapshot, fullscreen).key("modal-player")
 }
 
 pub fn mini_overlay(
@@ -254,7 +254,7 @@ fn attach_pointer_wake(
     view.on_pointer_direct(move |event| {
         if matches!(
             event,
-            PointerEvent::Enter { .. } | PointerEvent::Motion { .. } | PointerEvent::Down { .. }
+            PointerEvent::Enter { .. } | PointerEvent::Motion { .. }
         ) {
             let now = Instant::now();
             let due = !controls_visible
@@ -282,6 +282,7 @@ fn stage_content(snapshot: &StageSnapshot) -> View<Message> {
                 .expand()
                 .background(STAGE_BG)
                 .input_region()
+                .on_tap(Message::PlayerToggleControls)
                 .into()
         }
         StageSnapshot::Failed(error) => error_stage(error),
@@ -306,6 +307,7 @@ fn loading_stage() -> View<Message> {
         .expand()
         .background(STAGE_BG)
         .input_region()
+        .on_tap(Message::PlayerToggleControls)
         .into()
 }
 
@@ -346,6 +348,7 @@ fn error_stage(error: &str) -> View<Message> {
         .expand()
         .background(STAGE_BG)
         .input_region()
+        .absorbs_presses()
         .into()
 }
 

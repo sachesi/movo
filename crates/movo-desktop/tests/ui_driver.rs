@@ -306,10 +306,14 @@ fn builtin_player_modal_mini_detach_fullscreen_and_error_recovery() {
         d.shows("Minimize Player") && d.shows("Detach Player") && d.shows("Seek")
     });
 
-    // Controls auto-hide when the hide timer fires during playback and return on pointer/input wake.
+    // Controls auto-hide when the hide timer fires during playback and toggle on tap or wake.
     app.run_until("Controls auto-hide while playing", |d| {
         !d.shows("Minimize Player") && !d.shows("Seek")
     });
+    app.send(Message::PlayerToggleControls);
+    assert!(app.shows("Minimize Player") && app.shows("Seek"));
+    app.send(Message::PlayerToggleControls);
+    assert!(!app.shows("Minimize Player") && !app.shows("Seek"));
     app.send(Message::PlayerRevealControls);
     assert!(app.shows("Minimize Player") && app.shows("Seek"));
 

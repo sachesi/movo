@@ -46,6 +46,7 @@ impl MovoApp {
                 true
             }
             Message::PlayerRevealControls => self.reveal_player_controls(),
+            Message::PlayerToggleControls => self.toggle_player_controls(),
             Message::PlayerHideControls(generation) => self.hide_player_controls(generation),
             Message::PlayerSetMode(mode) => self.set_player_mode(mode),
             Message::PlayerSetFullscreen(fullscreen) => self.set_player_fullscreen(fullscreen),
@@ -269,6 +270,19 @@ impl MovoApp {
         session.controls_visible = true;
         schedule_controls_autohide(&self.sender, session);
         was_hidden
+    }
+
+    fn toggle_player_controls(&mut self) -> bool {
+        let Some(session) = self.player.as_mut() else {
+            return false;
+        };
+        if session.controls_visible && session.should_autohide() {
+            session.hide_gen = session.hide_gen.wrapping_add(1);
+            session.hide_timer = None;
+            session.controls_visible = false;
+            return true;
+        }
+        self.reveal_player_controls()
     }
 
     fn hide_player_controls(&mut self, generation: u64) -> bool {

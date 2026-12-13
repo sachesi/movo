@@ -394,6 +394,7 @@ impl App for MovoApp {
             | Message::PlayerStateUpdated(_)
             | Message::PlayerEvent(_)
             | Message::PlayerRevealControls
+            | Message::PlayerToggleControls
             | Message::PlayerHideControls(_)
             | Message::PlayerSetMode(_)
             | Message::PlayerSetFullscreen(_)
