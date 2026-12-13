@@ -84,9 +84,10 @@ impl RezkaSession {
         let secret = serde_json::to_vec(&secret)
             .map_err(|_| "Failed to serialize the verified session".to_string())?;
         let entry = Self::keyring_entry(user_id)?;
-        entry
-            .set_secret(&secret)
-            .map_err(|_| "System keyring is unavailable; session remains in memory".to_string())?;
+        entry.set_secret(&secret).map_err(|err| {
+            log::warn!("failed to persist session in keyring: {err}");
+            "System keyring is unavailable; session remains in memory".to_string()
+        })?;
         Ok(())
     }
 
@@ -104,10 +105,11 @@ impl RezkaSession {
         let secret = match entry.get_secret() {
             Ok(secret) => secret,
             Err(keyring::Error::NoEntry) => return Ok(false),
-            Err(_) => {
+            Err(err) => {
+                log::warn!("failed to restore session from keyring: {err}");
                 return Err("System keyring is unavailable; session was not restored"
                     .to_string()
-                    .into())
+                    .into());
             }
         };
         let secret: SessionSecret = match serde_json::from_slice(&secret) {
@@ -176,8 +178,10 @@ impl RezkaSession {
 
     #[cfg(not(target_os = "android"))]
     fn keyring_entry(user_id: &str) -> Result<keyring::Entry, ClientError> {
-        keyring::Entry::new(KEYRING_SERVICE, &format!("hdrzk.org:{user_id}"))
-            .map_err(|_| "System keyring is unavailable".to_string().into())
+        keyring::Entry::new(KEYRING_SERVICE, &format!("hdrzk.org:{user_id}")).map_err(|err| {
+            log::warn!("failed to open keyring entry: {err}");
+            "System keyring is unavailable".to_string().into()
+        })
     }
 }
 
