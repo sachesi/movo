@@ -1,8 +1,7 @@
-use super::cookies::StoredCookie;
+use super::cookies::{is_anubis_cookie_header, StoredCookie};
 use super::{RezkaSession, OFFICIAL_MIRROR};
 use crate::error::{ClientError, ErrorKind};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::Ordering;
 
 #[cfg(not(target_os = "android"))]
 const KEYRING_SERVICE: &str = "io.github.sachesi.Movo";
@@ -25,7 +24,7 @@ impl RezkaSession {
             version: SESSION_VERSION,
             provider: OFFICIAL_MIRROR.to_string(),
             user_id,
-            cookies: self.cookie_jar.snapshot(),
+            cookies: self.cookie_jar.persistent_snapshot(),
         })
         .map_err(|error| {
             ClientError::new(
@@ -48,9 +47,13 @@ impl RezkaSession {
                 "Stored session is invalid",
             ));
         }
-        self.cookie_jar.replace(&secret.cookies);
+        let cookies: Vec<StoredCookie> = secret
+            .cookies
+            .into_iter()
+            .filter(|cookie| !is_anubis_cookie_header(&cookie.header))
+            .collect();
+        self.cookie_jar.replace(&cookies);
         if self.authenticated_user_id().as_deref() == Some(secret.user_id.as_str()) {
-            self.auth_epoch.fetch_add(1, Ordering::SeqCst);
             Ok(secret.user_id)
         } else {
             self.cookie_jar.clear();
@@ -79,7 +82,7 @@ impl RezkaSession {
             version: SESSION_VERSION,
             provider: OFFICIAL_MIRROR.to_string(),
             user_id: user_id.to_string(),
-            cookies: self.cookie_jar.snapshot(),
+            cookies: self.cookie_jar.persistent_snapshot(),
         };
         let secret = serde_json::to_vec(&secret)
             .map_err(|_| "Failed to serialize the verified session".to_string())?;
@@ -100,11 +103,13 @@ impl RezkaSession {
 
     #[cfg(not(target_os = "android"))]
     pub fn restore_session(&self, user_id: &str) -> Result<bool, ClientError> {
-        self.cookie_jar.clear();
         let entry = Self::keyring_entry(user_id)?;
         let secret = match entry.get_secret() {
             Ok(secret) => secret,
-            Err(keyring::Error::NoEntry) => return Ok(false),
+            Err(keyring::Error::NoEntry) => {
+                self.cookie_jar.clear();
+                return Ok(false);
+            }
             Err(err) => {
                 log::warn!("failed to restore session from keyring: {err}");
                 return Err("System keyring is unavailable; session was not restored"
@@ -132,7 +137,12 @@ impl RezkaSession {
                 "Stored session does not match the requested account",
             ));
         }
-        self.cookie_jar.replace(&secret.cookies);
+        let cookies: Vec<StoredCookie> = secret
+            .cookies
+            .into_iter()
+            .filter(|cookie| !is_anubis_cookie_header(&cookie.header))
+            .collect();
+        self.cookie_jar.replace(&cookies);
         if self.authenticated_user_id().as_deref() == Some(user_id) {
             Ok(true)
         } else {
@@ -231,5 +241,70 @@ mod tests {
 
         assert_eq!(restored.import_session(&secret).unwrap(), "42");
         assert_eq!(restored.authenticated_user_id().as_deref(), Some("42"));
+    }
+
+    #[test]
+    fn exported_session_excludes_anubis_cookies() {
+        let original = RezkaSession::new_for_test("https://example.com");
+        original.authenticate_for_test("42");
+        let url = Url::parse("https://example.com").unwrap();
+        original
+            .cookie_jar
+            .add_cookie_str("techaro.lol-anubis-auth=stale-token; Path=/", &url);
+
+        let secret = original.export_session().unwrap();
+        assert!(
+            !secret.contains("anubis"),
+            "unexpected anubis cookie in {secret}"
+        );
+    }
+
+    #[test]
+    fn imported_session_drops_legacy_anubis_cookies() {
+        let legacy = serde_json::to_string(&SessionSecret {
+            version: SESSION_VERSION,
+            provider: OFFICIAL_MIRROR.to_string(),
+            user_id: "42".to_string(),
+            cookies: vec![
+                StoredCookie {
+                    url: "https://example.com/".to_string(),
+                    header: "dle_user_id=42; Path=/".to_string(),
+                },
+                StoredCookie {
+                    url: "https://example.com/".to_string(),
+                    header: "dle_password=hash; Path=/".to_string(),
+                },
+                StoredCookie {
+                    url: "https://example.com/".to_string(),
+                    header: "techaro.lol-anubis-auth=stale; Path=/".to_string(),
+                },
+            ],
+        })
+        .unwrap();
+
+        let restored = RezkaSession::new_for_test("https://example.com");
+        assert_eq!(restored.import_session(&legacy).unwrap(), "42");
+        assert!(restored
+            .cookie_jar
+            .snapshot()
+            .iter()
+            .all(|cookie| !cookie.header.contains("anubis")));
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    #[ignore = "needs a live Secret Service daemon"]
+    fn keyring_persist_and_restore_round_trip() {
+        let original = RezkaSession::new();
+        original.authenticate_for_test("999999");
+        original.persist_session("999999").unwrap();
+
+        let restored = RezkaSession::new();
+        assert!(restored.restore_session("999999").unwrap());
+        assert_eq!(restored.authenticated_user_id().as_deref(), Some("999999"));
+
+        restored.clear_session(Some("999999")).unwrap();
+        let after_clear = RezkaSession::new();
+        assert!(!after_clear.restore_session("999999").unwrap());
     }
 }

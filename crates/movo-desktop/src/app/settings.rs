@@ -195,8 +195,13 @@ impl MovoApp {
 
     fn on_session_restored(&mut self, result: Result<Option<String>, String>) {
         match result {
-            Ok(Some(_)) => self.reload_account_views(),
-            Ok(None) => {}
+            Ok(Some(_)) => {
+                self.settings.user_id = self.client.user().map(|user| user.user_id);
+                self.reload_account_views();
+            }
+            Ok(None) => {
+                self.settings.user_id = None;
+            }
             Err(message) => self.toast(message),
         }
     }
@@ -246,10 +251,13 @@ impl MovoApp {
                 );
                 if !profile.is_session_persistent {
                     self.modal = Some(Modal::SessionOnlyNotice);
-                } else if return_to_settings {
-                    self.modal = Some(Modal::Settings(SettingsModal::default()));
                 } else {
-                    self.modal = None;
+                    self.settings.user_id = Some(profile.user_id.clone());
+                    if return_to_settings {
+                        self.modal = Some(Modal::Settings(SettingsModal::default()));
+                    } else {
+                        self.modal = None;
+                    }
                 }
                 self.toast(tr!(
                     "account-signed-in-as",
@@ -289,8 +297,12 @@ impl MovoApp {
 
     fn on_sign_out_finished(&mut self, result: Result<bool, String>) {
         match result {
-            Ok(true) => self.reload_account_views(),
+            Ok(true) => {
+                self.settings.user_id = None;
+                self.reload_account_views();
+            }
             Ok(false) => {
+                self.settings.user_id = None;
                 self.reload_account_views();
                 self.toast(tr!("account-sign-out-secret-kept"));
             }
@@ -323,7 +335,7 @@ impl MovoApp {
         let snapshot = self.settings.clone();
         runtime::runtime().spawn(async move {
             let _ = tokio::task::spawn_blocking(move || {
-                if let Err(error) = snapshot.save() {
+                if let Err(error) = snapshot.save_preferences() {
                     tracing::warn!("Could not save settings: {error}");
                 }
             })

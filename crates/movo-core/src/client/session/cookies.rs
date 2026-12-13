@@ -25,6 +25,7 @@ pub(super) struct SharedCookieJar {
 struct CookieState {
     jar: Arc<Jar>,
     stored: Vec<RememberedCookie>,
+    auth_epoch: u64,
 }
 
 impl SharedCookieJar {
@@ -60,16 +61,70 @@ impl SharedCookieJar {
                 Self::remember(&mut restored, &cookie.header, &url);
             }
         }
-        *self.state.write().unwrap_or_else(PoisonError::into_inner) = CookieState {
-            jar,
-            stored: restored,
-        };
+        let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+        state.jar = jar;
+        state.stored = restored;
+        state.auth_epoch = state.auth_epoch.wrapping_add(1);
     }
 
     pub(super) fn clear(&self) {
         self.replace(&[]);
     }
 
+    pub(super) fn auth_epoch(&self) -> u64 {
+        self.state
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .auth_epoch
+    }
+
+    pub(super) fn cookies(&self, url: &Url) -> Option<HeaderValue> {
+        self.state
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .jar
+            .cookies(url)
+    }
+
+    pub(super) fn cookies_with_epoch(&self, url: &Url) -> (Option<HeaderValue>, u64) {
+        let state = self.state.read().unwrap_or_else(PoisonError::into_inner);
+        (state.jar.cookies(url), state.auth_epoch)
+    }
+
+    /// Applies response `Set-Cookie` headers only if no auth state transition
+    /// happened while the request was in flight. Bumps `auth_epoch` if the
+    /// response itself changes the authenticated user so older in-flight
+    /// requests cannot clobber the new session.
+    pub(super) fn set_cookies_for_epoch(
+        &self,
+        headers: &mut dyn Iterator<Item = &HeaderValue>,
+        url: &Url,
+        base_url: &Url,
+        expected_epoch: u64,
+    ) {
+        let headers = headers.cloned().collect::<Vec<_>>();
+        let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+        if state.auth_epoch != expected_epoch {
+            return;
+        }
+        let before_auth = authenticated_user_in(&state.jar, base_url);
+        state.jar.set_cookies(&mut headers.iter(), url);
+        for header in headers {
+            if let Ok(header) = header.to_str() {
+                Self::remember(&mut state.stored, header, url);
+            }
+        }
+        if authenticated_user_in(&state.jar, base_url) != before_auth {
+            state.auth_epoch = state.auth_epoch.wrapping_add(1);
+        }
+    }
+
+    pub(super) fn authenticated_user_id(&self, base_url: &Url) -> Option<String> {
+        let state = self.state.read().unwrap_or_else(PoisonError::into_inner);
+        authenticated_user_in(&state.jar, base_url)
+    }
+
+    #[cfg(test)]
     pub(super) fn snapshot(&self) -> Vec<StoredCookie> {
         self.state
             .read()
@@ -79,27 +134,64 @@ impl SharedCookieJar {
             .map(|entry| entry.stored.clone())
             .collect()
     }
-}
 
-impl CookieStore for SharedCookieJar {
-    fn set_cookies(&self, headers: &mut dyn Iterator<Item = &HeaderValue>, url: &Url) {
-        let headers = headers.cloned().collect::<Vec<_>>();
-        let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
-        state.jar.set_cookies(&mut headers.iter(), url);
-        for header in headers {
-            if let Ok(header) = header.to_str() {
-                Self::remember(&mut state.stored, header, url);
-            }
-        }
-    }
-
-    fn cookies(&self, url: &Url) -> Option<HeaderValue> {
+    /// Cookies worth keeping across restarts; excludes transient Anubis challenge tokens.
+    pub(super) fn persistent_snapshot(&self) -> Vec<StoredCookie> {
         self.state
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .jar
-            .cookies(url)
+            .stored
+            .iter()
+            .filter(|entry| !is_anubis_cookie_name(&entry.identity.0))
+            .map(|entry| entry.stored.clone())
+            .collect()
     }
+
+    pub(super) fn remove_anubis_cookies(&self) {
+        let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+        let before = state.stored.len();
+        state
+            .stored
+            .retain(|entry| !is_anubis_cookie_name(&entry.identity.0));
+        if state.stored.len() == before {
+            return;
+        }
+        let jar = Arc::new(Jar::default());
+        for entry in &state.stored {
+            if let Ok(url) = Url::parse(&entry.stored.url) {
+                jar.add_cookie_str(&entry.stored.header, &url);
+            }
+        }
+        state.jar = jar;
+    }
+}
+
+pub(super) fn is_anubis_cookie_header(header: &str) -> bool {
+    header
+        .split_once('=')
+        .is_some_and(|(name, _)| is_anubis_cookie_name(&name.trim().to_ascii_lowercase()))
+}
+
+fn is_anubis_cookie_name(lower_name: &str) -> bool {
+    lower_name.contains("anubis")
+}
+
+fn authenticated_user_in(jar: &Jar, base_url: &Url) -> Option<String> {
+    let cookies = jar.cookies(base_url)?;
+    let cookies = cookies.to_str().ok()?;
+    let mut user_id = None;
+    let mut has_password = false;
+    for cookie in cookies.split(';') {
+        let Some((name, value)) = cookie.trim().split_once('=') else {
+            continue;
+        };
+        match name.trim() {
+            "dle_user_id" if !value.trim().is_empty() => user_id = Some(value.trim().to_string()),
+            "dle_password" if !value.trim().is_empty() => has_password = true,
+            _ => {}
+        }
+    }
+    has_password.then_some(user_id).flatten()
 }
 
 fn is_deleting_cookie(header: &str) -> bool {

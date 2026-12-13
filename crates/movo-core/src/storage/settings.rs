@@ -89,6 +89,20 @@ impl AppSettings {
     pub fn save(&self) -> Result<(), String> {
         super::save_json(&Self::config_path(), self)
     }
+
+    /// Saves UI preferences while keeping `user_id` as managed by account login/logout.
+    pub fn save_preferences(&self) -> Result<(), String> {
+        self.save_preferences_to(&Self::config_path())
+    }
+
+    fn save_preferences_to(&self, path: &Path) -> Result<(), String> {
+        let mut merged = self.clone();
+        merged.user_id = super::load_json_checked::<AppSettings>(path)
+            .ok()
+            .flatten()
+            .and_then(|existing| existing.user_id);
+        super::save_json(path, &merged)
+    }
 }
 
 #[cfg(test)]
@@ -125,5 +139,30 @@ mod tests {
         assert_eq!(settings.theme, "system");
         assert_eq!(settings.initial_view, "home");
         assert_eq!(settings.external_player, "mpv");
+    }
+
+    #[test]
+    fn saving_preferences_preserves_disk_user_id() {
+        let dir = std::env::temp_dir().join(format!("movo-prefs-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+
+        let signed_in = AppSettings {
+            user_id: Some("494969".to_string()),
+            ..AppSettings::default()
+        };
+        super::super::save_json(&path, &signed_in).unwrap();
+
+        let stale_ui_copy = AppSettings {
+            theme: "dark".to_string(),
+            user_id: None,
+            ..AppSettings::default()
+        };
+        stale_ui_copy.save_preferences_to(&path).unwrap();
+
+        let reloaded = AppSettings::load_from(&path);
+        assert_eq!(reloaded.theme, "dark");
+        assert_eq!(reloaded.user_id.as_deref(), Some("494969"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

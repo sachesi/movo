@@ -1,10 +1,8 @@
 use super::anubis;
 use super::anubis::AnubisSolution;
 use crate::error::{ClientError, ErrorKind};
-use reqwest::cookie::CookieStore;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, REFERER, USER_AGENT};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use url::Url;
@@ -58,7 +56,6 @@ pub struct RezkaSession {
     /// would be hidden if followed.
     pass_client: reqwest::Client,
     cookie_jar: Arc<SharedCookieJar>,
-    auth_epoch: Arc<AtomicU64>,
     base_url: String,
     throttle: Arc<Throttle>,
 }
@@ -118,7 +115,6 @@ impl RezkaSession {
         let headers = Self::default_headers();
 
         let client = reqwest::Client::builder()
-            .cookie_provider(cookie_jar.clone())
             .default_headers(headers.clone())
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
@@ -140,7 +136,6 @@ impl RezkaSession {
             client,
             pass_client,
             cookie_jar,
-            auth_epoch: Arc::new(AtomicU64::new(0)),
             base_url: base,
             throttle: Arc::new(throttle),
         }
@@ -148,32 +143,15 @@ impl RezkaSession {
 
     pub fn authenticated_user_id(&self) -> Option<String> {
         let url = Url::parse(&self.base_url).ok()?;
-        let cookies = self.cookie_jar.cookies(&url)?;
-        let cookies = cookies.to_str().ok()?;
-        let mut user_id = None;
-        let mut has_password = false;
-        for cookie in cookies.split(';') {
-            let Some((name, value)) = cookie.trim().split_once('=') else {
-                continue;
-            };
-            match name.trim() {
-                "dle_user_id" if !value.trim().is_empty() => {
-                    user_id = Some(value.trim().to_string())
-                }
-                "dle_password" if !value.trim().is_empty() => has_password = true,
-                _ => {}
-            }
-        }
-        has_password.then_some(user_id).flatten()
+        self.cookie_jar.authenticated_user_id(&url)
     }
 
     pub(super) fn auth_epoch(&self) -> u64 {
-        self.auth_epoch.load(Ordering::SeqCst)
+        self.cookie_jar.auth_epoch()
     }
 
     pub(super) fn invalidate_auth(&self) {
         self.cookie_jar.clear();
-        self.auth_epoch.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn base_url(&self) -> &str {
@@ -225,33 +203,48 @@ impl RezkaSession {
         headers
     }
 
-    /// True if the jar already holds a non-empty, non-verification `anubis`
-    /// clearance cookie for `url`'s host.
+    /// Returns the active non-verification Anubis clearance token for `url`'s host, if any.
+    fn anubis_clearance_token(&self, url: &str) -> Option<String> {
+        let parsed = Url::parse(url).ok()?;
+        let header_val = self.cookie_jar.cookies(&parsed)?;
+        let header_str = header_val.to_str().ok()?;
+        let mut tokens: Vec<&str> = header_str
+            .split(';')
+            .map(str::trim)
+            .filter(|pair| {
+                pair.split_once('=').is_some_and(|(name, value)| {
+                    let name = name.trim();
+                    name.contains("anubis")
+                        && !name.contains("verification")
+                        && !value.trim().is_empty()
+                })
+            })
+            .collect();
+        if tokens.is_empty() {
+            return None;
+        }
+        tokens.sort_unstable();
+        Some(tokens.join(";"))
+    }
+
     fn has_anubis_clearance(&self, url: &str) -> bool {
-        let Ok(parsed) = Url::parse(url) else {
-            return false;
-        };
-        let Some(header_val) = self.cookie_jar.cookies(&parsed) else {
-            return false;
-        };
-        let Ok(header_str) = header_val.to_str() else {
-            return false;
-        };
-        header_str.split(';').any(|pair| {
-            let pair = pair.trim();
-            let Some((name, value)) = pair.split_once('=') else {
-                return false;
-            };
-            let name = name.trim();
-            name.contains("anubis") && !name.contains("verification") && !value.trim().is_empty()
-        })
+        self.anubis_clearance_token(url).is_some()
     }
 
     /// Solves the Anubis challenge embedded in `body` for `full_url` and stores
-    /// the clearance cookie. Serialized per host; short-circuits when a
-    /// clearance cookie is already present.
-    async fn solve_anubis_challenge(&self, body: &str, full_url: &str) -> Result<(), String> {
-        if self.has_anubis_clearance(full_url) {
+    /// the clearance cookie. Serialized per host; short-circuits only when
+    /// another task obtained a clearance cookie newer than `rejected_clearance`.
+    async fn solve_anubis_challenge(
+        &self,
+        body: &str,
+        full_url: &str,
+        rejected_clearance: Option<&str>,
+    ) -> Result<(), String> {
+        let has_fresh_clearance = || {
+            self.anubis_clearance_token(full_url)
+                .is_some_and(|token| Some(token.as_str()) != rejected_clearance)
+        };
+        if has_fresh_clearance() {
             return Ok(());
         }
 
@@ -271,10 +264,12 @@ impl RezkaSession {
         let _guard = host_lock.lock().await;
 
         // Re-check under the lock: another task may have solved it meanwhile.
-        if self.has_anubis_clearance(full_url) {
+        if has_fresh_clearance() {
             return Ok(());
         }
 
+        // Drop any rejected clearance cookie before solving so pass_anubis verifies a fresh one.
+        self.cookie_jar.remove_anubis_cookies();
         log::info!("Anubis challenge encountered for {}, solving...", full_url);
         let solution = anubis::extract_and_solve(&self.base_url, body, full_url).await?;
         self.pass_anubis(&solution, full_url).await
@@ -398,6 +393,7 @@ impl RezkaSession {
     }
 
     async fn execute_get(&self, full_url: &str) -> Result<String, AttemptError> {
+        let prior_clearance = self.anubis_clearance_token(full_url);
         let (status, content_type, html) = self
             .exchange(
                 full_url,
@@ -417,7 +413,7 @@ impl RezkaSession {
                 "Anubis challenge encountered on GET {}, solving PoW...",
                 full_url
             );
-            self.solve_anubis_challenge(&html, full_url)
+            self.solve_anubis_challenge(&html, full_url, prior_clearance.as_deref())
                 .await
                 .map_err(|e| AttemptError::Fatal(ClientError::from(e)))?;
 
@@ -430,6 +426,12 @@ impl RezkaSession {
                 )
                 .await
                 .map_err(AttemptError::Retryable)?;
+            if anubis::is_challenge(&final_html) {
+                return Err(AttemptError::Retryable(ClientError::new(
+                    ErrorKind::Provider,
+                    "Anubis challenge persisted after solving",
+                )));
+            }
             return Self::require_success_attempt("GET", status, &content_type, final_html);
         }
 
@@ -444,7 +446,11 @@ impl RezkaSession {
         };
         let separator = if full_url.contains('?') { '&' } else { '?' };
         full_url.push(separator);
-        full_url.push_str(&format!("t={}", chrono::Utc::now().timestamp_millis()));
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        full_url.push_str(&format!("t={millis}"));
         full_url
     }
 
@@ -511,6 +517,7 @@ impl RezkaSession {
         full_url: &str,
         form_data: &[(&str, &str)],
     ) -> Result<String, AttemptError> {
+        let prior_clearance = self.anubis_clearance_token(full_url);
         let (status, content_type, body) = self
             .exchange(
                 full_url,
@@ -534,7 +541,7 @@ impl RezkaSession {
                 "Anubis challenge encountered on POST {}, solving PoW...",
                 full_url
             );
-            self.solve_anubis_challenge(&body, full_url)
+            self.solve_anubis_challenge(&body, full_url, prior_clearance.as_deref())
                 .await
                 .map_err(|e| AttemptError::Fatal(ClientError::from(e)))?;
 
@@ -547,6 +554,12 @@ impl RezkaSession {
                 )
                 .await
                 .map_err(AttemptError::Retryable)?;
+            if anubis::is_challenge(&body) {
+                return Err(AttemptError::Retryable(ClientError::new(
+                    ErrorKind::Provider,
+                    "Anubis challenge persisted after solving",
+                )));
+            }
             return Self::require_success_attempt("POST", status, &content_type, body);
         }
 
@@ -585,14 +598,42 @@ impl RezkaSession {
         build: &impl Fn(&str) -> Result<reqwest::Request, ClientError>,
         context: &str,
     ) -> Result<reqwest::Response, ClientError> {
+        let base_url = Url::parse(&self.base_url).ok();
         let mut current_url = initial_url.to_string();
         let mut request = build(&current_url)?;
         for _ in 0..=MAX_REDIRECTS {
+            let parsed_url = Url::parse(&current_url).ok();
+            let request_epoch = if let Some(ref url) = parsed_url {
+                let (cookie_header, epoch) = self.cookie_jar.cookies_with_epoch(url);
+                if let Some(header) = cookie_header {
+                    request
+                        .headers_mut()
+                        .insert(reqwest::header::COOKIE, header);
+                }
+                epoch
+            } else {
+                self.cookie_jar.auth_epoch()
+            };
             let response = self
                 .client
                 .execute(request)
                 .await
                 .map_err(|e| Self::transport_error(context, e))?;
+            if let (Some(url), Some(base)) = (&parsed_url, &base_url) {
+                let mut set_cookies = response
+                    .headers()
+                    .get_all(reqwest::header::SET_COOKIE)
+                    .iter()
+                    .peekable();
+                if set_cookies.peek().is_some() {
+                    self.cookie_jar.set_cookies_for_epoch(
+                        &mut set_cookies,
+                        url,
+                        base,
+                        request_epoch,
+                    );
+                }
+            }
             let Some(location) = redirect_location(&response) else {
                 return Ok(response);
             };
@@ -1058,6 +1099,188 @@ mod tests {
 
         let session = RezkaSession::new_for_test(&base_url);
         assert_eq!(session.get_html("new").await.unwrap(), "ok");
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn stale_anubis_clearance_is_replaced_when_challenged_again() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let challenge_html = r#"<html><script id="anubis_challenge" type="application/json">{"rules":{"algorithm":"fast","difficulty":1},"challenge":{"id":"cid-1","randomData":"seed"}}</script></html>"#;
+
+        let server = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = [0; 4096];
+                let n = stream.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                if req.starts_with("GET /.within.website/x/cmd/anubis/api/pass-challenge") {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 302 Found\r\nLocation: /user/42/\r\nSet-Cookie: techaro.lol-anubis-auth=fresh; Path=/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                } else if req.contains("techaro.lol-anubis-auth=fresh") {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                    );
+                } else {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{challenge_html}",
+                        challenge_html.len()
+                    );
+                }
+            }
+        });
+
+        let session = RezkaSession::new_for_test(&base_url);
+        let url = Url::parse(&base_url).unwrap();
+        session
+            .cookie_jar
+            .add_cookie_str("techaro.lol-anubis-auth=stale; Path=/", &url);
+
+        assert_eq!(session.get_html("user/42/").await.unwrap(), "ok");
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn persistent_anubis_challenge_fails_instead_of_returning_challenge_html() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let challenge_html = r#"<html><script id="anubis_challenge" type="application/json">{"rules":{"algorithm":"fast","difficulty":1},"challenge":{"id":"cid-2","randomData":"seed2"}}</script></html>"#;
+
+        let server = std::thread::spawn(move || {
+            for _ in 0..9 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = [0; 4096];
+                let n = stream.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                if req.starts_with("GET /.within.website/x/cmd/anubis/api/pass-challenge") {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 302 Found\r\nLocation: /user/42/\r\nSet-Cookie: techaro.lol-anubis-auth=rejected; Path=/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                } else {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{challenge_html}",
+                        challenge_html.len()
+                    );
+                }
+            }
+        });
+
+        let session = RezkaSession::new_for_test(&base_url);
+        let error = session.get_html("user/42/").await.unwrap_err();
+        assert_eq!(error.kind, crate::error::ErrorKind::Provider);
+        assert!(error.message.contains("Anubis"), "{error}");
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn anonymous_response_cannot_delete_cookies_restored_while_in_flight() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let (req_tx, req_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0; 4096];
+            let _ = stream.read(&mut buf);
+            req_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\n\
+                 Content-Type: text/html\r\n\
+                 Set-Cookie: dle_user_id=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0; path=/\r\n\
+                 Set-Cookie: dle_password=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0; path=/\r\n\
+                 Content-Length: 2\r\n\
+                 Connection: close\r\n\r\nok"
+            );
+        });
+
+        let source = RezkaSession::new_for_test(&base_url);
+        source.authenticate_for_test("42");
+        let secret = source.export_session().unwrap();
+
+        let session = RezkaSession::new_for_test(&base_url);
+        let bg_session = session.clone();
+        let home_task = tokio::spawn(async move { bg_session.get_html("").await });
+
+        // Wait until the anonymous startup request is in flight, then restore the session.
+        req_rx.await.unwrap();
+        assert_eq!(session.import_session(&secret).unwrap(), "42");
+
+        // Let the stale anonymous response arrive with Set-Cookie: dle_user_id=deleted.
+        release_tx.send(()).unwrap();
+        assert_eq!(home_task.await.unwrap().unwrap(), "ok");
+        assert_eq!(session.authenticated_user_id().as_deref(), Some("42"));
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn anonymous_response_cannot_delete_cookies_from_concurrent_login() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let (anon_tx, anon_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+        let server = std::thread::spawn(move || {
+            let (mut anon_stream, _) = listener.accept().unwrap();
+            let mut buf = [0; 4096];
+            let _ = anon_stream.read(&mut buf);
+            anon_tx.send(()).unwrap();
+
+            let (mut login_stream, _) = listener.accept().unwrap();
+            let _ = login_stream.read(&mut buf);
+            let _ = write!(
+                login_stream,
+                "HTTP/1.1 200 OK\r\n\
+                 Content-Type: application/json\r\n\
+                 Set-Cookie: dle_user_id=42; Path=/; HttpOnly\r\n\
+                 Set-Cookie: dle_password=hash; Path=/; HttpOnly\r\n\
+                 Content-Length: 16\r\n\
+                 Connection: close\r\n\r\n{{\"success\":true}}"
+            );
+            drop(login_stream);
+
+            release_rx.recv().unwrap();
+            let _ = write!(
+                anon_stream,
+                "HTTP/1.1 200 OK\r\n\
+                 Content-Type: text/html\r\n\
+                 Set-Cookie: dle_user_id=deleted; Max-Age=0; path=/\r\n\
+                 Set-Cookie: dle_password=deleted; Max-Age=0; path=/\r\n\
+                 Content-Length: 2\r\n\
+                 Connection: close\r\n\r\nok"
+            );
+        });
+
+        let session = RezkaSession::new_for_test(&base_url);
+        let bg_session = session.clone();
+        let home_task = tokio::spawn(async move { bg_session.get_html("").await });
+
+        anon_rx.await.unwrap();
+        let reply = session
+            .post_ajax(
+                "ajax/login/",
+                &[("login_name", "u"), ("login_password", "p")],
+            )
+            .await
+            .unwrap();
+        assert!(reply.contains("true"));
+        assert_eq!(session.authenticated_user_id().as_deref(), Some("42"));
+
+        release_tx.send(()).unwrap();
+        assert_eq!(home_task.await.unwrap().unwrap(), "ok");
+        assert_eq!(session.authenticated_user_id().as_deref(), Some("42"));
         server.join().unwrap();
     }
 }

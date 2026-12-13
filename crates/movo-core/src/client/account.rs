@@ -54,18 +54,20 @@ impl RezkaClient {
         password: &str,
     ) -> Result<UserProfile, ClientError> {
         let mut profile = auth::login(&self.session, email_or_login, password).await?;
-        let mut settings = blocking(
-            "Loading settings",
-            crate::storage::settings::AppSettings::load,
-        )
-        .await?;
-        settings.user_id = Some(profile.user_id.clone());
-        let saved = settings.clone();
-        let save_ok = blocking("Saving settings", move || saved.save())
-            .await
-            .is_ok_and(|result| result.is_ok());
-        if !save_ok {
-            profile.is_session_persistent = false;
+        if profile.is_session_persistent {
+            let mut settings = blocking(
+                "Loading settings",
+                crate::storage::settings::AppSettings::load,
+            )
+            .await?;
+            settings.user_id = Some(profile.user_id.clone());
+            let saved = settings.clone();
+            let save_ok = blocking("Saving settings", move || saved.save())
+                .await
+                .is_ok_and(|result| result.is_ok());
+            if !save_ok {
+                profile.is_session_persistent = false;
+            }
         }
         self.set_account(Some(profile.clone()));
         Ok(profile)
@@ -88,6 +90,7 @@ impl RezkaClient {
         if restored {
             return self.verify_restored_session(&mut settings).await;
         }
+        log::warn!("stored keyring session missing or incomplete; clearing saved user_id");
         settings.user_id = None;
         let saved = settings.clone();
         blocking("Saving settings", move || saved.save()).await??;
@@ -105,6 +108,7 @@ impl RezkaClient {
                 Ok(Some(profile))
             }
             Ok(None) => {
+                log::warn!("restored session rejected by profile check; clearing saved session");
                 self.set_account(None);
                 let user_id = settings.user_id.take();
                 let session = self.session.clone();
