@@ -300,7 +300,7 @@ pub fn persist_blocking(history: &HistorySeed, position: f64, duration: f64) -> 
             translator_name,
             position_secs: position,
             duration_secs: duration,
-            updated_at: chrono::Utc::now(),
+            updated_at: movo_core::storage::history::now_utc(),
         },
     )
 }

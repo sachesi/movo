@@ -5,8 +5,11 @@ Maintainer: sachesi <xsachesi@pm.me>
 Build-Depends: debhelper-compat (= 13),
                cargo,
                rustc (>= 1.93),
+               cmake,
+               libclang-dev,
                pkg-config,
                libfontconfig-dev,
+               libpipewire-0.3-dev,
                libxkbcommon-dev
 Standards-Version: 4.7.2
 Homepage: https://github.com/sachesi/movo
@@ -23,4 +26,4 @@ Description: Wayland client for HDRezka
  Movo is an unofficial client for the HDRezka streaming site, written in Rust.
  It provides a Wayland desktop application built on meridian-toolkit for
  browsing catalogs, searching titles, managing favorites and watch history,
- and playing streams via an external player such as mpv.
+ and playing streams in its built-in player or an external player such as mpv.

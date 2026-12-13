@@ -41,7 +41,7 @@ There is no download subsystem, and none is planned.
 Linux desktop:
 
 - Rust 1.93 or newer
-- Development headers for `fontconfig` and `libxkbcommon`
+- Development headers for `fontconfig`, `libxkbcommon` and `libpipewire-0.3`, plus `clang`/`libclang` and `cmake`
 - A Wayland session and a Vulkan 1.3 driver (ICD) for client-side rendering
 - `meridian-picture-loader` on `PATH` or in `/usr/libexec` for decoding poster images (`cargo install meridian-picture-loader`)
 - `mpv` or another external player (optional; Movo plays streams in its built-in player by default)
@@ -94,14 +94,15 @@ along with the Android package.
 
 ## Build and run
 
-The `Justfile` holds every build recipe; `just` on its own lists them.
+The `justfile` holds every build recipe; `just` on its own lists them.
 
 Desktop:
 
 ```sh
-just run             # build and run the client
-just check           # cargo fmt, clippy and the test suite
-just install-desktop # desktop entry and icons, so the shell has an icon for the window
+just build                                # release build
+sudo just install                         # install to /usr/local (or prefix=$HOME/.local)
+just run                                  # build and run uninstalled
+just check && just test                   # fmt, clippy, metadata validation and tests
 ```
 
 Android:

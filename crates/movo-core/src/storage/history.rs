@@ -1,8 +1,13 @@
 use crate::client::models::MediaType;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
+use time::OffsetDateTime;
+
+/// Current UTC timestamp for watch history entries.
+pub fn now_utc() -> OffsetDateTime {
+    OffsetDateTime::now_utc()
+}
 
 // ponytail: process-wide lock; add OS file locking if multiple app instances must share progress.
 static HISTORY_WRITE: Mutex<()> = Mutex::new(());
@@ -22,7 +27,8 @@ pub struct WatchHistoryEntry {
     pub translator_name: Option<String>,
     pub position_secs: f64,
     pub duration_secs: f64,
-    pub updated_at: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
 }
 
 /// How close to the end a stopped playback counts as finished. A player that
@@ -105,7 +111,7 @@ impl WatchHistory {
     pub fn reconcile_media(
         user_id: &str,
         media_ids: &std::collections::HashSet<i64>,
-        protect_since: DateTime<Utc>,
+        protect_since: OffsetDateTime,
     ) -> Result<Self, String> {
         let _write = HISTORY_WRITE
             .lock()
@@ -148,7 +154,7 @@ impl WatchHistory {
         &mut self,
         user_id: &str,
         media_ids: &std::collections::HashSet<i64>,
-        protect_since: DateTime<Utc>,
+        protect_since: OffsetDateTime,
     ) -> Result<(), String> {
         let previous_len = self.entries.len();
         self.entries.retain(|entry| {
@@ -164,9 +170,10 @@ impl WatchHistory {
 
 #[cfg(test)]
 mod tests {
-    use super::{WatchHistory, WatchHistoryEntry};
+    use super::{now_utc, WatchHistory, WatchHistoryEntry};
     use crate::client::models::MediaType;
     use std::collections::HashSet;
+    use time::Duration;
 
     fn entry(media_id: i64, age_minutes: i64) -> WatchHistoryEntry {
         WatchHistoryEntry {
@@ -183,7 +190,7 @@ mod tests {
             translator_name: None,
             position_secs: 10.0,
             duration_secs: 100.0,
-            updated_at: chrono::Utc::now() - chrono::Duration::minutes(age_minutes),
+            updated_at: now_utc() - Duration::minutes(age_minutes),
         }
     }
 
@@ -195,7 +202,7 @@ mod tests {
         };
 
         history
-            .retain_media_since(user_id, &HashSet::from([2]), chrono::Utc::now())
+            .retain_media_since(user_id, &HashSet::from([2]), now_utc())
             .unwrap();
 
         assert_eq!(history.entries.len(), 1);
@@ -212,15 +219,35 @@ mod tests {
         };
 
         history
-            .retain_media_since(
-                user_id,
-                &HashSet::new(),
-                chrono::Utc::now() - chrono::Duration::minutes(5),
-            )
+            .retain_media_since(user_id, &HashSet::new(), now_utc() - Duration::minutes(5))
             .unwrap();
 
         assert_eq!(history.entries.len(), 1);
         let _ = std::fs::remove_file(WatchHistory::file_path(user_id));
+    }
+
+    #[test]
+    fn existing_rfc3339_timestamps_round_trip() {
+        let json = r#"{
+            "media_id": 7,
+            "title": "Test",
+            "orig_title": null,
+            "url": "https://hdrzk.org/films/7-test.html",
+            "poster_url": null,
+            "media_type": "Movie",
+            "season": null,
+            "episode": null,
+            "episode_title": null,
+            "translator_id": null,
+            "translator_name": null,
+            "position_secs": 42.0,
+            "duration_secs": 120.0,
+            "updated_at": "2026-11-04T15:38:02.123456789Z"
+        }"#;
+        let parsed: WatchHistoryEntry = serde_json::from_str(json).unwrap();
+        let encoded = serde_json::to_string(&parsed).unwrap();
+        let reparsed: WatchHistoryEntry = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(reparsed.updated_at, parsed.updated_at);
     }
 
     #[test]

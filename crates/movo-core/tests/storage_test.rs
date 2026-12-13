@@ -18,7 +18,7 @@ fn test_history_entry_and_progress() {
         translator_name: Some("Дубляж".to_string()),
         position_secs: 1800.0,
         duration_secs: 7200.0,
-        updated_at: chrono::Utc::now(),
+        updated_at: movo_core::storage::history::now_utc(),
     };
 
     assert_eq!(entry.progress_fraction(), 0.25);

@@ -18,10 +18,10 @@
     <p>
       Sign in to read and write favorites, watch history and episode
       notifications through the account rather than a local copy, and play a
-      stream at a chosen quality with subtitles through mpv or another
-      desktop player. Playback resumes where it stopped, and the interface
-      follows the system language, with Russian and Ukrainian translations
-      included.
+      stream at a chosen quality with subtitles in the built-in player (modal,
+      in-window mini-player, or detached window) or an external player such as
+      mpv. Playback resumes where it stopped, and the interface follows the
+      system language, with Russian and Ukrainian translations included.
     </p>
   </description>
   <launchable type="desktop-id">io.github.sachesi.Movo.desktop</launchable>

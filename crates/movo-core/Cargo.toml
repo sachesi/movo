@@ -32,7 +32,7 @@ url = "2.5"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 directories = "6.0"
-chrono = { version = "0.4", default-features = false, features = ["std", "now", "serde"] }
+time = { version = "0.3", default-features = false, features = ["std", "formatting", "parsing", "serde"] }
 
 # Logging
 log = "0.4"

@@ -17,8 +17,11 @@ Source1:        %{url}/releases/download/v%{version}/%{name}-%{version}-vendor.t
 BuildRequires:  cargo
 BuildRequires:  rust
 BuildRequires:  gcc
+BuildRequires:  clang-devel
+BuildRequires:  cmake
 BuildRequires:  desktop-file-utils
 BuildRequires:  pkgconfig(fontconfig)
+BuildRequires:  pkgconfig(libpipewire-0.3)
 BuildRequires:  pkgconfig(xkbcommon)
 
 Requires:       hicolor-icon-theme
@@ -30,7 +33,7 @@ Suggests:       meridian-picture-loader
 Movo is an unofficial client for the HDRezka streaming site, written in Rust.
 It provides a Wayland desktop application built on meridian-toolkit for
 browsing catalogs, searching titles, managing favorites and watch history,
-and playing streams via an external player such as mpv.
+and playing streams in its built-in player or an external player such as mpv.
 
 %prep
 %autosetup -n %{name}-%{version} -b 1

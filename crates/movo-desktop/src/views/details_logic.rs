@@ -330,7 +330,7 @@ mod tests {
             translator_name: None,
             position_secs: 98.0,
             duration_secs: 100.0,
-            updated_at: chrono::Utc::now(),
+            updated_at: movo_core::storage::history::now_utc(),
         };
         assert_eq!(
             continue_point(Some(&finished), None, &seasons),

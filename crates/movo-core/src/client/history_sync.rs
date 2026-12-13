@@ -33,7 +33,7 @@ impl RezkaClient {
             .iter()
             .filter_map(ServerHistoryEntry::media_id)
             .collect::<HashSet<_>>();
-        let protect_since = chrono::Utc::now() - chrono::Duration::minutes(5);
+        let protect_since = crate::storage::history::now_utc() - time::Duration::minutes(5);
         let local = blocking("Syncing history", move || {
             WatchHistory::reconcile_media(&user_id, &media_ids, protect_since)
         })
