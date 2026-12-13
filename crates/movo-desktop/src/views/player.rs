@@ -405,7 +405,8 @@ fn modal_top_bar(title: String, has_prev: bool, has_next: bool, fullscreen: bool
 
     let trailing = row![actions_capsule, close_pill]
         .spacing(8.0)
-        .align(Align::End, Align::Center);
+        .align(Align::End, Align::Center)
+        .margin(Insets::default().left(8.0));
 
     centered_row(empty(), title_pill, trailing).margin(Insets::xy(12.0, 10.0))
 }
