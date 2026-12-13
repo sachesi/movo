@@ -132,6 +132,9 @@ internal fun createMediaSession(
         .build()
 }
 
+internal fun subtitleTrackId(track: SubtitleTrack): String =
+    track.url.ifBlank { "${track.code}:${track.title}" }
+
 /**
  * Builds one [MediaItem] carrying every subtitle track from [bundle], so switching subtitles
  * updates [Player.setTrackSelectionParameters] without re-preparing or re-buffering video.
@@ -143,7 +146,7 @@ internal fun buildPlayerMediaItem(
 ): MediaItem {
     val subs = bundle.subtitles.map { track ->
         MediaItem.SubtitleConfiguration.Builder(track.url.toUri())
-            .setId(track.language)
+            .setId(subtitleTrackId(track))
             .setMimeType(subtitleMimeType(track.url))
             .setLanguage(track.languageCode ?: track.code)
             .setLabel(track.title.ifEmpty { track.code })
@@ -161,17 +164,46 @@ internal fun buildPlayerMediaItem(
         .build()
 }
 
+internal fun findSubtitleOverride(tracks: Tracks, subtitle: SubtitleTrack): TrackSelectionOverride? {
+    val targetId = subtitleTrackId(subtitle)
+    val targetLabel = subtitle.title.ifEmpty { subtitle.code }
+    val targetLang = subtitle.languageCode ?: subtitle.code
+    var labelFallback: TrackSelectionOverride? = null
+    for (group in tracks.groups) {
+        if (group.type != C.TRACK_TYPE_TEXT) continue
+        for (trackIndex in 0 until group.length) {
+            if (!group.isTrackSupported(trackIndex)) continue
+            val format = group.getTrackFormat(trackIndex)
+            if (format.id == targetId) {
+                return TrackSelectionOverride(group.mediaTrackGroup, trackIndex)
+            }
+            if (labelFallback == null &&
+                format.label == targetLabel &&
+                (format.language == null || format.language.equals(targetLang, ignoreCase = true))
+            ) {
+                labelFallback = TrackSelectionOverride(group.mediaTrackGroup, trackIndex)
+            }
+        }
+    }
+    return labelFallback
+}
+
 /** Switches subtitle track on the running [player] without interrupting video playback. */
 internal fun applySubtitleSelection(player: ExoPlayer, subtitle: SubtitleTrack?) {
-    val builder = player.trackSelectionParameters.buildUpon()
+    val current = player.trackSelectionParameters
+    val builder = current.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT)
     if (subtitle == null) {
         builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
     } else {
         builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
         val lang = subtitle.languageCode ?: subtitle.code
         builder.setPreferredTextLanguage(lang)
+        findSubtitleOverride(player.currentTracks, subtitle)?.let { builder.setOverrideForType(it) }
     }
-    player.trackSelectionParameters = builder.build()
+    val next = builder.build()
+    if (next != current) {
+        player.trackSelectionParameters = next
+    }
 }
 
 internal fun extractAudioTracks(tracks: Tracks): List<AudioTrackOption> {

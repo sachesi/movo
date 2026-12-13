@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -232,6 +233,8 @@ internal class AppUpdater(
                 val update = selectReleaseUpdate(release, currentVersion, allowLocalTest)
                 if (update != null) UpdateCheckOutcome.Available(update) else UpdateCheckOutcome.UpToDate
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: IOException) {
             UpdateCheckOutcome.Failed(error.message ?: "Network error")
         } catch (error: Exception) {

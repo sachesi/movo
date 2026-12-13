@@ -226,7 +226,9 @@ fun PlayerScreen(
                 }
 
                 override fun onTracksChanged(tracks: Tracks) {
-                    latestContent.audioTracks = extractAudioTracks(tracks)
+                    val active = latestContent
+                    active.audioTracks = extractAudioTracks(tracks)
+                    applySubtitleSelection(this@apply, active.subtitle)
                 }
 
                 override fun onIsPlayingChanged(playing: Boolean) {
@@ -351,18 +353,19 @@ fun PlayerScreen(
 
     LaunchedEffect(player) {
         while (isActive) {
+            val active = latestContent
             val playing = player.isPlaying
             val reportedPosition = player.currentPosition.coerceAtLeast(0L)
-            val pending = content.pendingSeekTargetMs
+            val pending = active.pendingSeekTargetMs
             if (pending == null || seekTargetSettled(pending, reportedPosition)) {
-                content.positionMs = reportedPosition
-                if (pending != null) content.pendingSeekTargetMs = null
+                active.positionMs = reportedPosition
+                if (pending != null) active.pendingSeekTargetMs = null
             } else {
-                content.positionMs = pending
+                active.positionMs = pending
             }
             val dur = player.duration
-            if (dur > 0) content.durationMs = dur
-            content.bufferedMs = player.bufferedPosition.coerceAtLeast(0L)
+            if (dur > 0) active.durationMs = dur
+            active.bufferedMs = player.bufferedPosition.coerceAtLeast(0L)
             ui.isPlaying = playing
             delay(250)
         }
@@ -370,7 +373,10 @@ fun PlayerScreen(
     LaunchedEffect(player) {
         while (isActive) {
             delay(PROGRESS_SAVE_INTERVAL_MS)
-            if (player.isPlaying) actions.saveProgress(player.currentPosition, currentDurationMs())
+            if (player.isPlaying) {
+                val duration = player.duration.takeIf { it > 0L } ?: latestContent.durationMs
+                latestActions.saveProgress(player.currentPosition, duration)
+            }
         }
     }
     LaunchedEffect(ui.controlsVisible, ui.isPlaying, isTv, ui.menuOpen) {
@@ -405,8 +411,10 @@ fun PlayerScreen(
 
     DisposableEffect(lifecycleOwner, player) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && !content.completed) {
-                actions.saveProgress(player.currentPosition, currentDurationMs())
+            val active = latestContent
+            if (event == Lifecycle.Event.ON_STOP && !active.completed) {
+                val duration = player.duration.takeIf { it > 0L } ?: active.durationMs
+                latestActions.saveProgress(player.currentPosition, duration)
                 player.pause()
             }
         }

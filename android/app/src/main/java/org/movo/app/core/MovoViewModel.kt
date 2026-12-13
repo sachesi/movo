@@ -163,10 +163,14 @@ class MovoViewModel(
     internal var updater: AppUpdater = AppUpdater()
 
     private var activeOperations = 0
+    private var activePlaybackOperations = 0
     private var contentJob: Job? = null
     private var suggestJob: Job? = null
     private var filtersJob: Job? = null
     private var detailsJob: Job? = null
+    private var actorJob: Job? = null
+    private var commentsJob: Job? = null
+    private var trailerJob: Job? = null
     private var episodesJob: Job? = null
     private var playbackJob: Job? = null
     private var storyboardJob: Job? = null
@@ -184,6 +188,7 @@ class MovoViewModel(
     )
     private val detailsCache = DetailsCache()
     private val pendingHistoryToggles = HashSet<String>()
+    private val pendingHistoryRemovals = HashSet<String>()
     private var pendingDetailsUrl: String? = null
     private var detailsBackLoading = false
     private var discoveryReturnUrl: String? = null
@@ -332,10 +337,11 @@ class MovoViewModel(
         block: suspend () -> Unit,
     ) = viewModelScope.launch {
         activeOperations++
+        if (isPlayback) activePlaybackOperations++
         _state.update {
             it.copy(
                 loading = true,
-                playbackLoading = it.playbackLoading || isPlayback,
+                playbackLoading = activePlaybackOperations > 0,
                 error = null,
             )
         }
@@ -353,10 +359,11 @@ class MovoViewModel(
             _state.update { it.copy(error = describe(error)) }
         } finally {
             activeOperations = (activeOperations - 1).coerceAtLeast(0)
+            if (isPlayback) activePlaybackOperations = (activePlaybackOperations - 1).coerceAtLeast(0)
             _state.update {
                 it.copy(
                     loading = activeOperations > 0,
-                    playbackLoading = if (isPlayback) false else it.playbackLoading,
+                    playbackLoading = activePlaybackOperations > 0,
                     restoring = false,
                 )
             }
@@ -378,7 +385,11 @@ class MovoViewModel(
 
     private fun clearSavedNavigation() {
         savedState.remove<String>(KEY_TAB)
+        savedState.remove<String>(KEY_CATALOG_VIEW)
+        savedState.remove<String>(KEY_CATEGORY)
+        savedState.remove<String>(KEY_SORT)
         savedState.remove<String>(KEY_COUNTRY)
+        savedState.remove<String>(KEY_QUERY)
         savedState.remove<String>(KEY_COLLECTION_PATH)
         savedState.remove<String>(KEY_COLLECTION_TITLE)
         savedState.remove<String>(KEY_DETAILS_URL)
@@ -498,7 +509,6 @@ class MovoViewModel(
         try {
             NativeBridge.call("logout")
         } finally {
-            store.saveSecret(null)
             listings.clear()
             detailsCache.clear()
             detailsBackStack.clear()
@@ -506,6 +516,7 @@ class MovoViewModel(
             homeBootstrapped = false
             clearSavedNavigation()
             _state.value = AppState(restoring = false)
+            store.saveSecret(null)
         }
     }
 
@@ -1055,6 +1066,9 @@ class MovoViewModel(
         val previousUrl = detailsBackStack.removeLastOrNull()
         if (previousUrl != null) {
             detailsJob?.cancel()
+            actorJob?.cancel()
+            commentsJob?.cancel()
+            trailerJob?.cancel()
             episodesJob?.cancel()
             playbackJob?.cancel()
             storyboardJob?.cancel()
@@ -1099,6 +1113,9 @@ class MovoViewModel(
         detailsBackLoading = false
         if (clearBackStack) detailsBackStack.clear()
         detailsJob?.cancel()
+        actorJob?.cancel()
+        commentsJob?.cancel()
+        trailerJob?.cancel()
         episodesJob?.cancel()
         playbackJob?.cancel()
         storyboardJob?.cancel()
@@ -1133,19 +1150,22 @@ class MovoViewModel(
     fun consumeDetailAction() { _state.update { it.copy(detailAction = null) } }
 
     fun openActor(url: String) {
-        detailsJob?.cancel()
-        detailsJob = run {
+        actorJob?.cancel()
+        actorJob = run {
             val actor = NativeBridge.decode<ActorDetails>("actor", buildJsonObject { put("url", url) })
             if (state.value.details != null) _state.update { it.copy(actor = actor) }
         }
     }
 
-    fun closeActor() { _state.update { it.copy(actor = null) } }
+    fun closeActor() {
+        actorJob?.cancel()
+        _state.update { it.copy(actor = null) }
+    }
 
     fun loadComments(page: Int = 1) {
         val details = state.value.details ?: return
-        detailsJob?.cancel()
-        detailsJob = run {
+        commentsJob?.cancel()
+        commentsJob = run {
             val comments = NativeBridge.decode<CommentsPage>(
                 "comments",
                 buildJsonObject { put("post_id", details.id); put("page", page) },
@@ -1155,29 +1175,28 @@ class MovoViewModel(
     }
 
     fun closeComments() {
-        detailsJob?.cancel()
+        commentsJob?.cancel()
         _state.update { it.copy(comments = null) }
     }
 
     fun likeComment(id: String) {
         val details = state.value.details ?: return
         val currentPage = state.value.comments ?: return
-        detailsJob?.cancel()
-        // Optimistically toggle like state, rolling back on failure.
-        val previous = currentPage.items
+        val wasLiked = currentPage.items.firstOrNull { it.id == id }?.liked ?: return
+        // Optimistically toggle like state, rolling back only this comment on failure.
         _state.update { current ->
             current.copy(
                 comments = current.comments?.copy(
                     items = current.comments.items.map { item ->
                         if (item.id == id) item.copy(
-                            liked = !item.liked,
-                            likes = (item.likes + if (item.liked) -1 else 1).coerceAtLeast(0),
+                            liked = !wasLiked,
+                            likes = (item.likes + if (wasLiked) -1 else 1).coerceAtLeast(0),
                         ) else item
                     },
                 ),
             )
         }
-        detailsJob = run {
+        run {
             try {
                 NativeBridge.call("like_comment", buildJsonObject { put("id", id) })
                 val comments = NativeBridge.decode<CommentsPage>(
@@ -1187,9 +1206,20 @@ class MovoViewModel(
                 if (state.value.details?.url == details.url && state.value.comments != null) {
                     _state.update { it.copy(comments = comments) }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 _state.update { current ->
-                    current.copy(comments = current.comments?.copy(items = previous))
+                    current.copy(
+                        comments = current.comments?.copy(
+                            items = current.comments.items.map { item ->
+                                if (item.id == id && item.liked != wasLiked) item.copy(
+                                    liked = wasLiked,
+                                    likes = (item.likes + if (wasLiked) 1 else -1).coerceAtLeast(0),
+                                ) else item
+                            },
+                        ),
+                    )
                 }
                 throw error
             }
@@ -1198,35 +1228,38 @@ class MovoViewModel(
 
     fun rate(rating: Int) {
         val details = state.value.details ?: return
-        detailsJob?.cancel()
-        detailsJob = run {
+        run {
             NativeBridge.call("rate", buildJsonObject { put("post_id", details.id); put("rating", rating) })
             detailsCache.remove(details.url)
-            loadDetails(details.url)
+            if (state.value.details?.url == details.url) loadDetails(details.url)
         }
     }
 
     fun loadTrailer() {
         val details = state.value.details ?: return
-        detailsJob?.cancel()
-        detailsJob = run {
+        trailerJob?.cancel()
+        trailerJob = run {
             val url = NativeBridge.decode<String?>("trailer", buildJsonObject { put("post_id", details.id) })
             if (url == null) notify(text(R.string.no_streams))
-            _state.update { it.copy(trailerUrl = url) }
+            if (state.value.details?.id == details.id) _state.update { it.copy(trailerUrl = url) }
         }
     }
 
-    fun clearTrailer() { _state.update { it.copy(trailerUrl = null) } }
+    fun clearTrailer() {
+        trailerJob?.cancel()
+        _state.update { it.copy(trailerUrl = null) }
+    }
 
     fun toggleSchedule(item: ScheduleItem) {
         if (item.id.isBlank()) return
         val userId = state.value.user?.userId ?: return
         val details = state.value.details ?: return
-        detailsJob?.cancel()
-        detailsJob = run {
+        run {
             NativeBridge.call("toggle_schedule_watched", buildJsonObject { put("id", item.id) })
             detailsCache.remove(details.url)
-            if (state.value.user?.userId == userId) loadDetails(details.url)
+            if (state.value.user?.userId == userId && state.value.details?.url == details.url) {
+                loadDetails(details.url)
+            }
         }
     }
 
@@ -1253,8 +1286,6 @@ class MovoViewModel(
 
     fun toggleFavorite(groupId: Long, favorite: Boolean) {
         val details = state.value.details ?: return
-        val previousIds = details.favoriteCategoryIds
-        detailsJob?.cancel()
         _state.update { current ->
             current.copy(
                 details = current.details?.let { active ->
@@ -1264,7 +1295,7 @@ class MovoViewModel(
                 },
             )
         }
-        detailsJob = run {
+        run {
             try {
                 val confirmed = NativeBridge.decode<MediaDetails?>(
                     "set_favorite",
@@ -1294,10 +1325,18 @@ class MovoViewModel(
                     detailsCache.remove(details.url)
                     loadDetails(details.url)
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 if (state.value.details?.url == details.url) {
                     _state.update { current ->
-                        current.copy(details = current.details?.copy(favoriteCategoryIds = previousIds))
+                        current.copy(
+                            details = current.details?.let { active ->
+                                val reverted = if (favorite) active.favoriteCategoryIds - groupId
+                                else (active.favoriteCategoryIds + groupId).distinct()
+                                active.copy(favoriteCategoryIds = reverted)
+                            },
+                        )
                     }
                 }
                 throw error
@@ -1584,6 +1623,9 @@ class MovoViewModel(
         suggestJob?.cancel()
         filtersJob?.cancel()
         detailsJob?.cancel()
+        actorJob?.cancel()
+        commentsJob?.cancel()
+        trailerJob?.cancel()
         episodesJob?.cancel()
         playbackJob?.cancel()
         storyboardJob?.cancel()
@@ -1612,23 +1654,28 @@ class MovoViewModel(
 
     fun removeHistory(entry: HistoryEntry) {
         val userId = state.value.user?.userId ?: return
+        if (!pendingHistoryRemovals.add(entry.id)) return
         val knownMediaId = extractMediaId(entry.url)
         run {
-            val removed = NativeBridge.decode<RemovedHistory>(
-                "remove_history",
-                buildJsonObject {
-                    put("id", entry.id)
-                    knownMediaId?.let { put("media_id", it) }
-                },
-            )
-            if (state.value.user?.userId != userId) return@run
-            store.clearProgressForMedia(userId, removed.mediaId)
-            val progress = store.latestProgressByMedia(userId)
-            _state.update { current ->
-                current.copy(
-                    history = current.history.filterNot { it.id == entry.id },
-                    historyProgress = progress,
+            try {
+                val removed = NativeBridge.decode<RemovedHistory>(
+                    "remove_history",
+                    buildJsonObject {
+                        put("id", entry.id)
+                        knownMediaId?.let { put("media_id", it) }
+                    },
                 )
+                if (state.value.user?.userId != userId) return@run
+                store.clearProgressForMedia(userId, removed.mediaId)
+                val progress = store.latestProgressByMedia(userId)
+                _state.update { current ->
+                    current.copy(
+                        history = current.history.filterNot { it.id == entry.id },
+                        historyProgress = progress,
+                    )
+                }
+            } finally {
+                pendingHistoryRemovals.remove(entry.id)
             }
         }
     }

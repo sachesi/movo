@@ -365,4 +365,110 @@ class MovoViewModelTest {
         advanceUntilIdle()
         assertEquals(org.movo.app.update.UpdateState.Idle, model.updateState.value)
     }
+
+    @Test
+    fun rapidFavoriteTogglesDoNotCancelOrRollBackEachOther() = runTest {
+        val toggled = mutableListOf<Long>()
+        val activeIds = mutableSetOf<Long>()
+        val bridge = CoreTransport { raw ->
+            val payload = NativeBridge.json.parseToJsonElement(raw) as kotlinx.serialization.json.JsonObject
+            val type = (payload["type"] as kotlinx.serialization.json.JsonPrimitive).content
+            when (type) {
+                "details" -> DETAILS_REPLY
+                "favorite_categories" -> FAVORITE_GROUPS_REPLY
+                "set_favorite" -> {
+                    val catId = (payload["category_id"] as kotlinx.serialization.json.JsonPrimitive).content.toLong()
+                    toggled += catId
+                    activeIds += catId
+                    val idsJson = activeIds.sorted().joinToString(",")
+                    """{"data":{"id":1,"title":"Dune","url":"/films/dune","description":"","media_type":"Film","genres":[],"countries":[],"directors":[],"actors":[],"translators":[],"seasons":[],"franchises":[],"favorite_category_ids":[$idsJson]}}"""
+                }
+                else -> """{"data":null}"""
+            }
+        }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        NativeBridge.transport = bridge
+        NativeBridge.dispatcher = dispatcher
+        val model = track(MovoViewModel(ApplicationProvider.getApplicationContext()))
+        model.openDetails("/films/dune")
+        advanceUntilIdle()
+
+        model.toggleFavorite(1L, true)
+        model.toggleFavorite(2L, true)
+        advanceUntilIdle()
+
+        assertEquals(listOf(1L, 2L), toggled)
+        assertEquals(listOf(1L, 2L), model.state.value.details?.favoriteCategoryIds)
+    }
+
+    @Test
+    fun logoutClearsAllSavedNavigationStateKeys() = runTest {
+        val bridge = FakeCore(
+            mapOf(
+                "catalog" to CATALOG_REPLY,
+                "search" to CATALOG_REPLY,
+                "logout" to """{"data":null}""",
+                "set_hidden_countries" to """{"data":null}""",
+            ),
+        )
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        NativeBridge.transport = bridge
+        NativeBridge.dispatcher = dispatcher
+        val savedState = androidx.lifecycle.SavedStateHandle()
+        val model = track(MovoViewModel(ApplicationProvider.getApplicationContext(), savedState))
+        model.setCatalog(
+            category = org.movo.app.core.CatalogCategory.Films,
+            sort = "watching",
+            country = "jp",
+        )
+        model.search("matrix")
+        advanceUntilIdle()
+        assertEquals("matrix", savedState.get<String>("nav.query"))
+        assertEquals("Films", savedState.get<String>("nav.category"))
+
+        val logoutJob = model.logout()
+        advanceUntilIdle()
+        logoutJob.join()
+
+        assertEquals(null, savedState.get<String>("nav.query"))
+        assertEquals(null, savedState.get<String>("nav.category"))
+        assertEquals(null, savedState.get<String>("nav.sort"))
+        assertEquals(null, savedState.get<String>("nav.catalogView"))
+    }
+
+    @Test
+    fun duplicateLanguageSubtitleTracksResolveDistinctOverrides() {
+        val forced = org.movo.app.core.SubtitleTrack("ru", "Русский (надписи)", "https://cdn.example/ru-forced.vtt", "ru", true)
+        val full = org.movo.app.core.SubtitleTrack("ru", "Русский (полные)", "https://cdn.example/ru-full.vtt", "ru", false)
+        val forcedFormat = androidx.media3.common.Format.Builder()
+            .setId(org.movo.app.player.subtitleTrackId(forced))
+            .setSampleMimeType("text/vtt")
+            .setLanguage("ru")
+            .setLabel(forced.title)
+            .build()
+        val fullFormat = androidx.media3.common.Format.Builder()
+            .setId(org.movo.app.player.subtitleTrackId(full))
+            .setSampleMimeType("text/vtt")
+            .setLanguage("ru")
+            .setLabel(full.title)
+            .build()
+        val group1 = androidx.media3.common.Tracks.Group(
+            androidx.media3.common.TrackGroup("text-0", forcedFormat),
+            false,
+            intArrayOf(androidx.media3.common.C.FORMAT_HANDLED),
+            booleanArrayOf(true),
+        )
+        val group2 = androidx.media3.common.Tracks.Group(
+            androidx.media3.common.TrackGroup("text-1", fullFormat),
+            false,
+            intArrayOf(androidx.media3.common.C.FORMAT_HANDLED),
+            booleanArrayOf(false),
+        )
+        val tracks = androidx.media3.common.Tracks(listOf(group1, group2))
+
+        assertEquals(group1.mediaTrackGroup, org.movo.app.player.findSubtitleOverride(tracks, forced)?.mediaTrackGroup)
+        assertEquals(group2.mediaTrackGroup, org.movo.app.player.findSubtitleOverride(tracks, full)?.mediaTrackGroup)
+    }
 }
