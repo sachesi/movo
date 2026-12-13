@@ -1,12 +1,14 @@
 name: OBS
 
 # A release tag is built on the openSUSE Build Service, in home:sachesi:software, once its
-# GitHub release is published (ci.yml calls this). The obs branch gets the openSUSE spec and
-# the Debian source package for the tag, made from packaging/opensuse and packaging/debian,
-# and OBS is told to fetch them along with the tarballs they name. Run by hand, it builds
-# the given tag again.
+# GitHub release is published (triggered on release publish or called by ci.yml). The obs
+# branch gets the openSUSE spec and the Debian source package for the tag, made from
+# packaging/opensuse and packaging/debian, and OBS is told to fetch them along with the
+# tarballs they name. Run by hand, it builds the given tag again.
 on:
   workflow_call:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -29,7 +31,7 @@ jobs:
       contents: write
     env:
       NAME: movo
-      TAG: ${{ inputs.tag || github.ref_name }}
+      TAG: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
     steps:
       # The packaging of this workflow's revision, which builds the tag's sources.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

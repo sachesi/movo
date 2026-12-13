@@ -1,9 +1,12 @@
 name: Copr
 
 # A release tag is built in the Copr project sachesi/software once its GitHub release is
-# published (ci.yml calls this). Run by hand, it builds the given tag again.
+# published (triggered on release publish or called by ci.yml). Run by hand, it builds the
+# given tag again.
 on:
   workflow_call:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -22,7 +25,7 @@ jobs:
       name: copr
       url: https://copr.fedorainfracloud.org/coprs/sachesi/software/package/movo/
     env:
-      TAG: ${{ inputs.tag || github.ref_name }}
+      TAG: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
     steps:
       - name: Start the build
         env:
