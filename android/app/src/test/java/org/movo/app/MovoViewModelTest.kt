@@ -428,9 +428,8 @@ class MovoViewModelTest {
         assertEquals("matrix", savedState.get<String>("nav.query"))
         assertEquals("Films", savedState.get<String>("nav.category"))
 
-        val logoutJob = model.logout()
+        model.logout()
         advanceUntilIdle()
-        logoutJob.join()
 
         assertEquals(null, savedState.get<String>("nav.query"))
         assertEquals(null, savedState.get<String>("nav.category"))
