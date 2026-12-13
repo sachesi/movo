@@ -196,6 +196,7 @@ impl MovoApp {
     fn on_session_restored(&mut self, result: Result<Option<String>, String>) {
         match result {
             Ok(Some(_)) => {
+                self.signed_out_by_user = false;
                 self.settings.user_id = self.client.user().map(|user| user.user_id);
                 self.reload_account_views();
             }
@@ -242,6 +243,7 @@ impl MovoApp {
     fn on_sign_in_finished(&mut self, result: Result<Arc<UserProfile>, String>) {
         match result {
             Ok(profile) => {
+                self.signed_out_by_user = false;
                 let return_to_settings = matches!(
                     self.modal,
                     Some(Modal::SignIn(SignInModal {
@@ -278,6 +280,8 @@ impl MovoApp {
     }
 
     fn confirm_sign_out(&mut self) {
+        self.signed_out_by_user = true;
+        self.close_builtin_player();
         self.modal = Some(Modal::Settings(SettingsModal::default()));
         let client = Arc::clone(&self.client);
         let remote = self.remote.clone();

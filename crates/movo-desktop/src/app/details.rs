@@ -26,7 +26,11 @@ impl MovoApp {
             | Message::RatingSubmit
             | Message::RatingSubmitted { .. }
             | Message::ActorLoaded { .. } => self.handle_details_modals(message),
-            Message::DetailsLoaded { page_id, loaded } => self.on_details_loaded(page_id, loaded),
+            Message::DetailsLoaded {
+                page_id,
+                request_id,
+                loaded,
+            } => self.on_details_loaded(page_id, request_id, loaded),
             Message::DetailsSelectTranslator { page_id, index } => {
                 self.on_select_translator(page_id, index);
             }
@@ -92,7 +96,11 @@ impl MovoApp {
                 }
             }
             Message::RatingSubmit => self.submit_rating(),
-            Message::RatingSubmitted { rating, loaded } => self.on_rating_submitted(rating, loaded),
+            Message::RatingSubmitted {
+                post_id,
+                rating,
+                loaded,
+            } => self.on_rating_submitted(post_id, rating, loaded),
             _ => {}
         }
     }
@@ -112,10 +120,9 @@ impl MovoApp {
     }
 
     pub(super) fn load_details(&mut self, page_id: u64, url: String) {
-        if let Some(state) = self.details_mut(page_id) {
-            state.data = LoadState::Loading;
-            state.loading_episodes = false;
-        }
+        let Some(request_id) = self.details_mut(page_id).map(DetailsState::begin_load) else {
+            return;
+        };
         let client = Arc::clone(&self.client);
         let account = account_of(&client);
         let user_id = client.user().map(|user| user.user_id);
@@ -126,17 +133,26 @@ impl MovoApp {
             move |client| async move { fetch_details_payload(client, url, user_id).await },
             move |loaded| Message::DetailsLoaded {
                 page_id,
+                request_id,
                 loaded: Arc::new(loaded),
             },
         );
     }
 
-    fn on_details_loaded(&mut self, page_id: u64, loaded: Arc<Guarded<DetailsPayload>>) {
+    fn on_details_loaded(
+        &mut self,
+        page_id: u64,
+        request_id: u64,
+        loaded: Arc<Guarded<DetailsPayload>>,
+    ) {
         if !accepts(&self.client, &loaded.account) {
             self.notify_session_ended();
             return;
         }
-        if self.details_ref(page_id).is_none() {
+        if self
+            .details_ref(page_id)
+            .is_none_or(|state| state.request_id != request_id)
+        {
             return;
         }
         match &loaded.result {
@@ -276,10 +292,10 @@ impl MovoApp {
         let Some(state) = self.details_mut(page_id) else {
             return;
         };
-        state.loading_episodes = false;
         if state.current_translator().map(|t| t.id) != Some(translator_id) {
             return;
         }
+        state.loading_episodes = false;
         match &loaded.result {
             Ok(seasons) => {
                 if let Some(data) = state.loaded_mut() {
@@ -560,6 +576,9 @@ impl MovoApp {
         let Some(Modal::Rating(state)) = &mut self.modal else {
             return;
         };
+        if state.busy {
+            return;
+        }
         state.busy = true;
         let post_id = state.post_id;
         let rating = state.value.round().clamp(1.0, 10.0) as u8;
@@ -571,14 +590,17 @@ impl MovoApp {
             account,
             move |client| async move { client.post_rating(post_id, rating).await },
             move |loaded| Message::RatingSubmitted {
+                post_id,
                 rating,
                 loaded: Arc::new(loaded),
             },
         );
     }
 
-    fn on_rating_submitted(&mut self, rating: u8, loaded: Arc<Guarded<()>>) {
-        self.modal = None;
+    fn on_rating_submitted(&mut self, post_id: i64, rating: u8, loaded: Arc<Guarded<()>>) {
+        if matches!(&self.modal, Some(Modal::Rating(state)) if state.post_id == post_id) {
+            self.modal = None;
+        }
         if !accepts(&self.client, &loaded.account) {
             self.toast(tr!("rating-account-changed"));
             return;
@@ -586,10 +608,13 @@ impl MovoApp {
         match &loaded.result {
             Ok(()) => {
                 self.toast(tr!("details-rated-toast", rating = rating));
-                if let Some(PushedPage::Details(state)) = self.stack.last_mut()
-                    && let Some(data) = state.loaded_mut()
-                {
-                    data.details.has_posted_rating = true;
+                for page in &mut self.stack {
+                    if let PushedPage::Details(state) = page
+                        && let Some(data) = state.loaded_mut()
+                        && data.details.id == post_id
+                    {
+                        data.details.has_posted_rating = true;
+                    }
                 }
             }
             Err(error) => self.toast(api::describe(error)),

@@ -35,6 +35,7 @@ struct HomeRailView {
 
 #[derive(Debug, Default)]
 pub struct HomeState {
+    pub request_id: u64,
     pub sections: LoadState<Vec<HomeRail>>,
     pub continue_watching: Vec<CardEntry>,
     rails: Arc<Vec<HomeRailView>>,
@@ -52,8 +53,10 @@ impl HomeState {
         self.rebuild_rails();
     }
 
-    pub fn set_loading(&mut self) {
+    pub fn begin_load(&mut self) -> u64 {
+        self.request_id = self.request_id.wrapping_add(1);
         self.sections = LoadState::Loading;
+        self.request_id
     }
 
     pub fn set_error(&mut self, error: String) {

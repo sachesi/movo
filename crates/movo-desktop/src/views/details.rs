@@ -22,6 +22,7 @@ use std::sync::Arc;
 #[derive(Debug)]
 pub struct DetailsState {
     pub id: u64,
+    pub request_id: u64,
     pub title_hint: String,
     pub url: String,
     pub data: LoadState<DetailsLoaded>,
@@ -43,6 +44,7 @@ impl DetailsState {
     pub fn new(id: u64, title_hint: String, url: String) -> Self {
         Self {
             id,
+            request_id: 0,
             title_hint,
             url,
             data: LoadState::Loading,
@@ -50,6 +52,13 @@ impl DetailsState {
             expanded_season: Some(0),
             loading_episodes: false,
         }
+    }
+
+    pub fn begin_load(&mut self) -> u64 {
+        self.request_id = self.request_id.wrapping_add(1);
+        self.data = LoadState::Loading;
+        self.loading_episodes = false;
+        self.request_id
     }
 
     pub fn loaded(&self) -> Option<&DetailsLoaded> {

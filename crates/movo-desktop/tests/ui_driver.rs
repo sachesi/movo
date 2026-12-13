@@ -418,3 +418,68 @@ fn builtin_player_modal_mini_detach_fullscreen_and_error_recovery() {
     let history_file = movo_core::storage::history::WatchHistory::file_path("42");
     let _ = std::fs::remove_file(&history_file);
 }
+
+#[test]
+fn sign_out_closes_player_and_stale_home_or_rating_replies_are_ignored() {
+    let provider = FakeProvider::start().expect("fake provider");
+    let mut app = driver_against(&provider);
+    app.run_until("Home rails", |d| d.shows("Hot Now"));
+
+    sign_in_tester(&mut app);
+    app.run_until("Home reloaded", |d| d.shows("Тихий поезд 1"));
+
+    // A superseded signed-out HomeLoaded reply with empty continue_watching must not overwrite Home.
+    app.send(Message::HomeLoaded {
+        request_id: 0,
+        sections: Arc::new(movo::runtime::Guarded {
+            account: None,
+            result: Ok(Vec::new()),
+        }),
+        continue_watching: Arc::new(movo::runtime::Guarded {
+            account: None,
+            result: Ok(Vec::new()),
+        }),
+    });
+    assert!(app.shows("Hot Now"));
+
+    // Open Settings and verify a stale RatingSubmitted for another title leaves Settings open.
+    app.shortcut("<Control>comma");
+    assert!(app.shows("HDRezka Account"));
+    app.send(Message::RatingSubmitted {
+        post_id: 999_999,
+        rating: 8,
+        loaded: Arc::new(movo::runtime::Guarded {
+            account: None,
+            result: Ok(()),
+        }),
+    });
+    assert!(app.shows("HDRezka Account"));
+    app.shortcut("Escape");
+
+    // Start built-in player, minimize to mini-player, then sign out: player must close.
+    let card_name = app
+        .texts()
+        .into_iter()
+        .find(|text| text.starts_with("Тихий поезд 1"))
+        .expect("first poster visible");
+    app.press_nth(&card_name, 0);
+    app.run_until("Details loaded", |d| {
+        d.texts()
+            .iter()
+            .any(|text| text.contains("Описание тайтла номер 1"))
+    });
+    if app.shows("Continue") {
+        app.press("Continue");
+    } else {
+        app.press("Watch");
+    }
+    app.run_until("Player ready", |d| d.shows("Minimize Player"));
+    app.press("Minimize Player");
+    app.run_until("Mini-player visible", |d| d.shows("Expand Player"));
+
+    app.send(Message::ConfirmSignOut);
+    assert!(!app.shows("Expand Player"));
+
+    let history_file = movo_core::storage::history::WatchHistory::file_path("42");
+    let _ = std::fs::remove_file(&history_file);
+}

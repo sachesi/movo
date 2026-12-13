@@ -110,6 +110,7 @@ pub enum Message {
     PostersLoaded,
 
     HomeLoaded {
+        request_id: u64,
         sections: Arc<Guarded<Vec<HomeSection>>>,
         continue_watching: Arc<Guarded<Vec<ServerHistoryEntry>>>,
     },
@@ -212,6 +213,7 @@ pub enum Message {
 
     DetailsLoaded {
         page_id: u64,
+        request_id: u64,
         loaded: Arc<Guarded<DetailsPayload>>,
     },
     DetailsSelectTranslator {
@@ -279,11 +281,13 @@ pub enum Message {
     RatingValue(f64),
     RatingSubmit,
     RatingSubmitted {
+        post_id: i64,
         rating: u8,
         loaded: Arc<Guarded<()>>,
     },
 
     StreamLoaded {
+        request_id: u64,
         request: Arc<PlayRequest>,
         loaded: Arc<Guarded<StreamBundle>>,
     },

@@ -39,9 +39,10 @@ impl MovoApp {
                 self.stack.truncate(target);
             }
             Message::HomeLoaded {
+                request_id,
                 sections,
                 continue_watching,
-            } => self.on_home_loaded(sections, continue_watching),
+            } => self.on_home_loaded(request_id, sections, continue_watching),
             Message::HomePageScroll(bounds) => {
                 if self.home.update_scroll(bounds) {
                     return self.ensure_visible_home_posters();
@@ -263,7 +264,7 @@ impl MovoApp {
     }
 
     pub(super) fn load_home(&mut self) {
-        self.home.set_loading();
+        let request_id = self.home.begin_load();
         let client = Arc::clone(&self.client);
         let account = account_of(&client);
         let remote = self.remote.clone();
@@ -289,7 +290,8 @@ impl MovoApp {
                     },
                 )
             },
-            |(sections, continue_watching)| Message::HomeLoaded {
+            move |(sections, continue_watching)| Message::HomeLoaded {
+                request_id,
                 sections: Arc::new(sections),
                 continue_watching: Arc::new(continue_watching),
             },
@@ -298,11 +300,15 @@ impl MovoApp {
 
     fn on_home_loaded(
         &mut self,
+        request_id: u64,
         sections: Arc<Guarded<Vec<movo_core::client::models::HomeSection>>>,
         continue_watching: Arc<Guarded<Vec<movo_core::client::models::ServerHistoryEntry>>>,
     ) {
         if !accepts(&self.client, &sections.account) {
             self.notify_session_ended();
+            return;
+        }
+        if request_id != self.home.request_id {
             return;
         }
         match &sections.result {
@@ -568,14 +574,22 @@ impl MovoApp {
             );
         }
         if let Some(user) = self.client.user() {
+            let account = account_of(&self.client);
             let user_id = user.user_id;
             let term = trimmed;
-            runtime::runtime().spawn(async move {
-                let _ =
-                    tokio::task::spawn_blocking(move || SearchHistory::add_for(&user_id, &term))
-                        .await;
-            });
-            self.load_search_recent();
+            runtime::spawn_blocking(
+                self.remote.clone(),
+                move || {
+                    let _ = SearchHistory::add_for(&user_id, &term);
+                    SearchHistory::load(&user_id).map(|history| history.values)
+                },
+                move |outcome| {
+                    let result = outcome
+                        .unwrap_or_else(|| Err(tr!("search-load-stopped")))
+                        .map_err(ClientError::from);
+                    Message::SearchRecentLoaded(Arc::new(Guarded { account, result }))
+                },
+            );
         }
     }
 

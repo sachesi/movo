@@ -20,7 +20,11 @@ use std::sync::Arc;
 impl MovoApp {
     pub(super) fn handle_playback(&mut self, message: Message) {
         match message {
-            Message::StreamLoaded { request, loaded } => self.on_stream_loaded(request, loaded),
+            Message::StreamLoaded {
+                request_id,
+                request,
+                loaded,
+            } => self.on_stream_loaded(request_id, request, loaded),
             Message::QualityPickerSelect(index) => {
                 if let Some(Modal::QualityPicker(picker)) = &mut self.modal {
                     picker.selected = index;
@@ -42,6 +46,8 @@ impl MovoApp {
             self.toast(tr!("play-sign-in"));
             return;
         }
+        self.play_request_id = self.play_request_id.wrapping_add(1);
+        let request_id = self.play_request_id;
         let client = Arc::clone(&self.client);
         let account = account_of(&client);
         let details = request.details.clone();
@@ -69,15 +75,24 @@ impl MovoApp {
                 }
             },
             move |loaded| Message::StreamLoaded {
+                request_id,
                 request: request_for_msg,
                 loaded: Arc::new(loaded),
             },
         );
     }
 
-    fn on_stream_loaded(&mut self, request: Arc<PlayRequest>, loaded: Arc<Guarded<StreamBundle>>) {
+    fn on_stream_loaded(
+        &mut self,
+        request_id: u64,
+        request: Arc<PlayRequest>,
+        loaded: Arc<Guarded<StreamBundle>>,
+    ) {
         if !accepts(&self.client, &loaded.account) {
             self.notify_session_ended();
+            return;
+        }
+        if request_id != self.play_request_id {
             return;
         }
         match &loaded.result {
@@ -130,6 +145,7 @@ impl MovoApp {
             self.open_builtin_player(request, bundle, index, account);
             return;
         }
+        self.close_builtin_player();
         self.launch_external_stream(request, bundle, index, account, command);
     }
 

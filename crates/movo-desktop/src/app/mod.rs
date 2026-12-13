@@ -51,6 +51,8 @@ pub struct MovoApp {
     pub(super) window_visible: bool,
     pub(super) window_size: (f32, f32),
     pub(super) compact_nav: bool,
+    pub(super) signed_out_by_user: bool,
+    pub(super) play_request_id: u64,
     pub(super) active_playbacks: usize,
 
     pub(super) area: Area,
@@ -103,6 +105,8 @@ impl MovoApp {
             window_visible: true,
             window_size: (1160.0, 760.0),
             compact_nav: false,
+            signed_out_by_user: false,
+            play_request_id: 0,
             active_playbacks: 0,
             area: initial_area,
             stack: Vec::new(),
@@ -141,7 +145,9 @@ impl MovoApp {
     }
 
     pub(super) fn notify_session_ended(&self) {
-        self.toast(tr!("err-session"));
+        if !self.signed_out_by_user {
+            self.toast(tr!("err-session"));
+        }
     }
 
     pub(super) fn refresh_tray(&self) {
