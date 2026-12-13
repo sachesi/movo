@@ -76,6 +76,7 @@ pub struct LaunchReadyPayload {
 pub enum Message {
     WindowShow(Option<String>),
     WindowCloseRequested,
+    WindowWidthChanged(f32),
     Tray(Box<TrayEvent>),
 
     SelectArea(Area),

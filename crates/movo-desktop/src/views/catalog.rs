@@ -38,12 +38,21 @@ impl Default for CatalogState {
     }
 }
 
-pub fn page(state: &CatalogState, posters: &PosterStore, narrow: bool) -> Page<Message> {
+pub fn page(
+    state: &CatalogState,
+    posters: &PosterStore,
+    narrow: bool,
+    bottom_bar: bool,
+) -> Page<Message> {
     let title = tr!("nav-catalog");
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
     let bar = filter_bar(state);
-    let clearance = if narrow { NARROW_BAR_CLEARANCE } else { 0.0 };
+    let clearance = if bottom_bar {
+        NARROW_BAR_CLEARANCE
+    } else {
+        0.0
+    };
 
     let content: View<Message> = if state.paged.loading && state.paged.items.is_empty() {
         loading_view(tr!("catalog-loading"))

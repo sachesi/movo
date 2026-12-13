@@ -13,11 +13,15 @@ pub const PRIMARY_TABS: [Area; 5] = [
 
 pub const NARROW_BAR_CLEARANCE: f32 = 72.0;
 
+/// Window width below which the five-tab switcher moves to the floating bottom
+/// bar instead of dropping into a second row below the toolbar title pill.
+pub const COMPACT_NAV_WIDTH: f32 = 880.0;
+
 pub fn apply_root_chrome(
     page: Page<Message>,
     active: Area,
     unread_notifications: usize,
-    narrow: bool,
+    compact_nav: bool,
 ) -> Page<Message> {
     let search_btn = icon_button("system-search-symbolic", tr!("nav-search"))
         .when(active == Area::Search, Button::suggested)
@@ -27,7 +31,7 @@ pub fn apply_root_chrome(
 
     let page = page.leading(search_btn).action(notif_btn);
 
-    if narrow {
+    if compact_nav {
         page
     } else {
         let names: Vec<String> = PRIMARY_TABS.into_iter().map(area_title).collect();

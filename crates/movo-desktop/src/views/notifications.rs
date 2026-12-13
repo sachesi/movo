@@ -41,7 +41,7 @@ impl NotificationsState {
     }
 }
 
-pub fn page(state: &NotificationsState, signed_in: bool, narrow: bool) -> Page<Message> {
+pub fn page(state: &NotificationsState, signed_in: bool, bottom_bar: bool) -> Page<Message> {
     let title = tr!("nav-notifications");
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
@@ -77,7 +77,7 @@ pub fn page(state: &NotificationsState, signed_in: bool, narrow: bool) -> Page<M
                 .title(title)
                 .action(refresh)
             } else {
-                let list = sections(group_sections).when(narrow, |view| {
+                let list = sections(group_sections).when(bottom_bar, |view| {
                     view.margin(Insets::default().bottom(NARROW_BAR_CLEARANCE))
                 });
                 Page::scrolled(list).title(title).action(refresh)

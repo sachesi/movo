@@ -144,6 +144,7 @@ pub fn page(
     signed_in: bool,
     posters: &PosterStore,
     narrow: bool,
+    bottom_bar: bool,
 ) -> Page<Message> {
     let title = tr!("nav-history");
     let refresh =
@@ -179,7 +180,7 @@ pub fn page(
             let rows = Arc::clone(entries);
             let poster_paths = Arc::clone(posters.ready_paths());
             let side_margin = if narrow { 16.0 } else { 24.0 };
-            let bottom_pad = if narrow {
+            let bottom_pad = if bottom_bar {
                 16.0 + NARROW_BAR_CLEARANCE
             } else {
                 24.0

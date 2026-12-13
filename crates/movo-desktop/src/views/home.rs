@@ -189,7 +189,12 @@ pub fn history_to_continue_cards(entries: &[ServerHistoryEntry]) -> Vec<CardEntr
         .collect()
 }
 
-pub fn page(state: &HomeState, posters: &PosterStore, narrow: bool) -> Page<Message> {
+pub fn page(
+    state: &HomeState,
+    posters: &PosterStore,
+    narrow: bool,
+    bottom_bar: bool,
+) -> Page<Message> {
     let title = tr!("nav-home");
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
@@ -215,14 +220,15 @@ pub fn page(state: &HomeState, posters: &PosterStore, narrow: bool) -> Page<Mess
             } else {
                 let rails = Arc::clone(&state.rails);
                 let poster_paths = Arc::clone(posters.ready_paths());
-                let (rail_height, spacing, bottom_pad) = if narrow {
-                    (
-                        NARROW_CARD_HEIGHT + RAIL_HEADER_CHROME,
-                        RAIL_SPACING_NARROW,
-                        16.0 + NARROW_BAR_CLEARANCE,
-                    )
+                let (rail_height, spacing) = if narrow {
+                    (NARROW_CARD_HEIGHT + RAIL_HEADER_CHROME, RAIL_SPACING_NARROW)
                 } else {
-                    (CARD_HEIGHT + RAIL_HEADER_CHROME, RAIL_SPACING_WIDE, 16.0)
+                    (CARD_HEIGHT + RAIL_HEADER_CHROME, RAIL_SPACING_WIDE)
+                };
+                let bottom_pad = if bottom_bar {
+                    16.0 + NARROW_BAR_CLEARANCE
+                } else {
+                    16.0
                 };
                 let list = lazy_grid(1, rails.len(), (1.0, rail_height), move |index| {
                     rail_section(&rails[index], &poster_paths, narrow)

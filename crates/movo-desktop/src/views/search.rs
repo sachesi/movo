@@ -18,10 +18,19 @@ pub struct SearchState {
     pub paged: PagedItems,
 }
 
-pub fn page(state: &SearchState, posters: &PosterStore, narrow: bool) -> Page<Message> {
+pub fn page(
+    state: &SearchState,
+    posters: &PosterStore,
+    narrow: bool,
+    bottom_bar: bool,
+) -> Page<Message> {
     let title = tr!("nav-search");
     let pinned = search_header(state, narrow);
-    let clearance = if narrow { NARROW_BAR_CLEARANCE } else { 0.0 };
+    let clearance = if bottom_bar {
+        NARROW_BAR_CLEARANCE
+    } else {
+        0.0
+    };
 
     let content: View<Message> = if state.submitted_query.is_empty() {
         idle_body(state, clearance)

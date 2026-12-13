@@ -10,7 +10,7 @@ use crate::message::{Area, Message};
 use crate::playback::builtin::{BuiltinPlayerSession, PlayerMode, PlayerOpenedPayload};
 use crate::posters::PosterStore;
 use crate::runtime;
-use crate::ui::navigation::{apply_root_chrome, narrow_bottom_bar};
+use crate::ui::navigation::{COMPACT_NAV_WIDTH, apply_root_chrome, narrow_bottom_bar};
 use crate::views::{
     actor::{self, ActorState},
     catalog::{self, CatalogState},
@@ -49,6 +49,7 @@ pub struct MovoApp {
     pub(super) remote: RemoteSender<Message>,
     pub(super) tray: Option<Tray>,
     pub(super) window_visible: bool,
+    pub(super) compact_nav: bool,
     pub(super) active_playbacks: usize,
 
     pub(super) area: Area,
@@ -99,6 +100,7 @@ impl MovoApp {
             remote,
             tray,
             window_visible: true,
+            compact_nav: false,
             active_playbacks: 0,
             area: initial_area,
             stack: Vec::new(),
@@ -190,22 +192,32 @@ impl MovoApp {
         }
     }
 
-    fn page_stack(&self, narrow: bool) -> Vec<Page<Message>> {
+    fn page_stack(&self, narrow: bool, bottom_bar: bool) -> Vec<Page<Message>> {
         let signed_in = self.client.user().is_some();
         let root_base = match self.area {
-            Area::Home => home::page(&self.home, &self.posters, narrow),
-            Area::Catalog => catalog::page(&self.catalog, &self.posters, narrow),
-            Area::Collections => collections::page(&self.collections, &self.posters, narrow),
-            Area::Search => search::page(&self.search, &self.posters, narrow),
-            Area::Favorites => favorites::page(&self.favorites, signed_in, &self.posters, narrow),
-            Area::History => history::page(&self.history, signed_in, &self.posters, narrow),
-            Area::Notifications => notifications::page(&self.notifications, signed_in, narrow),
+            Area::Home => home::page(&self.home, &self.posters, narrow, bottom_bar),
+            Area::Catalog => catalog::page(&self.catalog, &self.posters, narrow, bottom_bar),
+            Area::Collections => {
+                collections::page(&self.collections, &self.posters, narrow, bottom_bar)
+            }
+            Area::Search => search::page(&self.search, &self.posters, narrow, bottom_bar),
+            Area::Favorites => favorites::page(
+                &self.favorites,
+                signed_in,
+                &self.posters,
+                narrow,
+                bottom_bar,
+            ),
+            Area::History => {
+                history::page(&self.history, signed_in, &self.posters, narrow, bottom_bar)
+            }
+            Area::Notifications => notifications::page(&self.notifications, signed_in, bottom_bar),
         };
         let root = apply_root_chrome(
             root_base,
             self.area,
             self.notifications.unread_count(),
-            narrow,
+            bottom_bar,
         )
         .key(("root", self.area));
         let mut pages = Vec::with_capacity(1 + self.stack.len());
@@ -300,6 +312,13 @@ impl App for MovoApp {
             Message::WindowCloseRequested => {
                 self.pause_attached_player_on_hide();
                 self.window_visible = false;
+            }
+            Message::WindowWidthChanged(width) => {
+                let next = width < COMPACT_NAV_WIDTH;
+                if self.compact_nav == next {
+                    return false;
+                }
+                self.compact_nav = next;
             }
             Message::Tray(event) => self.handle_tray_event(*event),
             Message::PostersLoaded => return self.posters.drain_completions(),
@@ -438,7 +457,9 @@ impl App for MovoApp {
 
     fn body(&self, cx: &Context) -> Body<Message> {
         let user = self.client.user();
-        let pages = self.page_stack(cx.narrow());
+        let narrow = cx.narrow();
+        let bottom_bar = narrow || self.compact_nav;
+        let pages = self.page_stack(narrow, bottom_bar);
         let modal = self.modal.as_ref().map(|active| {
             render_modal(active, &self.settings, user.as_ref(), &self.posters).key("modal-sheet")
         });
@@ -447,12 +468,12 @@ impl App for MovoApp {
             MenuItem::new(tr!("preferences"), Message::OpenSettings).shortcut("<Control>comma");
 
         let narrow_nav =
-            (cx.narrow() && self.stack.is_empty()).then(|| narrow_bottom_bar(self.area));
+            (bottom_bar && self.stack.is_empty()).then(|| narrow_bottom_bar(self.area));
         let mini_player = self
             .player
             .as_ref()
             .filter(|session| session.mode == PlayerMode::Mini)
-            .map(|session| player_view::mini_overlay(session, cx.narrow(), narrow_nav.is_some()));
+            .map(|session| player_view::mini_overlay(session, narrow, narrow_nav.is_some()));
         let modal_player = self
             .player
             .as_ref()
@@ -464,7 +485,8 @@ impl App for MovoApp {
         attach_shortcuts(
             Body::pages(pages, Message::PopTo)
                 .menu([[prefs_item]])
-                .on_close(Message::WindowCloseRequested),
+                .on_close(Message::WindowCloseRequested)
+                .on_window_change(|geo| Message::WindowWidthChanged(geo.width)),
         )
         .when_some(narrow_nav, |body, bar| body.over([bar]))
         .when_some(mini_player, |body, mini| body.over([mini]))

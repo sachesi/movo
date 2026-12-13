@@ -41,12 +41,18 @@ fn wide_and_narrow_tab_navigation_and_home_cache() {
     app.run_until("Collections grid", |d| d.shows("Подборка 2"));
 
     let announce_before = provider.requests_to("/announce").len();
-    app.resize(740.0, 680.0);
+    // Medium widths below COMPACT_NAV_WIDTH move tabs to the floating bottom bar
+    // so the five-tab switcher never drops into a second row under the title pill.
+    app.resize(720.0, 760.0);
     assert!(app.shows("Подборка 2"));
-    app.resize(420.0, 680.0);
     app.press("Home");
     assert!(app.shows("Hot Now"));
-    app.resize(740.0, 680.0);
+    assert_eq!(
+        app.texts().iter().filter(|text| *text == "Home").count(),
+        1,
+        "medium width should show only the single title pill at the top"
+    );
+    app.resize(420.0, 680.0);
     assert!(app.shows("Hot Now"));
     app.resize(1160.0, 760.0);
     assert!(app.shows("Hot Now"));
@@ -231,6 +237,9 @@ fn update_changed_skips_noop_poster_and_pop_messages() {
 
     assert!(!state.update_changed(Message::PostersLoaded));
     assert!(!state.update_changed(Message::PopTo(1)));
+    assert!(!state.update_changed(Message::WindowWidthChanged(1140.0)));
+    assert!(state.update_changed(Message::WindowWidthChanged(720.0)));
+    assert!(!state.update_changed(Message::WindowWidthChanged(700.0)));
     assert!(state.update_changed(Message::OpenSettings));
 }
 
