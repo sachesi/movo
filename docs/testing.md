@@ -1,6 +1,7 @@
 # Testing
 
-`just check` formats, lints and runs every test that needs nothing but Cargo. That includes
+`just check` runs formatting, clippy, desktop entry validation, and AppStream metadata validation.
+`just test` runs every workspace test that needs nothing but Cargo, including
 `crates/movo-fake-provider/tests/client_flows.rs`, which drives the whole core client over real
 HTTP.
 
