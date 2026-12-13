@@ -178,7 +178,7 @@ impl MovoApp {
     }
 
     pub(super) fn reload_filtered_views(&mut self) {
-        self.home.sections = crate::views::LoadState::Idle;
+        self.home.set_idle();
         self.catalog.paged.reset_idle();
         if !self.search.submitted_query.is_empty() {
             self.start_search(self.search.submitted_query.clone());
@@ -206,7 +206,8 @@ impl MovoApp {
             self.area,
             self.notifications.unread_count(),
             narrow,
-        );
+        )
+        .key(("root", self.area));
         let mut pages = Vec::with_capacity(1 + self.stack.len());
         pages.push(root);
         for pushed in &self.stack {
@@ -340,6 +341,7 @@ impl App for MovoApp {
             | Message::FavoritesCategoriesLoaded(_)
             | Message::FavoritesPageLoaded { .. }
             | Message::HistoryLoaded(_)
+            | Message::HistoryScroll(_)
             | Message::HistoryToggleWatched { .. }
             | Message::HistoryWatchedUpdated { .. }
             | Message::HistoryAskRemove { .. }
@@ -436,10 +438,9 @@ impl App for MovoApp {
     fn body(&self, cx: &Context) -> Body<Message> {
         let user = self.client.user();
         let pages = self.page_stack(cx.narrow());
-        let modal = self
-            .modal
-            .as_ref()
-            .map(|active| render_modal(active, &self.settings, user.as_ref(), &self.posters));
+        let modal = self.modal.as_ref().map(|active| {
+            render_modal(active, &self.settings, user.as_ref(), &self.posters).key("modal-sheet")
+        });
 
         let prefs_item =
             MenuItem::new(tr!("preferences"), Message::OpenSettings).shortcut("<Control>comma");

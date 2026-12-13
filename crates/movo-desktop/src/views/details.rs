@@ -188,15 +188,17 @@ fn details_body(
         return inner.into();
     }
 
+    let related_margin = if narrow { 16.0 } else { PAGE_MARGIN };
     let related = col![
         label(tr!("details-related"))
             .font(Font::TITLE)
             .align(Align::Start, Align::Start)
-            .margin(Insets::x(PAGE_MARGIN)),
+            .margin(Insets::x(related_margin)),
         poster_rail(
             &loaded.related_cards,
             posters.ready_paths(),
-            true,
+            narrow,
+            ("details-related", state.id),
             Message::OpenMedia,
         ),
     ]

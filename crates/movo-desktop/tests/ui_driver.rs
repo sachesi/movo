@@ -41,8 +41,14 @@ fn wide_and_narrow_tab_navigation_and_home_cache() {
     app.run_until("Collections grid", |d| d.shows("Подборка 2"));
 
     let announce_before = provider.requests_to("/announce").len();
+    app.resize(740.0, 680.0);
+    assert!(app.shows("Подборка 2"));
     app.resize(420.0, 680.0);
     app.press("Home");
+    assert!(app.shows("Hot Now"));
+    app.resize(740.0, 680.0);
+    assert!(app.shows("Hot Now"));
+    app.resize(1160.0, 760.0);
     assert!(app.shows("Hot Now"));
     assert_eq!(
         provider.requests_to("/announce").len(),
@@ -51,6 +57,7 @@ fn wide_and_narrow_tab_navigation_and_home_cache() {
     );
 
     // Library areas show signed-out prompts cleanly from the narrow bar and toolbar.
+    app.resize(420.0, 680.0);
     app.press("Favorites");
     assert!(app.shows("Sign In to See Your Favorites"));
 

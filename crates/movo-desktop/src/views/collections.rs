@@ -56,5 +56,8 @@ pub fn page(state: &CollectionsState, posters: &PosterStore, narrow: bool) -> Pa
         )
     };
 
-    Page::new(content).title(title).action(refresh)
+    Page::new(content)
+        .title(title)
+        .pinned(empty())
+        .action(refresh)
 }

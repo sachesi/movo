@@ -44,8 +44,7 @@ impl MovoApp {
             } => self.on_home_loaded(sections, continue_watching),
             Message::HomePageScroll(bounds) => {
                 if self.home.update_scroll(bounds) {
-                    self.ensure_visible_home_posters();
-                    return true;
+                    return self.ensure_visible_home_posters();
                 }
                 return false;
             }
@@ -264,7 +263,7 @@ impl MovoApp {
     }
 
     pub(super) fn load_home(&mut self) {
-        self.home.sections = LoadState::Loading;
+        self.home.set_loading();
         let client = Arc::clone(&self.client);
         let account = account_of(&client);
         let remote = self.remote.clone();
@@ -311,18 +310,19 @@ impl MovoApp {
                 self.home.set_sections(list.clone());
             }
             Err(error) => {
-                self.home.sections = LoadState::Error(api::describe(error));
+                self.home.set_error(api::describe(error));
             }
         }
         if let Ok(history) = &continue_watching.result {
-            self.home.continue_watching = history_to_continue_cards(history.clone());
+            self.home
+                .set_continue_watching(history_to_continue_cards(history));
         } else {
-            self.home.continue_watching.clear();
+            self.home.set_continue_watching(Vec::new());
         }
-        self.ensure_visible_home_posters();
+        let _ = self.ensure_visible_home_posters();
     }
 
-    fn ensure_visible_home_posters(&mut self) {
+    fn ensure_visible_home_posters(&mut self) -> bool {
         let urls: Vec<String> = self
             .home
             .visible_poster_urls()
@@ -330,7 +330,18 @@ impl MovoApp {
             .map(str::to_owned)
             .collect();
         self.posters
-            .ensure(urls.iter().map(String::as_str), &self.remote);
+            .ensure(urls.iter().map(String::as_str), &self.remote)
+    }
+
+    fn ensure_visible_history_posters(&mut self) -> bool {
+        let urls: Vec<String> = self
+            .history
+            .visible_poster_urls()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        self.posters
+            .ensure(urls.iter().map(String::as_str), &self.remote)
     }
 
     pub(super) fn reload_catalog(&mut self) {
@@ -766,6 +777,12 @@ impl MovoApp {
                 loaded,
             } => self.on_favorites_page(request_id, page, loaded),
             Message::HistoryLoaded(loaded) => self.on_history_loaded(loaded),
+            Message::HistoryScroll(bounds) => {
+                if self.history.update_scroll(bounds) {
+                    return self.ensure_visible_history_posters();
+                }
+                return false;
+            }
             Message::HistoryToggleWatched { id, watched } => {
                 self.toggle_history_watched(id, watched)
             }
@@ -899,14 +916,11 @@ impl MovoApp {
         }
         match &loaded.result {
             Ok(synced) => {
-                let urls: Vec<&str> = synced
-                    .entries
-                    .iter()
-                    .filter_map(|entry| entry.poster_url.as_deref())
-                    .collect();
-                self.posters.ensure(urls, &self.remote);
-                self.home.continue_watching = history_to_continue_cards(synced.entries.clone());
                 self.history.set_synced(synced);
+                self.home
+                    .set_continue_watching(self.history.continue_cards());
+                let _ = self.ensure_visible_history_posters();
+                let _ = self.ensure_visible_home_posters();
             }
             Err(error) => {
                 self.history.entries = LoadState::Error(api::describe(error));
@@ -938,11 +952,9 @@ impl MovoApp {
         }
         match &loaded.result {
             Ok(()) => {
-                if let LoadState::Ready(entries) = &mut self.history.entries {
-                    if let Some(entry) = entries.iter_mut().find(|item| item.id == id) {
-                        entry.is_watched = watched;
-                    }
-                    self.home.continue_watching = history_to_continue_cards(entries.clone());
+                if self.history.set_watched(&id, watched) {
+                    self.home
+                        .set_continue_watching(self.history.continue_cards());
                 }
             }
             Err(error) => self.toast(api::describe(error)),
@@ -972,9 +984,9 @@ impl MovoApp {
         }
         match &loaded.result {
             Ok(()) => {
-                if let LoadState::Ready(entries) = &mut self.history.entries {
-                    entries.retain(|item| item.id != id);
-                    self.home.continue_watching = history_to_continue_cards(entries.clone());
+                if self.history.remove_entry(&id) {
+                    self.home
+                        .set_continue_watching(self.history.continue_cards());
                 }
             }
             Err(error) => self.toast(api::describe(error)),

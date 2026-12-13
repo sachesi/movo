@@ -90,4 +90,6 @@ pub fn narrow_bottom_bar(active: Area) -> View<Message> {
         .role(Role::TabList)
         .align(Align::Center, Align::End)
         .margin(Insets::default().bottom(14.0))
+        .slide_fade_transition(Spring::QUICK, 0.0, 16.0)
+        .key("narrow-bottom-bar")
 }

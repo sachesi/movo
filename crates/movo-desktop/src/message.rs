@@ -166,6 +166,7 @@ pub enum Message {
     },
 
     HistoryLoaded(Arc<Guarded<SyncedHistory>>),
+    HistoryScroll(ScrollBounds),
     HistoryToggleWatched {
         id: String,
         watched: bool,

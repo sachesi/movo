@@ -9,12 +9,12 @@ use std::sync::Arc;
 pub const CARD_WIDTH: f32 = 164.0;
 pub const POSTER_HEIGHT: f32 = 240.0;
 pub const CARD_HEIGHT: f32 = 324.0;
+pub const NARROW_CARD_HEIGHT: f32 = 304.0;
 pub const GRID_GAP_X: f32 = 16.0;
 pub const GRID_GAP_Y: f32 = 20.0;
 
 const NARROW_CARD_WIDTH: f32 = 150.0;
 const NARROW_POSTER_HEIGHT: f32 = 220.0;
-const NARROW_CARD_HEIGHT: f32 = 304.0;
 const NARROW_GRID_GAP_X: f32 = 8.0;
 const NARROW_GRID_GAP_Y: f32 = 14.0;
 const NARROW_GRID_MARGIN_X: f32 = 10.0;
@@ -164,7 +164,7 @@ fn poster_box_text<M: 'static>(
             .max_height(height),
         None => overlay![
             icon("video-x-generic-symbolic", (width * 0.25).clamp(18.0, 32.0))
-                .opacity(0.38)
+                .color(Paint::Foreground(0.38))
                 .align(Align::Center, Align::Center)
         ]
         .min_size(width, height)
@@ -198,31 +198,31 @@ fn poster_box_text<M: 'static>(
 pub fn poster_rail<M: Clone + 'static>(
     cards: &[CardEntry],
     poster_paths: &HashMap<String, PathBuf>,
-    mount_posters: bool,
+    narrow: bool,
+    scroll_key: impl std::hash::Hash,
     on_open: impl Fn(Arc<MediaItem>) -> M,
 ) -> View<M> {
+    let metrics = CardMetrics::for_layout(narrow);
     let views = cards.iter().enumerate().map(|(idx, entry)| {
-        let path = mount_posters
-            .then(|| {
-                entry
-                    .item
-                    .poster_url
-                    .as_deref()
-                    .and_then(|url| poster_paths.get(url))
-                    .map(Path::new)
-            })
-            .flatten();
-        poster_card(entry, path, on_open(Arc::clone(&entry.item)))
+        let path = entry
+            .item
+            .poster_url
+            .as_deref()
+            .and_then(|url| poster_paths.get(url))
+            .map(Path::new);
+        poster_card_sized(entry, path, on_open(Arc::clone(&entry.item)), metrics)
             .key((idx, entry.item.url.clone()))
     });
+    let spacing = if narrow { 6.0 } else { 10.0 };
     scroll(
         Axis::Across,
         row(views)
-            .spacing(10.0)
+            .spacing(spacing)
             .align(Align::Start, Align::Start)
-            .padding(Insets::xy(crate::ui::PAGE_MARGIN - 6.0, 4.0)),
+            .padding(Insets::xy(metrics.margin_x, 4.0)),
     )
-    .min_size(0.0, CARD_HEIGHT + 12.0)
+    .min_size(0.0, metrics.card_height + 12.0)
+    .key(scroll_key)
     .into()
 }
 
@@ -276,7 +276,7 @@ pub fn poster_grid<M: Clone + 'static>(
     } else {
         scroller
     };
-    scroller.expand().into()
+    scroller.expand().key("poster-grid-scroll").into()
 }
 
 fn card_subtitle(item: &MediaItem) -> String {

@@ -44,7 +44,8 @@ pub fn page(
             tr!("favorites-sign-in"),
             Message::OpenSignIn,
         ))
-        .title(title);
+        .title(title)
+        .pinned(empty());
     }
 
     let selector = (state.categories.len() > 1).then(|| {
@@ -85,7 +86,7 @@ pub fn page(
 
     Page::new(content)
         .title(title)
-        .when_some(selector, Page::pinned)
+        .pinned(selector.map(View::from).unwrap_or_else(empty))
         .action(refresh)
 }
 

@@ -1,18 +1,24 @@
 use crate::i18n::tr;
 use crate::message::Message;
 use crate::posters::PosterStore;
-use crate::ui::cards::{CARD_HEIGHT, CardEntry, poster_rail};
+use crate::ui::cards::{CARD_HEIGHT, CardEntry, NARROW_CARD_HEIGHT, poster_rail};
 use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view};
 use crate::ui::{PAGE_MARGIN, home_section_path, home_section_title};
 use crate::views::LoadState;
 use meridian_toolkit::prelude::*;
 use movo_core::client::models::{HomeSection, MediaItem, ServerHistoryEntry};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Preview cards kept per Home rail; every rail offers View All for the full
 /// paginated listing.
 pub const HOME_RAIL_LIMIT: usize = 20;
-const RAIL_STRIDE_Y: f32 = CARD_HEIGHT + 72.0;
+const RAIL_HEADER_CHROME: f32 = 54.0;
+const RAIL_SPACING_WIDE: f32 = 24.0;
+const RAIL_SPACING_NARROW: f32 = 16.0;
+const RAIL_STRIDE_Y: f32 = CARD_HEIGHT + RAIL_HEADER_CHROME + RAIL_SPACING_WIDE;
 
 #[derive(Debug, Clone)]
 pub struct HomeRail {
@@ -20,10 +26,18 @@ pub struct HomeRail {
     pub cards: Vec<CardEntry>,
 }
 
+#[derive(Debug, Clone)]
+struct HomeRailView {
+    id: String,
+    is_continue: bool,
+    cards: Vec<CardEntry>,
+}
+
 #[derive(Debug, Default)]
 pub struct HomeState {
     pub sections: LoadState<Vec<HomeRail>>,
     pub continue_watching: Vec<CardEntry>,
+    rails: Arc<Vec<HomeRailView>>,
     pub scroll_offset: f32,
     pub scroll_viewport: f32,
 }
@@ -31,6 +45,20 @@ pub struct HomeState {
 impl HomeState {
     pub fn is_unloaded(&self) -> bool {
         matches!(self.sections, LoadState::Idle)
+    }
+
+    pub fn set_idle(&mut self) {
+        self.sections = LoadState::Idle;
+        self.rebuild_rails();
+    }
+
+    pub fn set_loading(&mut self) {
+        self.sections = LoadState::Loading;
+    }
+
+    pub fn set_error(&mut self, error: String) {
+        self.sections = LoadState::Error(error);
+        self.rebuild_rails();
     }
 
     pub fn set_sections(&mut self, sections: Vec<HomeSection>) {
@@ -48,11 +76,36 @@ impl HomeState {
             })
             .collect();
         self.sections = LoadState::Ready(rails);
+        self.rebuild_rails();
+    }
+
+    pub fn set_continue_watching(&mut self, cards: Vec<CardEntry>) {
+        self.continue_watching = cards;
+        self.rebuild_rails();
+    }
+
+    fn rebuild_rails(&mut self) {
+        let mut combined = Vec::new();
+        if !self.continue_watching.is_empty() {
+            combined.push(HomeRailView {
+                id: "continue-watching".to_owned(),
+                is_continue: true,
+                cards: self.continue_watching.clone(),
+            });
+        }
+        if let LoadState::Ready(rails) = &self.sections {
+            combined.extend(rails.iter().map(|rail| HomeRailView {
+                id: rail.id.clone(),
+                is_continue: false,
+                cards: rail.cards.clone(),
+            }));
+        }
+        self.rails = Arc::new(combined);
     }
 
     /// Returns whether rail `index` sits within the visible vertical band (plus
-    /// a one-rail prefetch margin) so off-screen rails do not decode posters or
-    /// hold GPU textures until scrolled near.
+    /// a one-rail prefetch margin) so off-screen rails do not fetch posters
+    /// until scrolled near.
     pub fn rail_in_view(&self, index: usize) -> bool {
         let viewport = if self.scroll_viewport > 1.0 {
             self.scroll_viewport
@@ -67,12 +120,7 @@ impl HomeState {
     }
 
     fn rail_count(&self) -> usize {
-        let continue_count = usize::from(!self.continue_watching.is_empty());
-        let section_count = match &self.sections {
-            LoadState::Ready(rails) => rails.len(),
-            _ => 0,
-        };
-        continue_count + section_count
+        self.rails.len()
     }
 
     fn visible_rail_span(&self) -> (usize, usize) {
@@ -101,36 +149,22 @@ impl HomeState {
 
     pub fn visible_poster_urls(&self) -> Vec<&str> {
         let mut urls = Vec::new();
-        let mut rail_index = 0usize;
-        if !self.continue_watching.is_empty() {
+        for (rail_index, rail) in self.rails.iter().enumerate() {
             if self.rail_in_view(rail_index) {
                 urls.extend(
-                    self.continue_watching
+                    rail.cards
                         .iter()
                         .filter_map(|card| card.item.poster_url.as_deref()),
                 );
-            }
-            rail_index += 1;
-        }
-        if let LoadState::Ready(rails) = &self.sections {
-            for rail in rails {
-                if self.rail_in_view(rail_index) {
-                    urls.extend(
-                        rail.cards
-                            .iter()
-                            .filter_map(|card| card.item.poster_url.as_deref()),
-                    );
-                }
-                rail_index += 1;
             }
         }
         urls
     }
 }
 
-pub fn history_to_continue_cards(entries: Vec<ServerHistoryEntry>) -> Vec<CardEntry> {
+pub fn history_to_continue_cards(entries: &[ServerHistoryEntry]) -> Vec<CardEntry> {
     entries
-        .into_iter()
+        .iter()
         .filter(|entry| !entry.is_watched)
         .take(12)
         .map(|entry| {
@@ -142,10 +176,10 @@ pub fn history_to_continue_cards(entries: Vec<ServerHistoryEntry>) -> Vec<CardEn
             };
             CardEntry::new(MediaItem {
                 id: entry.media_id().unwrap_or(0),
-                title: entry.title,
+                title: entry.title.clone(),
                 orig_title: None,
-                url: entry.url,
-                poster_url: entry.poster_url,
+                url: entry.url.clone(),
+                poster_url: entry.poster_url.clone(),
                 year: None,
                 category: None,
                 rating: None,
@@ -162,6 +196,7 @@ pub fn page(state: &HomeState, posters: &PosterStore, narrow: bool) -> Page<Mess
     match &state.sections {
         LoadState::Idle | LoadState::Loading => Page::new(loading_view(tr!("home-loading")))
             .title(title)
+            .pinned(empty())
             .action(refresh),
         LoadState::Error(message) => Page::new(error_view(
             tr!("home-failed"),
@@ -169,95 +204,114 @@ pub fn page(state: &HomeState, posters: &PosterStore, narrow: bool) -> Page<Mess
             Message::RefreshActive,
         ))
         .title(title)
+        .pinned(empty())
         .action(refresh),
-        LoadState::Ready(rails) => {
-            let paths = posters.ready_paths();
-            let mut blocks: Vec<View<Message>> = Vec::new();
-            let mut rail_index = 0usize;
-            if !state.continue_watching.is_empty() {
-                blocks.push(rail_section(
-                    tr!("home-continue-watching"),
-                    None,
-                    &state.continue_watching,
-                    paths,
-                    state.rail_in_view(rail_index),
-                ));
-                rail_index += 1;
-            }
-            for rail in rails {
-                let open_all =
-                    home_section_path(&rail.id).map(|_| Message::OpenHomeSection(rail.id.clone()));
-                blocks.push(rail_section(
-                    home_section_title(&rail.id),
-                    open_all,
-                    &rail.cards,
-                    paths,
-                    state.rail_in_view(rail_index),
-                ));
-                rail_index += 1;
-            }
-            if blocks.is_empty() {
+        LoadState::Ready(_) => {
+            if state.rails.is_empty() {
                 Page::new(empty_state("user-home-symbolic", tr!("home-empty")))
                     .title(title)
+                    .pinned(empty())
                     .action(refresh)
             } else {
-                let bottom_pad = if narrow {
-                    16.0 + NARROW_BAR_CLEARANCE
+                let rails = Arc::clone(&state.rails);
+                let poster_paths = Arc::clone(posters.ready_paths());
+                let (rail_height, spacing, bottom_pad) = if narrow {
+                    (
+                        NARROW_CARD_HEIGHT + RAIL_HEADER_CHROME,
+                        RAIL_SPACING_NARROW,
+                        16.0 + NARROW_BAR_CLEARANCE,
+                    )
                 } else {
-                    16.0
+                    (CARD_HEIGHT + RAIL_HEADER_CHROME, RAIL_SPACING_WIDE, 16.0)
                 };
-                let body = column(blocks).spacing(24.0).margin(Insets {
+                let list = lazy_grid(1, rails.len(), (1.0, rail_height), move |index| {
+                    rail_section(&rails[index], &poster_paths, narrow)
+                })
+                .fit_columns(1, 1)
+                .grid_spacing(0.0, spacing)
+                .margin(Insets {
                     top: 12.0,
                     bottom: bottom_pad,
                     ..Insets::default()
                 });
-                let scrolled = scroll(Axis::Down, body)
+                let scrolled = scroll(Axis::Down, list)
                     .on_scrolled_bounds(Message::HomePageScroll)
-                    .expand();
-                Page::new(scrolled).title(title).action(refresh)
+                    .expand()
+                    .key("home-scroll");
+                Page::new(scrolled)
+                    .title(title)
+                    .pinned(empty())
+                    .action(refresh)
             }
         }
     }
 }
 
 fn rail_section(
-    heading: String,
-    view_all: Option<Message>,
-    cards: &[CardEntry],
-    poster_paths: &std::collections::HashMap<String, std::path::PathBuf>,
-    mount_posters: bool,
+    rail: &HomeRailView,
+    poster_paths: &HashMap<String, PathBuf>,
+    narrow: bool,
 ) -> View<Message> {
+    let heading = if rail.is_continue {
+        tr!("home-continue-watching")
+    } else {
+        home_section_title(&rail.id)
+    };
+    let view_all = (!rail.is_continue)
+        .then(|| home_section_path(&rail.id).map(|_| Message::OpenHomeSection(rail.id.clone())))
+        .flatten();
     let trailing = view_all.map(|msg| button(tr!("view-all")).flat().on_press(msg));
+    let header_margin = if narrow { 16.0 } else { PAGE_MARGIN };
     let header = row![
         label(heading)
             .font(Font::TITLE)
+            .ellipsize()
             .align(Align::Start, Align::Center)
             .expand_width(),
         ..trailing,
     ]
     .spacing(12.0)
-    .margin(Insets::x(PAGE_MARGIN));
+    .min_size(0.0, 34.0)
+    .margin(Insets::x(header_margin));
 
-    let strip = poster_rail(cards, poster_paths, mount_posters, Message::OpenMedia);
-    col![header, strip].spacing(8.0).into()
+    let strip = poster_rail(
+        &rail.cards,
+        poster_paths,
+        narrow,
+        ("rail-scroll", rail.id.clone()),
+        Message::OpenMedia,
+    );
+    col![header, strip]
+        .spacing(8.0)
+        .key(("rail", rail.id.clone()))
+        .into()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{HomeRail, HomeState, RAIL_STRIDE_Y};
-    use crate::views::LoadState;
+    use super::{HomeState, RAIL_STRIDE_Y};
+    use movo_core::client::models::{HomeSection, MediaItem};
 
     fn sample_home(rail_count: usize) -> HomeState {
-        let rails = (0..rail_count)
-            .map(|idx| HomeRail {
+        let sections = (0..rail_count)
+            .map(|idx| HomeSection {
                 id: format!("rail-{idx}"),
-                cards: Vec::new(),
+                items: vec![MediaItem {
+                    id: idx as i64 + 1,
+                    title: format!("Title {idx}"),
+                    orig_title: None,
+                    url: format!("/films/{idx}.html"),
+                    poster_url: Some(format!("https://cdn.example/rail-{idx}.jpg")),
+                    year: None,
+                    category: None,
+                    rating: None,
+                    info: None,
+                }],
             })
             .collect();
-        HomeState {
-            sections: LoadState::Ready(rails),
-            ..HomeState::default()
-        }
+        let mut home = HomeState::default();
+        home.set_sections(sections);
+        home
     }
 
     #[test]
