@@ -121,7 +121,7 @@
     <string name="resume_at">З %1$s</string>
     <string name="comments_empty">Коментарів ще немає</string>
     <string name="favorite_folders_empty">Немає доступних папок закладок</string>
-    <string name="ask_quality_hint">Відкривати вибір озвучення й якості перед запуском</string>
+    <string name="ask_quality_hint">Відкривати вибір якості перед запуском</string>
     <string name="save_quality_hint">Використовувати останню вибрану вручну якість</string>
     <string name="buffer_window_hint">Більший буфер допомагає за нестабільної мережі; Авто керує пам’яттю</string>
     <string name="quality_mode">Якість за замовчуванням</string>
@@ -231,7 +231,7 @@
     <string name="born">Дата народження: %1$s</string>
     <string name="previous">Назад</string>
     <string name="next">Далі</string>
-    <string name="choose_playback">Вибір відтворення</string>
+    <string name="choose_playback">Вибір якості</string>
     <string name="start_watching">Почати перегляд</string>
     <string name="continue_watching">Продовжити: %1$s</string>
     <string name="resume_watching">Продовжити</string>

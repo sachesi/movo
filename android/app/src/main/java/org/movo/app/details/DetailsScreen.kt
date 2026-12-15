@@ -103,6 +103,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -120,13 +122,13 @@ import org.movo.app.core.MediaDetails
 import org.movo.app.core.MovoViewModel
 import org.movo.app.core.ProgressSnapshot
 import org.movo.app.core.Season
+import org.movo.app.core.StreamBundle
 import org.movo.app.core.Tab
 import org.movo.app.core.Translator
 import org.movo.app.player.formatTime
 import org.movo.app.player.selectStream
 import org.movo.app.settings.AppSettings
 import org.movo.app.settings.Keys
-import org.movo.app.settings.save
 import org.movo.app.ui.ChoiceRow
 import org.movo.app.ui.ErrorBanner
 import org.movo.app.ui.LocalFold
@@ -182,9 +184,6 @@ internal fun DetailsScreen(
             details.voiceRatings.firstOrNull { it.title == voice.name }?.rating ?: 0f
         }
     }
-    val playbackDetails = remember(details, translators) {
-        if (translators === details.translators) details else details.copy(translators = translators)
-    }
     val series = details.mediaType == "TVSeries" || details.seasons.isNotEmpty()
     var translator by remember(details.url) {
         mutableStateOf(preferredTranslator(translators, state.resumeTranslatorId))
@@ -214,7 +213,8 @@ internal fun DetailsScreen(
     var scheduleExpanded by remember(details.url) { mutableStateOf(false) }
     var descOverflows by remember(details.url) { mutableStateOf(false) }
     var showFavorites by remember(details.url) { mutableStateOf(false) }
-    var showPlayback by remember(details.url) { mutableStateOf(false) }
+    var playbackTarget by remember(details.url) { mutableStateOf<PlaybackTarget?>(null) }
+    var pendingAutoPlay by remember(details.url) { mutableStateOf(false) }
     var showRating by remember(details.url) { mutableStateOf(false) }
     val context = LocalContext.current
 
@@ -227,32 +227,42 @@ internal fun DetailsScreen(
         }
         model.consumeDetailAction()
     }
-    var selectedQuality by remember(state.preparedStream, settings.qualityMode, settings.lastQuality) {
-        mutableStateOf(
-            state.preparedStream?.let {
-                selectStream(it, settings.qualityMode, settings.lastQuality.takeIf { _ -> settings.saveQuality })
-            },
-        )
-    }
+    val episodesLoading = series && state.episodesTranslatorId != translator?.id
     val selectedSeason = details.seasons.firstOrNull { it.id == selectedSeasonId }
         ?: details.seasons.firstOrNull()
     val previewEpisode = selectedSeason?.episodes?.firstOrNull {
         it.id == state.resumeEpisodeId && selectedSeason.id == state.resumeSeasonId
     } ?: selectedSeason?.episodes?.firstOrNull()
+    val targetEpisode = resolvePlaybackEpisode(
+        target = playbackTarget,
+        series = series,
+        episodesLoading = episodesLoading,
+        seasons = details.seasons,
+        selectedSeason = selectedSeason,
+        previewEpisode = previewEpisode,
+    )
+    val preparedStream = matchingPreparedStream(state.preparedStream, translator, series, targetEpisode)
+    var selectedQuality by remember(preparedStream, settings.qualityMode, settings.lastQuality) {
+        mutableStateOf(
+            preparedStream?.let {
+                selectStream(it, settings.qualityMode, settings.lastQuality.takeIf { _ -> settings.saveQuality })
+            },
+        )
+    }
 
     LaunchedEffect(
-        showPlayback,
+        playbackTarget,
         translator?.id,
         state.episodesTranslatorId,
-        selectedSeason?.id,
-        previewEpisode?.id,
+        targetEpisode?.first?.id,
+        targetEpisode?.second?.id,
     ) {
         val voice = translator ?: return@LaunchedEffect
-        if (!showPlayback) return@LaunchedEffect
+        if (playbackTarget == null) return@LaunchedEffect
         if (!series) {
             model.preparePlayback(voice)
-        } else if (state.episodesTranslatorId == voice.id && selectedSeason != null && previewEpisode != null) {
-            model.preparePlayback(voice, selectedSeason.id, previewEpisode.id)
+        } else if (!episodesLoading && targetEpisode != null) {
+            model.preparePlayback(voice, targetEpisode.first.id, targetEpisode.second.id)
         }
     }
 
@@ -268,7 +278,8 @@ internal fun DetailsScreen(
     val backgroundColor = MaterialTheme.colorScheme.background
 
     val preferredQuality = settings.lastQuality.takeIf { settings.saveQuality }
-    val canPlay = translators.isNotEmpty() && !state.playbackLoading
+    val playbackBusy = state.playbackLoading || pendingAutoPlay
+    val canPlay = translators.isNotEmpty() && !playbackBusy && (!series || episodesLoading || previewEpisode != null)
     val resumePoint = if (series) {
         details.seasons.firstOrNull { it.id == state.resumeSeasonId }?.let { season ->
             season.episodes.firstOrNull { it.id == state.resumeEpisodeId }?.let { episode -> season to episode }
@@ -276,22 +287,50 @@ internal fun DetailsScreen(
     } else null
     val filmProgress = if (!series) state.mediaProgress[0L to 0L] else null
 
+    fun selectTranslator(voice: Translator) {
+        pendingAutoPlay = false
+        if (voice.id == translator?.id) {
+            if (wantsEpisodes(series, state.episodesTranslatorId, voice.id)) {
+                model.loadEpisodes(voice)
+            }
+            return
+        }
+        translator = voice
+    }
+
     fun playDirectly(voice: Translator, seasonId: Long?, episodeId: Long?) {
         model.startPlayback(voice, preferredQuality, settings.qualityMode, seasonId, episodeId)
+    }
+
+    LaunchedEffect(pendingAutoPlay, episodesLoading, state.error, selectedSeason?.id, previewEpisode?.id) {
+        if (!pendingAutoPlay) return@LaunchedEffect
+        if (state.error != null) {
+            pendingAutoPlay = false
+            return@LaunchedEffect
+        }
+        if (episodesLoading) return@LaunchedEffect
+        pendingAutoPlay = false
+        val voice = translator ?: return@LaunchedEffect
+        val seasonId = selectedSeason?.id ?: return@LaunchedEffect
+        val episodeId = previewEpisode?.id ?: return@LaunchedEffect
+        playDirectly(voice, seasonId, episodeId)
     }
 
     val onPrimaryPlay = {
         val voice = translator
         if (voice != null) {
             if (settings.askQuality) {
-                showPlayback = true
+                playbackTarget = PlaybackTarget.Primary
+            } else if (!series) {
+                playDirectly(voice, null, null)
+            } else if (episodesLoading) {
+                if (state.error != null) model.loadEpisodes(voice)
+                pendingAutoPlay = true
             } else {
-                val seasonId = if (series) selectedSeason?.id else null
-                val episodeId = if (series) previewEpisode?.id else null
-                if (!series || (seasonId != null && episodeId != null)) {
+                val seasonId = selectedSeason?.id
+                val episodeId = previewEpisode?.id
+                if (seasonId != null && episodeId != null) {
                     playDirectly(voice, seasonId, episodeId)
-                } else {
-                    showPlayback = true
                 }
             }
         }
@@ -377,7 +416,7 @@ internal fun DetailsScreen(
                                     isTv = isTv,
                                     wideContent = wideContent,
                                     canPlay = canPlay,
-                                    playbackLoading = state.playbackLoading,
+                                    playbackLoading = playbackBusy,
                                     resumePoint = resumePoint,
                                     filmProgress = filmProgress,
                                     listState = listState,
@@ -412,23 +451,20 @@ internal fun DetailsScreen(
                                         selectedTranslator = translator,
                                         seasons = details.seasons,
                                         selectedSeason = selectedSeason,
-                                        episodesLoading = state.episodesTranslatorId != translator?.id,
+                                        episodesLoading = episodesLoading,
                                         resumeSeasonId = state.resumeSeasonId,
                                         resumeEpisodeId = state.resumeEpisodeId,
                                         mediaProgress = state.mediaProgress,
-                                        playbackLoading = state.playbackLoading,
+                                        playbackLoading = playbackBusy,
                                         isTv = isTv,
-                                        onChooseTranslator = { voice ->
-                                            translator = voice
-                                            selectedSeasonId = null
-                                            model.loadEpisodes(voice)
-                                        },
+                                        onChooseTranslator = ::selectTranslator,
                                         onChooseSeason = { selectedSeasonId = it },
                                         onPlayEpisode = { seasonId, episodeId ->
                                             val voice = translator ?: return@InlineSeriesBrowser
+                                            pendingAutoPlay = false
+                                            selectedSeasonId = seasonId
                                             if (settings.askQuality) {
-                                                selectedSeasonId = seasonId
-                                                showPlayback = true
+                                                playbackTarget = PlaybackTarget.EpisodeSelection(seasonId, episodeId)
                                             } else {
                                                 playDirectly(voice, seasonId, episodeId)
                                             }
@@ -673,41 +709,33 @@ internal fun DetailsScreen(
             toggle = model::toggleFavorite,
         )
     }
-    if (showPlayback) {
+    if (playbackTarget != null) {
+        val canPlayTarget = translator != null && (!series || targetEpisode != null)
+        val playbackPreparing = state.playbackLoading || episodesLoading ||
+            (preparedStream == null && state.error == null && canPlayTarget && state.user != null)
         PlaybackSheet(
             isTv = isTv,
-            details = playbackDetails,
-            series = series,
-            translator = translator,
-            selectedSeasonId = selectedSeasonId,
-            preparedStream = state.preparedStream,
+            episodeLabel = targetEpisode?.let { (season, episode) -> "${season.title} • ${episode.title}" },
+            episodeProgress = targetEpisode?.let { (season, episode) -> state.mediaProgress[season.id to episode.id] },
+            preparedStream = preparedStream,
             selectedQuality = selectedQuality,
-            mediaProgress = state.mediaProgress,
-            loading = state.playbackLoading,
-            episodesLoading = series && state.episodesTranslatorId != translator?.id,
+            loading = playbackPreparing,
+            canPlay = canPlayTarget,
             error = state.error,
             dismiss = {
-                showPlayback = false
+                playbackTarget = null
                 model.cancelPlaybackPreparation()
-            },
-            chooseTranslator = {
-                model.cancelPlaybackPreparation()
-                translator = it
-                selectedSeasonId = null
-                if (series) model.loadEpisodes(it)
-            },
-            chooseSeason = {
-                model.cancelPlaybackPreparation()
-                selectedSeasonId = it
             },
             chooseQuality = { selectedQuality = it },
-            play = { season, episode ->
+            play = {
                 val voice = translator
                 val quality = selectedQuality
-                if (voice != null && quality != null) {
-                    showPlayback = false
-                    if (settings.saveQuality) scope.launch { context.save(Keys.LAST_QUALITY, quality.quality) }
-                    model.startPlayback(voice, quality.quality, settings.qualityMode, season, episode)
+                val seasonId = if (series) targetEpisode?.first?.id else null
+                val episodeId = if (series) targetEpisode?.second?.id else null
+                if (voice != null && quality != null && (!series || (seasonId != null && episodeId != null))) {
+                    playbackTarget = null
+                    if (settings.saveQuality) model.saveSetting(Keys.LAST_QUALITY, quality.quality)
+                    model.startPlayback(voice, quality.quality, settings.qualityMode, seasonId, episodeId)
                 }
             },
         )
@@ -1102,23 +1130,56 @@ private fun InlineSeriesBrowser(
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.sectionHeading(),
             )
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = if (isTv) Modifier.focusRestorer().focusGroup() else Modifier,
-            ) {
-                items(selectedSeason.episodes, key = { "${selectedSeason.id}:${it.id}" }) { episode ->
-                    val progress = mediaProgress[selectedSeason.id to episode.id]
-                    val isResume = selectedSeason.id == resumeSeasonId && episode.id == resumeEpisodeId
-                    EpisodeTile(
-                        episode = episode,
-                        isResume = isResume,
-                        progress = progress,
-                        enabled = !playbackLoading,
-                        isTv = isTv,
-                        onClick = { onPlayEpisode(selectedSeason.id, episode.id) },
-                    )
-                }
+            EpisodeRow(
+                season = selectedSeason,
+                resumeSeasonId = resumeSeasonId,
+                resumeEpisodeId = resumeEpisodeId,
+                mediaProgress = mediaProgress,
+                playbackLoading = playbackLoading,
+                isTv = isTv,
+                onPlayEpisode = onPlayEpisode,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EpisodeRow(
+    season: Season,
+    resumeSeasonId: Long?,
+    resumeEpisodeId: Long?,
+    mediaProgress: Map<Pair<Long, Long>, ProgressSnapshot>,
+    playbackLoading: Boolean,
+    isTv: Boolean,
+    onPlayEpisode: (Long, Long) -> Unit,
+) {
+    key(season.id) {
+        val episodeListState = rememberLazyListState()
+        val resumeIndex = remember(season, resumeSeasonId, resumeEpisodeId) {
+            if (season.id == resumeSeasonId && resumeEpisodeId != null) {
+                season.episodes.indexOfFirst { it.id == resumeEpisodeId }
+            } else {
+                -1
+            }
+        }
+        LaunchedEffect(season.id, resumeIndex) {
+            if (resumeIndex > 0) episodeListState.scrollToItem(resumeIndex)
+        }
+        LazyRow(
+            state = episodeListState,
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = if (isTv) Modifier.focusRestorer().focusGroup() else Modifier,
+        ) {
+            items(season.episodes, key = { "${season.id}:${it.id}" }) { episode ->
+                EpisodeTile(
+                    episode = episode,
+                    isResume = season.id == resumeSeasonId && episode.id == resumeEpisodeId,
+                    progress = mediaProgress[season.id to episode.id],
+                    enabled = !playbackLoading,
+                    isTv = isTv,
+                    onClick = { onPlayEpisode(season.id, episode.id) },
+                )
             }
         }
     }
@@ -1189,12 +1250,15 @@ private fun EpisodeTile(
             }
         }
     }
+    val playLabel = stringResource(R.string.play_episode, episode.title)
+    val clickSemantics = Modifier.semantics { onClick(label = playLabel, action = null) }
     if (isTv) {
-        TvCard(onClick = { if (enabled) onClick() }) { tileContent() }
+        TvCard(onClick = { if (enabled) onClick() }, modifier = clickSemantics) { tileContent() }
     } else {
         Card(
             onClick = onClick,
             enabled = enabled,
+            modifier = clickSemantics,
             shape = MaterialTheme.shapes.medium,
             colors = CardDefaults.cardColors(
                 containerColor = if (isResume) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
@@ -1226,6 +1290,44 @@ private fun LinkChip(
             leadingIcon = icon?.let { { Icon(it, null) } },
         )
     }
+}
+
+internal sealed interface PlaybackTarget {
+    data object Primary : PlaybackTarget
+    data class EpisodeSelection(val seasonId: Long, val episodeId: Long) : PlaybackTarget
+}
+
+internal fun resolvePlaybackEpisode(
+    target: PlaybackTarget?,
+    series: Boolean,
+    episodesLoading: Boolean,
+    seasons: List<Season>,
+    selectedSeason: Season?,
+    previewEpisode: Episode?,
+): Pair<Season, Episode>? {
+    if (target == null || !series || episodesLoading) return null
+    return when (target) {
+        PlaybackTarget.Primary -> selectedSeason?.let { season ->
+            previewEpisode?.let { episode -> season to episode }
+        }
+        is PlaybackTarget.EpisodeSelection -> seasons.firstOrNull { it.id == target.seasonId }?.let { season ->
+            season.episodes.firstOrNull { it.id == target.episodeId }?.let { episode -> season to episode }
+        }
+    }
+}
+
+internal fun matchingPreparedStream(
+    prepared: StreamBundle?,
+    translator: Translator?,
+    series: Boolean,
+    targetEpisode: Pair<Season, Episode>?,
+): StreamBundle? {
+    if (prepared == null || translator == null) return null
+    val voiceMatches = prepared.translatorId == translator.id || translator.id <= 0L
+    if (!voiceMatches) return null
+    if (!series) return prepared.takeIf { it.season == null && it.episode == null }
+    val (season, episode) = targetEpisode ?: return null
+    return prepared.takeIf { it.season == season.id && it.episode == episode.id }
 }
 
 internal fun wantsEpisodes(series: Boolean, listedFor: Long?, translatorId: Long) =

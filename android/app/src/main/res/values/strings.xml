@@ -128,7 +128,7 @@
     <string name="resume_at">Resume %1$s</string>
     <string name="comments_empty">No comments yet</string>
     <string name="favorite_folders_empty">No favorite folders available</string>
-    <string name="ask_quality_hint">Open the playback picker instead of starting right away</string>
+    <string name="ask_quality_hint">Show the quality picker before playback starts</string>
     <string name="save_quality_hint">Reuse the last manually selected resolution</string>
     <string name="buffer_window_hint">Larger buffers help on unstable connections; Auto manages memory automatically</string>
     <string name="quality_mode">Default stream quality</string>
@@ -246,7 +246,7 @@
     <string name="born">Born: %1$s</string>
     <string name="previous">Previous</string>
     <string name="next">Next</string>
-    <string name="choose_playback">Choose playback</string>
+    <string name="choose_playback">Choose quality</string>
     <string name="start_watching">Start watching</string>
     <string name="continue_watching">Continue: %1$s</string>
     <string name="resume_watching">Continue</string>

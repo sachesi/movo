@@ -1,9 +1,7 @@
 package org.movo.app
 
 import android.graphics.Bitmap
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -125,10 +123,6 @@ class ProviderDeviceTest {
         compose.runOnUiThread { model.openDetails("$provider/films/fiction/4-title-1994.html") }
         expect("Описание тайтла номер 4")
         compose.onNodeWithText(text(R.string.play)).performClick()
-        // Disabled until the stream is prepared, and a press before that is ignored.
-        val start = hasText(text(R.string.start_watching)) and hasClickAction() and isEnabled()
-        compose.waitUntil(WAIT_MS) { compose.onAllNodes(start).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(start).performClick()
         compose.waitUntil(WAIT_MS) { "/ajax/send_save/" in URL("$provider/__fake/requests").readText() }
         shot("player")
     }

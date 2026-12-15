@@ -5,7 +5,6 @@
 
 package org.movo.app.details
 
-import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,7 +25,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Comment
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ThumbUp
@@ -38,7 +36,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
@@ -49,17 +46,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -77,13 +70,11 @@ import org.movo.app.R
 import org.movo.app.core.ActorDetails
 import org.movo.app.core.CommentsPage
 import org.movo.app.core.FavoriteGroup
-import org.movo.app.core.MediaDetails
 import org.movo.app.core.MediaItem
 import org.movo.app.core.MovoViewModel
 import org.movo.app.core.ProgressSnapshot
 import org.movo.app.core.StreamBundle
 import org.movo.app.core.StreamEntry
-import org.movo.app.core.Translator
 import org.movo.app.player.formatTime
 import org.movo.app.player.label
 import org.movo.app.ui.AdaptiveModal
@@ -455,40 +446,27 @@ internal fun FavoriteFoldersSheet(
 @Composable
 internal fun PlaybackSheet(
     isTv: Boolean,
-    details: MediaDetails,
-    series: Boolean,
-    translator: Translator?,
-    selectedSeasonId: Long?,
+    episodeLabel: String?,
+    episodeProgress: ProgressSnapshot?,
     preparedStream: StreamBundle?,
     selectedQuality: StreamEntry?,
-    mediaProgress: Map<Pair<Long, Long>, ProgressSnapshot>,
     loading: Boolean,
-    episodesLoading: Boolean,
+    canPlay: Boolean,
     error: String?,
     dismiss: () -> Unit,
-    chooseTranslator: (Translator) -> Unit,
-    chooseSeason: (Long) -> Unit,
     chooseQuality: (StreamEntry) -> Unit,
-    play: (Long?, Long?) -> Unit,
+    play: () -> Unit,
 ) {
-    val season = details.seasons.firstOrNull { it.id == selectedSeasonId } ?: details.seasons.firstOrNull()
     val qualities = preparedStream?.streams?.filter { it.urls.isNotEmpty() }.orEmpty()
-    var startingEpisodeId by remember(translator?.id, season?.id) { mutableStateOf<Long?>(null) }
-    LaunchedEffect(loading) {
-        if (!loading) startingEpisodeId = null
-    }
-    AdaptiveModal(isTv, dismiss) {
+    val ready = canPlay && selectedQuality != null && !loading
+    AdaptiveModal(isTv, dismiss, fillHeight = false) {
         Column(
             modifier = Modifier
-                .fillMaxHeight(if (isTv) 1f else 0.85f)
-                .padding(top = if (isTv) 20.dp else 4.dp),
+                .fillMaxWidth()
+                .padding(top = if (isTv) 20.dp else 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(
-                stringResource(R.string.choose_playback),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.padding(horizontal = 24.dp).sectionHeading(),
-            )
+            PlaybackSheetHeader(episodeLabel, episodeProgress)
             error?.let {
                 Text(
                     it,
@@ -496,191 +474,108 @@ internal fun PlaybackSheet(
                     modifier = Modifier.padding(horizontal = 24.dp),
                 )
             }
-            ChoiceRow(
-                title = stringResource(R.string.translation),
-                values = details.translators,
-                selected = translator,
-                label = { it.label() },
-                itemKey = { it.id },
-                choose = chooseTranslator,
-                modifier = Modifier.padding(horizontal = 24.dp),
-                isTv = isTv,
+            PlaybackQualityPicker(qualities, selectedQuality, loading, isTv, chooseQuality)
+            PlaybackStartButton(isTv, ready, loading, play)
+        }
+    }
+}
+
+@Composable
+private fun PlaybackSheetHeader(episodeLabel: String?, episodeProgress: ProgressSnapshot?) {
+    Column(
+        modifier = Modifier.padding(horizontal = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            stringResource(R.string.choose_playback),
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.sectionHeading(),
+        )
+        if (episodeLabel != null) {
+            Text(
+                episodeLabel,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (qualities.isNotEmpty()) {
-                ChoiceRow(
-                    title = stringResource(R.string.quality),
-                    values = qualities,
-                    selected = selectedQuality,
-                    label = { it.label() },
-                    itemKey = { it.quality },
-                    choose = chooseQuality,
-                    modifier = Modifier.padding(horizontal = 24.dp),
-                    isTv = isTv,
+        }
+        if (episodeProgress != null && episodeProgress.positionMs > 0L) {
+            Text(
+                stringResource(R.string.resume_at, formatTime(episodeProgress.positionMs)),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaybackQualityPicker(
+    qualities: List<StreamEntry>,
+    selectedQuality: StreamEntry?,
+    loading: Boolean,
+    isTv: Boolean,
+    chooseQuality: (StreamEntry) -> Unit,
+) {
+    if (qualities.isNotEmpty()) {
+        ChoiceRow(
+            title = null,
+            values = qualities,
+            selected = selectedQuality,
+            label = { it.label() },
+            itemKey = { it.quality },
+            choose = chooseQuality,
+            modifier = Modifier.padding(horizontal = 24.dp),
+            isTv = isTv,
+        )
+        return
+    }
+    Box(modifier = Modifier.padding(horizontal = 24.dp)) {
+        if (loading) {
+            CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 3.dp)
+        } else {
+            Text(stringResource(R.string.no_streams))
+        }
+    }
+}
+
+@Composable
+private fun PlaybackStartButton(isTv: Boolean, ready: Boolean, loading: Boolean, play: () -> Unit) {
+    if (isTv) {
+        TvButton(
+            onClick = play,
+            enabled = ready,
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .tvInitialFocus(ready),
+            colors = TvButtonDefaults.colors(
+                containerColor = TvMaterialTheme.colorScheme.primary,
+                contentColor = TvMaterialTheme.colorScheme.onPrimary,
+            ),
+        ) {
+            if (loading) {
+                CircularProgressIndicator(
+                    Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = androidx.tv.material3.LocalContentColor.current,
                 )
             } else {
-                Column(Modifier.padding(horizontal = 24.dp)) {
-                    Text(stringResource(R.string.quality), style = MaterialTheme.typography.titleMedium)
-                    if (loading) {
-                        CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 3.dp)
-                    } else {
-                        Text(stringResource(R.string.no_streams))
-                    }
-                }
+                TvIcon(Icons.Default.PlayArrow, contentDescription = null)
             }
-            if (!series) {
-                val ready = translator != null && selectedQuality != null && !loading
-                if (isTv) {
-                    TvButton(
-                        onClick = { play(null, null) },
-                        enabled = ready,
-                        modifier = Modifier.padding(horizontal = 24.dp),
-                        colors = TvButtonDefaults.colors(
-                            containerColor = TvMaterialTheme.colorScheme.primary,
-                            contentColor = TvMaterialTheme.colorScheme.onPrimary,
-                        ),
-                    ) {
-                        if (loading) {
-                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = androidx.tv.material3.LocalContentColor.current)
-                        } else {
-                            TvIcon(Icons.Default.PlayArrow, contentDescription = null)
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        TvText(stringResource(R.string.start_watching))
-                    }
-                } else {
-                    Button(
-                        onClick = { play(null, null) },
-                        enabled = ready,
-                        modifier = Modifier.padding(horizontal = 24.dp),
-                    ) {
-                        if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Icon(Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.start_watching))
-                    }
-                }
-            } else if (episodesLoading) {
-                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            } else if (season != null) {
-                ChoiceRow(
-                    title = stringResource(R.string.season),
-                    values = details.seasons,
-                    selected = season,
-                    label = { it.title },
-                    itemKey = { it.id },
-                    choose = { chooseSeason(it.id) },
-                    modifier = Modifier.padding(horizontal = 24.dp),
-                    isTv = isTv,
-                )
-                HorizontalDivider()
-                Text(
-                    stringResource(R.string.episode),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 24.dp),
-                )
-                key(season.id) {
-                    CompositionLocalProvider(LocalOverscrollFactory provides null) {
-                        LazyColumn(
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(bottom = 24.dp),
-                        ) {
-                            items(season.episodes, key = { "${season.id}:${it.id}" }) { episode ->
-                                val progress = mediaProgress[season.id to episode.id]
-                                val contentAlpha = if (episode.watched) .65f else 1f
-                                val playable = selectedQuality != null && !loading
-                                val start = {
-                                    startingEpisodeId = episode.id
-                                    play(season.id, episode.id)
-                                }
-                                val subtitleText = when {
-                                    progress != null && progress.positionMs > 0L -> stringResource(R.string.resume_at, formatTime(progress.positionMs))
-                                    episode.watched -> stringResource(R.string.watched)
-                                    else -> null
-                                }
-                                if (isTv) {
-                                    TvListItem(
-                                        selected = false,
-                                        onClick = start,
-                                        enabled = playable,
-                                        headlineContent = { TvText(episode.title, modifier = Modifier.alpha(contentAlpha)) },
-                                        supportingContent = if (subtitleText != null || (progress != null && progress.fraction > 0f)) {
-                                            {
-                                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                    if (subtitleText != null) TvText(subtitleText)
-                                                    if (progress != null && progress.fraction > 0f) {
-                                                        LinearProgressIndicator(
-                                                            progress = { progress.fraction },
-                                                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        } else null,
-                                        trailingContent = {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                if (episode.watched) TvIcon(Icons.Default.CheckCircle, stringResource(R.string.watched))
-                                                if (loading && startingEpisodeId == episode.id) {
-                                                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                                                } else {
-                                                    TvIcon(Icons.Default.PlayArrow, contentDescription = null)
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                                        scale = ListItemScale.None,
-                                    )
-                                } else {
-                                    ListItem(
-                                        headlineContent = { Text(episode.title, modifier = Modifier.alpha(contentAlpha)) },
-                                        supportingContent = if (subtitleText != null || (progress != null && progress.fraction > 0f)) {
-                                            {
-                                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                    if (subtitleText != null) Text(subtitleText, style = MaterialTheme.typography.bodySmall)
-                                                    if (progress != null && progress.fraction > 0f) {
-                                                        LinearProgressIndicator(
-                                                            progress = { progress.fraction },
-                                                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        } else null,
-                                        modifier = Modifier.clickable(
-                                            enabled = playable,
-                                            onClickLabel = stringResource(R.string.play_episode, episode.title),
-                                            onClick = start,
-                                        ),
-                                        trailingContent = {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                if (episode.watched) {
-                                                    Icon(
-                                                        Icons.Default.CheckCircle,
-                                                        contentDescription = stringResource(R.string.watched),
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
-                                                }
-                                                if (loading && startingEpisodeId == episode.id) {
-                                                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                                                } else {
-                                                    Icon(
-                                                        Icons.Default.PlayArrow,
-                                                        contentDescription = null,
-                                                        tint = LocalContentColor.current.copy(alpha = if (playable) 1f else .38f),
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            Spacer(Modifier.width(8.dp))
+            TvText(stringResource(R.string.start_watching))
         }
+        return
+    }
+    Button(
+        onClick = play,
+        enabled = ready,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp),
+    ) {
+        if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        else Icon(Icons.Default.PlayArrow, contentDescription = null)
+        Spacer(Modifier.width(6.dp))
+        Text(stringResource(R.string.start_watching))
     }
 }
