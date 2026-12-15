@@ -275,6 +275,7 @@ internal fun Modifier.tvFocusMemory(key: String): Modifier {
 internal fun AdaptiveModal(
     isTv: Boolean,
     dismiss: () -> Unit,
+    fillHeight: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     if (isTv) {
@@ -286,7 +287,7 @@ internal fun AdaptiveModal(
                 modifier = Modifier
                     .fillMaxWidth(0.84f)
                     .widthIn(max = 780.dp)
-                    .fillMaxHeight(0.88f)
+                    .then(if (fillHeight) Modifier.fillMaxHeight(0.88f) else Modifier)
                     // Without a group to enter, the first press of the D-pad after the sheet
                     // opens lands nowhere.
                     .focusRestorer()
@@ -306,7 +307,7 @@ internal fun AdaptiveModal(
 /** A titled row of exclusive choices: tv-material chips on a television, Material 3 elsewhere. */
 @Composable
 fun <T> ChoiceRow(
-    title: String,
+    title: String?,
     values: List<T>,
     selected: T?,
     label: @Composable (T) -> String,
@@ -316,7 +317,7 @@ fun <T> ChoiceRow(
     isTv: Boolean = false,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
+        if (!title.isNullOrEmpty()) Text(title, style = MaterialTheme.typography.titleMedium)
         LazyRow(
             Modifier.selectableGroup().then(if (isTv) Modifier.focusRestorer().focusGroup() else Modifier),
             contentPadding = PaddingValues(vertical = 2.dp),
