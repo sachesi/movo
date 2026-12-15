@@ -28,6 +28,19 @@
   <url type="homepage">https://github.com/sachesi/movo</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.7.1" date="2026-12-15">
+      <description>
+        <p>
+          Android playback selection no longer repeats translation, season, and
+          episode pickers after choosing an episode on the title page.
+        </p>
+        <ul>
+          <li>Started playback directly from the Android title page Play button and episode tiles by default, using the configured or remembered quality.</li>
+          <li>Reduced the optional Ask for quality sheet to a compact quality picker for the chosen episode or movie, with reliable quality persistence when playback starts.</li>
+          <li>Prevented duplicate episode requests when switching voice-overs on Android and reset the episode row scroll position when changing seasons.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.0" date="2026-12-13">
       <description>
         <p>
