@@ -1,6 +1,10 @@
 use crate::ui::localized_category_tag;
 use crate::views::PagedItems;
-use meridian_toolkit::{paint, prelude::*, style::DIM};
+use meridian_toolkit::{
+    paint,
+    prelude::*,
+    style::{DIM, control_radius},
+};
 use movo_core::client::models::MediaItem;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -179,7 +183,8 @@ fn poster_box_text<M: 'static>(
                 .color(Paint::Color([1.0, 1.0, 1.0, 0.96]))
                 .margin(Insets::xy(7.0, 2.0))
         ]
-        .radius(7.0)
+        .min_size(0.0, 20.0)
+        .radius(control_radius(20.0))
         .background(Paint::Color([0.05, 0.07, 0.08, 0.78]))
         .align(Align::End, Align::Start)
         .margin(Insets::all(8.0))

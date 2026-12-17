@@ -1,7 +1,7 @@
 use crate::i18n::tr;
 use crate::message::{Area, Message};
 use crate::ui::{area_icon, area_title};
-use meridian_toolkit::{paint, prelude::*};
+use meridian_toolkit::{paint, prelude::*, style::control_radius};
 
 pub const PRIMARY_TABS: [Area; 5] = [
     Area::Home,
@@ -70,7 +70,7 @@ fn notifications_toolbar_item(active: bool, unread: usize) -> View<Message> {
             .margin(Insets::xy(4.0, 0.0))
     ]
     .min_size(14.0, 14.0)
-    .radius(7.0)
+    .radius(control_radius(14.0))
     .background(paint::ACCENT)
     .align(Align::End, Align::Start);
 
