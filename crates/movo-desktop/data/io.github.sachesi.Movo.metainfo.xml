@@ -28,6 +28,17 @@
   <url type="homepage">https://github.com/sachesi/movo</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.7.2" date="2026-12-17">
+      <description>
+        <p>
+          Desktop unread count badges and poster rating pills follow the active
+          corner style across rounding tiers.
+        </p>
+        <ul>
+          <li>Rounded the desktop notifications unread count badge and poster rating pill as continuous squircles instead of semicircular caps.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.1" date="2026-12-15">
       <description>
         <p>
