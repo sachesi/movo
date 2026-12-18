@@ -19,7 +19,7 @@ movo-core = { path = "../movo-core" }
 # UI & desktop integration
 meridian-desktop = "0.2.1"
 meridian-i18n = "0.2.1"
-meridian-picture = "0.2.1"
+meridian-picture = "0.3.0"
 meridian-toolkit = { version = "0.2.1", features = ["streaming", "symphonia"] }
 
 # Async runtime & networking
