@@ -317,7 +317,7 @@ fn gesture_hud_pill(hud: GestureHud) -> View<Message> {
             .fixed_width(112.0)
             .align(Align::Center, Align::Center),
         label(percent)
-            .font(Font::SMALL.bold())
+            .font(Font::SMALL.bold().tabular())
             .color(WHITE_TEXT)
             .fixed_width(36.0)
             .align(Align::End, Align::Center),
@@ -432,39 +432,31 @@ fn modal_top_bar(title: String, has_prev: bool, has_next: bool, fullscreen: bool
                 "media-skip-backward-symbolic",
                 tr!("player-previous-episode"),
             )
-            .flat()
-            .on_glass()
             .on_press(Message::PlayerPreviousEpisode),
         );
     }
     if has_next {
         action_buttons.push(
             icon_button("media-skip-forward-symbolic", tr!("player-next-episode"))
-                .flat()
-                .on_glass()
                 .on_press(Message::PlayerNextEpisode),
         );
     }
     action_buttons.push(
         icon_button("window-minimize-symbolic", tr!("player-minimize"))
-            .flat()
-            .on_glass()
             .on_press(Message::PlayerSetMode(PlayerMode::Mini)),
     );
     action_buttons.push(
         icon_button("external-link-symbolic", tr!("player-detach"))
-            .flat()
-            .on_glass()
             .on_press(Message::PlayerSetMode(PlayerMode::Detached)),
     );
-    action_buttons.push(fullscreen_button(fullscreen).flat().on_glass());
+    action_buttons.push(fullscreen_button(fullscreen));
 
     let actions_capsule = capsule(action_buttons).input_region();
-    let close_pill = capsule([icon_button("window-close-symbolic", tr!("close"))
-        .flat()
-        .on_glass()
-        .on_press(Message::PlayerClose)])
-    .input_region();
+    let close_pill =
+        capsule(
+            [icon_button("window-close-symbolic", tr!("close")).on_press(Message::PlayerClose)],
+        )
+        .input_region();
 
     let trailing = row![actions_capsule, close_pill]
         .spacing(8.0)

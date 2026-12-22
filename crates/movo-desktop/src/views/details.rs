@@ -336,7 +336,7 @@ fn action_bar(state: &DetailsState, loaded: &DetailsLoaded) -> View<Message> {
 
     let in_favorites = !details.favorite_category_ids.is_empty();
     let fav_btn = button(tr!("details-favorite"))
-        .when(in_favorites, |btn| btn.foreground(paint::ACCENT_TEXT))
+        .active(in_favorites)
         .on_press(Message::DetailsOpenFavorites(state.id));
 
     let rate_label = if details.has_posted_rating {

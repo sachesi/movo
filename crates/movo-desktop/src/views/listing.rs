@@ -4,7 +4,7 @@ use crate::posters::PosterStore;
 use crate::ui::cards::poster_grid;
 use crate::ui::states::{error_view, loading_view};
 use crate::views::PagedItems;
-use meridian_toolkit::prelude::*;
+use meridian_toolkit::{TOOLBAR, prelude::*};
 
 #[derive(Debug)]
 pub struct ListingState {
@@ -30,24 +30,41 @@ pub fn page(state: &ListingState, posters: &PosterStore, narrow: bool) -> Page<M
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
 
-    let content: View<Message> = if state.paged.loading && state.paged.items.is_empty() {
-        loading_view(tr!("loading"))
-    } else if let Some(error) = &state.paged.error {
-        error_view(tr!("list-failed"), error, Message::RefreshActive)
-    } else if state.paged.items.is_empty() && state.paged.loaded_once {
-        empty_state("folder-videos-symbolic", tr!("list-empty")).into()
-    } else {
-        poster_grid(
-            &state.paged,
-            posters.ready_paths(),
-            narrow,
-            0.0,
-            Message::OpenMedia,
-            move |bounds| Message::ListingScroll { page_id, bounds },
-        )
-    };
+    if state.paged.loading && state.paged.items.is_empty() {
+        return Page::new(loading_view(tr!("loading")))
+            .title(&state.title)
+            .action(refresh)
+            .key(("listing", state.id));
+    }
+    if let Some(error) = &state.paged.error {
+        return Page::new(error_view(
+            tr!("list-failed"),
+            error,
+            Message::RefreshActive,
+        ))
+        .title(&state.title)
+        .action(refresh)
+        .key(("listing", state.id));
+    }
+    if state.paged.items.is_empty() && state.paged.loaded_once {
+        return Page::new(empty_state("folder-videos-symbolic", tr!("list-empty")))
+            .title(&state.title)
+            .action(refresh)
+            .key(("listing", state.id));
+    }
 
-    Page::new(content)
+    let grid = poster_grid(
+        &state.paged,
+        posters.ready_paths(),
+        narrow,
+        TOOLBAR,
+        0.0,
+        Message::OpenMedia,
+        move |bounds| Message::ListingScroll { page_id, bounds },
+    );
+
+    Page::new(grid)
+        .under_toolbar()
         .title(&state.title)
         .action(refresh)
         .key(("listing", state.id))

@@ -104,6 +104,7 @@ fn poster_card_sized<M: Clone + 'static>(
         metrics.poster_width,
         metrics.poster_height,
         entry.rating.as_deref(),
+        true,
     );
     let title = label(entry.item.title.clone())
         .font(Font::BODY.bold())
@@ -149,7 +150,7 @@ pub fn poster_box<M: 'static>(
     let rating_text = rating
         .filter(|score| *score > 0.0)
         .map(|score| format!("{score:.1}"));
-    poster_box_text(poster_path, width, height, rating_text.as_deref())
+    poster_box_text(poster_path, width, height, rating_text.as_deref(), false)
 }
 
 fn poster_box_text<M: 'static>(
@@ -157,15 +158,22 @@ fn poster_box_text<M: 'static>(
     width: f32,
     height: f32,
     rating: Option<&str>,
+    inside_card: bool,
 ) -> View<M> {
     // Rounding the image directly avoids a clipped group layer per poster,
     // which otherwise allocates an offscreen GPU tile texture for every card.
     let art: View<M> = match poster_path {
-        Some(path) => picture(path)
-            .radius(10.0)
-            .min_size(width, height)
-            .max_width(width)
-            .max_height(height),
+        Some(path) => {
+            let pic = picture(path)
+                .min_size(width, height)
+                .max_width(width)
+                .max_height(height);
+            if inside_card {
+                pic.radius_within(14.0, 6.0)
+            } else {
+                pic.radius(10.0)
+            }
+        }
         None => overlay![
             icon("video-x-generic-symbolic", (width * 0.25).clamp(18.0, 32.0))
                 .color(Paint::Foreground(0.38))
@@ -190,14 +198,17 @@ fn poster_box_text<M: 'static>(
         .margin(Insets::all(8.0))
     });
 
-    overlay![art, ..rating_pill]
+    let frame = overlay![art, ..rating_pill]
         .min_size(width, height)
         .max_width(width)
         .max_height(height)
-        .radius(10.0)
         .background(paint::CARD)
-        .border(1.0, paint::CARD_RIM)
-        .into()
+        .border(1.0, paint::CARD_RIM);
+    if inside_card {
+        frame.radius_within(14.0, 6.0).into()
+    } else {
+        frame.radius(10.0).into()
+    }
 }
 
 pub fn poster_rail<M: Clone + 'static>(
@@ -235,7 +246,8 @@ pub fn poster_grid<M: Clone + 'static>(
     paged: &PagedItems,
     poster_paths: &Arc<HashMap<String, PathBuf>>,
     narrow: bool,
-    bottom_clearance: f32,
+    top_inset: f32,
+    bottom_inset: f32,
     on_open: impl Fn(Arc<MediaItem>) -> M + 'static,
     on_scroll: impl Fn(ScrollBounds) -> M + 'static,
 ) -> View<M> {
@@ -265,7 +277,7 @@ pub fn poster_grid<M: Clone + 'static>(
     .margin(Insets {
         top: 12.0,
         right: metrics.margin_x,
-        bottom: 12.0 + bottom_clearance,
+        bottom: 12.0,
         left: metrics.margin_x,
     });
 
@@ -275,7 +287,10 @@ pub fn poster_grid<M: Clone + 'static>(
             .margin(Insets::y(16.0))
     });
 
-    let scroller = scroll(Axis::Down, col![grid, ..footer]);
+    let mut scroller = scroll(Axis::Down, col![grid, ..footer]);
+    if top_inset > 0.0 || bottom_inset > 0.0 {
+        scroller = scroller.scroll_insets(top_inset, bottom_inset);
+    }
     let scroller = if paged.can_load_more() {
         scroller.on_scrolled_bounds(on_scroll)
     } else {

@@ -6,7 +6,7 @@ use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view};
 use crate::ui::{PAGE_MARGIN, home_section_path, home_section_title};
 use crate::views::LoadState;
-use meridian_toolkit::prelude::*;
+use meridian_toolkit::{TOOLBAR, prelude::*};
 use movo_core::client::models::{HomeSection, MediaItem, ServerHistoryEntry};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -204,7 +204,6 @@ pub fn page(
     match &state.sections {
         LoadState::Idle | LoadState::Loading => Page::new(loading_view(tr!("home-loading")))
             .title(title)
-            .pinned(empty())
             .action(refresh),
         LoadState::Error(message) => Page::new(error_view(
             tr!("home-failed"),
@@ -212,13 +211,11 @@ pub fn page(
             Message::RefreshActive,
         ))
         .title(title)
-        .pinned(empty())
         .action(refresh),
         LoadState::Ready(_) => {
             if state.rails.is_empty() {
                 Page::new(empty_state("user-home-symbolic", tr!("home-empty")))
                     .title(title)
-                    .pinned(empty())
                     .action(refresh)
             } else {
                 let rails = Arc::clone(&state.rails);
@@ -228,10 +225,10 @@ pub fn page(
                 } else {
                     (CARD_HEIGHT + RAIL_HEADER_CHROME, RAIL_SPACING_WIDE)
                 };
-                let bottom_pad = if bottom_bar {
-                    16.0 + NARROW_BAR_CLEARANCE
+                let bottom_inset = if bottom_bar {
+                    NARROW_BAR_CLEARANCE
                 } else {
-                    16.0
+                    0.0
                 };
                 let list = lazy_grid(1, rails.len(), (1.0, rail_height), move |index| {
                     rail_section(&rails[index], &poster_paths, narrow)
@@ -240,16 +237,17 @@ pub fn page(
                 .grid_spacing(0.0, spacing)
                 .margin(Insets {
                     top: 12.0,
-                    bottom: bottom_pad,
+                    bottom: 16.0,
                     ..Insets::default()
                 });
                 let scrolled = scroll(Axis::Down, list)
+                    .scroll_insets(TOOLBAR, bottom_inset)
                     .on_scrolled_bounds(Message::HomePageScroll)
                     .expand()
                     .key("home-scroll");
                 Page::new(scrolled)
+                    .under_toolbar()
                     .title(title)
-                    .pinned(empty())
                     .action(refresh)
             }
         }

@@ -5,7 +5,7 @@ use crate::ui::cards::poster_grid;
 use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view};
 use crate::views::PagedItems;
-use meridian_toolkit::prelude::*;
+use meridian_toolkit::{TOOLBAR, prelude::*};
 use movo_core::client::models::{Collection, MediaItem};
 
 #[derive(Debug, Default)]
@@ -45,28 +45,38 @@ pub fn page(
         0.0
     };
 
-    let content: View<Message> = if state.paged.loading && state.paged.items.is_empty() {
-        loading_view(tr!("collections-loading"))
-    } else if let Some(error) = &state.paged.error {
-        error_view(tr!("collections-failed"), error, Message::RefreshActive)
-    } else if state.paged.items.is_empty() && state.paged.loaded_once {
-        empty_state("view-grid-symbolic", tr!("collections-empty")).into()
-    } else {
-        poster_grid(
-            &state.paged,
-            posters.ready_paths(),
-            narrow,
-            clearance,
-            |item| Message::OpenPath {
-                title: item.title.clone(),
-                path: item.url.clone(),
-            },
-            Message::CollectionsScroll,
-        )
-    };
-
-    Page::new(content)
+    if state.paged.loading && state.paged.items.is_empty() {
+        return Page::new(loading_view(tr!("collections-loading")))
+            .title(title)
+            .action(refresh);
+    }
+    if let Some(error) = &state.paged.error {
+        return Page::new(error_view(
+            tr!("collections-failed"),
+            error,
+            Message::RefreshActive,
+        ))
         .title(title)
-        .pinned(empty())
-        .action(refresh)
+        .action(refresh);
+    }
+    if state.paged.items.is_empty() && state.paged.loaded_once {
+        return Page::new(empty_state("view-grid-symbolic", tr!("collections-empty")))
+            .title(title)
+            .action(refresh);
+    }
+
+    let grid = poster_grid(
+        &state.paged,
+        posters.ready_paths(),
+        narrow,
+        TOOLBAR,
+        clearance,
+        |item| Message::OpenPath {
+            title: item.title.clone(),
+            path: item.url.clone(),
+        },
+        Message::CollectionsScroll,
+    );
+
+    Page::new(grid).under_toolbar().title(title).action(refresh)
 }

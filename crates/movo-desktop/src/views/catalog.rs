@@ -2,7 +2,6 @@ use crate::i18n::tr;
 use crate::message::{CountryPickerTarget, Message};
 use crate::posters::PosterStore;
 use crate::ui::cards::poster_grid;
-use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view};
 use crate::ui::{PAGE_MARGIN, catalog_category_label, catalog_sort_label, country_label_for_code};
 use crate::views::PagedItems;
@@ -38,21 +37,11 @@ impl Default for CatalogState {
     }
 }
 
-pub fn page(
-    state: &CatalogState,
-    posters: &PosterStore,
-    narrow: bool,
-    bottom_bar: bool,
-) -> Page<Message> {
+pub fn page(state: &CatalogState, posters: &PosterStore, narrow: bool) -> Page<Message> {
     let title = tr!("nav-catalog");
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
-    let bar = filter_bar(state);
-    let clearance = if bottom_bar {
-        NARROW_BAR_CLEARANCE
-    } else {
-        0.0
-    };
+    let bar = filter_bar(state, narrow);
 
     let content: View<Message> = if state.paged.loading && state.paged.items.is_empty() {
         loading_view(tr!("catalog-loading"))
@@ -65,7 +54,8 @@ pub fn page(
             &state.paged,
             posters.ready_paths(),
             narrow,
-            clearance,
+            0.0,
+            0.0,
             Message::OpenMedia,
             Message::CatalogScroll,
         )
@@ -74,7 +64,7 @@ pub fn page(
     Page::new(content).title(title).pinned(bar).action(refresh)
 }
 
-fn filter_bar(state: &CatalogState) -> View<Message> {
+fn filter_bar(state: &CatalogState, narrow: bool) -> View<Message> {
     let category_names: Vec<String> = CATEGORIES.into_iter().map(catalog_category_label).collect();
     let category_idx = CATEGORIES
         .iter()
@@ -109,7 +99,7 @@ fn filter_bar(state: &CatalogState) -> View<Message> {
         None => tr!("catalog-all-countries"),
     };
     let country_btn = button(country_text)
-        .when(state.country.is_some(), Button::suggested)
+        .active(state.country.is_some())
         .on_press(Message::OpenCountryPicker(CountryPickerTarget::Catalog));
     let clear_country = state.country.as_ref().map(|_| {
         icon_button("edit-clear-symbolic", tr!("search-clear"))
@@ -117,8 +107,9 @@ fn filter_bar(state: &CatalogState) -> View<Message> {
             .on_press(Message::CatalogCountry(None))
     });
 
+    let margin_x = if narrow { 16.0 } else { PAGE_MARGIN };
     wrap_box![category_drop, sort_drop, country_btn, ..clear_country]
         .spacing(8.0)
-        .margin(Insets::xy(PAGE_MARGIN, 8.0))
+        .margin(Insets::xy(margin_x, 8.0))
         .into()
 }

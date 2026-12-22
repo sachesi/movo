@@ -2,7 +2,6 @@ use crate::i18n::tr;
 use crate::message::{CountryPickerTarget, Message};
 use crate::posters::PosterStore;
 use crate::ui::cards::poster_grid;
-use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view};
 use crate::ui::{CONTENT_MAX_WIDTH, PAGE_MARGIN};
 use crate::views::PagedItems;
@@ -18,22 +17,12 @@ pub struct SearchState {
     pub paged: PagedItems,
 }
 
-pub fn page(
-    state: &SearchState,
-    posters: &PosterStore,
-    narrow: bool,
-    bottom_bar: bool,
-) -> Page<Message> {
+pub fn page(state: &SearchState, posters: &PosterStore, narrow: bool) -> Page<Message> {
     let title = tr!("nav-search");
     let pinned = search_header(state, narrow);
-    let clearance = if bottom_bar {
-        NARROW_BAR_CLEARANCE
-    } else {
-        0.0
-    };
 
     let content: View<Message> = if state.submitted_query.is_empty() {
-        idle_body(state, clearance)
+        idle_body(state)
     } else if state.paged.loading && state.paged.items.is_empty() {
         loading_view(tr!("search-loading"))
     } else if let Some(error) = &state.paged.error {
@@ -47,7 +36,8 @@ pub fn page(
             &state.paged,
             posters.ready_paths(),
             narrow,
-            clearance,
+            0.0,
+            0.0,
             Message::OpenMedia,
             Message::SearchScroll,
         )
@@ -100,7 +90,7 @@ fn search_header(state: &SearchState, narrow: bool) -> View<Message> {
         .into()
 }
 
-fn idle_body(state: &SearchState, clearance: f32) -> View<Message> {
+fn idle_body(state: &SearchState) -> View<Message> {
     let prompt = empty_state("system-search-symbolic", tr!("search-prompt"))
         .description(tr!("search-prompt-hint"));
     if state.recent.is_empty() {
@@ -119,12 +109,7 @@ fn idle_body(state: &SearchState, clearance: f32) -> View<Message> {
         )
         .content(wrap_box(chips).spacing(8.0));
 
-    scroll(
-        Axis::Down,
-        col![sections([recent]), prompt]
-            .spacing(16.0)
-            .margin(Insets::default().bottom(clearance)),
-    )
-    .expand()
-    .into()
+    scroll(Axis::Down, col![sections([recent]), prompt].spacing(16.0))
+        .expand()
+        .into()
 }
