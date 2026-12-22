@@ -1,6 +1,6 @@
 [package]
 name = "movo-core"
-version = "0.7.2"
+version = "0.7.3"
 edition = "2021"
 rust-version = "1.93"
 authors = ["sachesi <xsachesi@pm.me>"]

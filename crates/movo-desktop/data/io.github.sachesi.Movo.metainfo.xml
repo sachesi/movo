@@ -28,6 +28,24 @@
   <url type="homepage">https://github.com/sachesi/movo</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.7.3" date="2026-12-22">
+      <description>
+        <p>
+          The Linux desktop client moves to meridian-toolkit 0.7.0 with dynamic
+          toolbar-to-bottom tab placement and a redesigned sculpted satin app
+          icon, while the Android TV player corrects D-pad timeline seeking,
+          menu auto-hide, subtitle placement, and focus behavior.
+        </p>
+        <ul>
+          <li>Updated the Linux desktop client to meridian-toolkit 0.7.0, keeping primary tabs in the top toolbar while they fit and moving them to the floating bottom bar only when toolbar space runs out.</li>
+          <li>Redesigned the Linux desktop application icon as a sculpted blue satin clapperboard with continuous superellipse corners and an optically centered play symbol.</li>
+          <li>Flowed scrollable desktop pages without pinned filter bars under floating chrome with docked frosted headers on scroll, concentric poster card corners, and active toggle styling.</li>
+          <li>Fixed Android TV timeline focus transitions jumping playback back to stale seek positions, stabilized seek settling across keyframe snaps, and added hardware remote media key handling.</li>
+          <li>Fixed Android TV player menus preventing controls from auto-hiding after dismissal, restored focus across speed pill switches, routed timeline down navigation to Play/Pause, lifted subtitles above controls and overscan, and kept player toasts and menus clear of the control bar.</li>
+          <li>Escaped single-line Android TV text fields on D-pad navigation, localized player seek and up-next units, and raised focus contrast on History cards and player error and up-next dialogs.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.2" date="2026-12-17">
       <description>
         <p>

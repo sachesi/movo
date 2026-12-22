@@ -2348,7 +2348,7 @@ dependencies = [
 
 [[package]]
 name = "movo"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "log",
  "meridian-desktop",
@@ -2368,7 +2368,7 @@ dependencies = [
 
 [[package]]
 name = "movo-android"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "jni",
  "movo-core",
@@ -2379,7 +2379,7 @@ dependencies = [
 
 [[package]]
 name = "movo-core"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "base64 0.23.1",
  "directories",

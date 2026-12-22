@@ -3,7 +3,7 @@
 
 Name:           movo
 # The release workflow and Copr set Version to the tag they build.
-Version:        0.7.2
+Version:        0.7.3
 Release:        1%{?dist}
 Summary:        Wayland client for HDRezka
 
