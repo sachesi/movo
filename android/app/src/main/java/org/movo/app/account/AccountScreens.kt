@@ -76,6 +76,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -99,10 +100,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -148,6 +151,7 @@ import org.movo.app.ui.placeholderTile
 import org.movo.app.ui.sectionHeading
 import org.movo.app.ui.tvFocusMemory
 import org.movo.app.ui.tvInitialFocus
+import org.movo.app.ui.tvTextFieldDpadEscape
 import androidx.tv.material3.ButtonDefaults as TvButtonDefaults
 import androidx.tv.material3.Icon as TvIcon
 import androidx.tv.material3.MaterialTheme as TvMaterialTheme
@@ -165,6 +169,7 @@ internal fun LoginScreen(
     var name by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     // App branding scrolls with the form so landscape screens and soft keyboards never crush the card.
     Box(
         Modifier
@@ -208,6 +213,7 @@ internal fun LoginScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .semantics { contentType = ContentType.Username }
+                            .tvTextFieldDpadEscape(isTv, focusManager)
                             .tvInitialFocus(isTv),
                         label = { Text(stringResource(R.string.login_hint)) },
                         singleLine = true,
@@ -219,7 +225,10 @@ internal fun LoginScreen(
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it; clearError() },
-                        modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentType = ContentType.Password }
+                            .tvTextFieldDpadEscape(isTv, focusManager),
                         label = { Text(stringResource(R.string.password_hint)) },
                         singleLine = true,
                         visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -881,7 +890,14 @@ internal fun TvHistoryCard(
     progress: ProgressSnapshot? = null,
 ) {
     var confirmRemoval by remember { mutableStateOf(false) }
+    var cardFocused by remember { mutableStateOf(false) }
     val contentAlpha = if (entry.watched) .65f else 1f
+    val progressTint = if (cardFocused) MaterialTheme.colorScheme.inversePrimary else MaterialTheme.colorScheme.primary
+    val progressTrack = if (cardFocused) {
+        MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.22f)
+    } else {
+        ProgressIndicatorDefaults.linearTrackColor
+    }
 
     Row(
         Modifier.fillMaxWidth().focusRestorer().focusGroup(),
@@ -904,12 +920,14 @@ internal fun TvHistoryCard(
                     if (!entry.watched && progress != null && progress.positionMs > 0L) {
                         TvText(
                             stringResource(R.string.resume_at, formatTime(progress.positionMs)),
-                            color = MaterialTheme.colorScheme.primary,
+                            color = progressTint,
                         )
                         if (progress.fraction > 0f) {
                             LinearProgressIndicator(
                                 progress = { progress.fraction },
                                 modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                                color = progressTint,
+                                trackColor = progressTrack,
                             )
                         }
                     }
@@ -929,6 +947,7 @@ internal fun TvHistoryCard(
             },
             modifier = Modifier
                 .weight(1f)
+                .onFocusChanged { cardFocused = it.isFocused }
                 .tvFocusMemory(entry.id)
                 .testTag("tv-history-primary"),
             scale = ListItemScale.None,

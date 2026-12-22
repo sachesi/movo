@@ -187,6 +187,8 @@
     <string name="unlock_controls">Unlock controls</string>
     <string name="seek_backward">Rewind %1$d s</string>
     <string name="seek_forward">Forward %1$d s</string>
+    <string name="unit_seconds">s</string>
+    <string name="unit_minutes">m</string>
     <string name="brightness">Brightness</string>
     <string name="volume">Volume</string>
     <string name="up_next">Up next</string>

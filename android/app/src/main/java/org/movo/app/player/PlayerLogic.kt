@@ -182,15 +182,19 @@ internal fun timelineSeekSeconds(heldMs: Long): Int {
     }
 }
 
-internal fun formatSeekDelta(seconds: Int): String {
+internal fun formatSeekDelta(
+    seconds: Int,
+    minuteUnit: String = "m",
+    secondUnit: String = "s",
+): String {
     val sign = if (seconds > 0) "+" else "-"
     val magnitude = abs(seconds)
     val minutes = magnitude / 60
     val remSeconds = magnitude % 60
     return when {
-        minutes == 0 -> "$sign${magnitude}s"
-        remSeconds == 0 -> "$sign${minutes}m"
-        else -> "$sign${minutes}m ${remSeconds}s"
+        minutes == 0 -> "$sign$magnitude$secondUnit"
+        remSeconds == 0 -> "$sign$minutes$minuteUnit"
+        else -> "$sign$minutes$minuteUnit $remSeconds$secondUnit"
     }
 }
 

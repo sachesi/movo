@@ -69,6 +69,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -98,6 +99,7 @@ import org.movo.app.ui.searchEmptyIcon
 import org.movo.app.ui.searchEmptyTitle
 import org.movo.app.ui.sectionHeading
 import org.movo.app.ui.tvFocusMemory
+import org.movo.app.ui.tvTextFieldDpadEscape
 import androidx.tv.material3.Icon as TvIcon
 import androidx.tv.material3.Text as TvText
 
@@ -327,6 +329,7 @@ internal fun TvSearchContent(
     open: (String) -> Unit,
     loadMore: () -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
     Column(
         Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -345,6 +348,7 @@ internal fun TvSearchContent(
                 onValueChange = updateQuery,
                 modifier = Modifier
                     .weight(1f)
+                    .tvTextFieldDpadEscape(isTv = true, focusManager = focusManager, escapeHorizontal = query.isEmpty())
                     .tvFocusMemory("search:field")
                     .testTag("tv-search-field"),
                 label = { Text(stringResource(R.string.search_hint)) },

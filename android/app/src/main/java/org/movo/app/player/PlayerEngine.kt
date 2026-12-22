@@ -241,8 +241,22 @@ internal fun applyAudioTrackSelection(player: ExoPlayer, option: AudioTrackOptio
 }
 
 /** High-contrast subtitle styling readable over bright scenes on phones, tablets and TVs. */
-internal fun applySubtitleStyle(view: SubtitleView?, size: SubtitleSize, isTv: Boolean) {
+internal fun applySubtitleStyle(
+    view: SubtitleView?,
+    size: SubtitleSize,
+    isTv: Boolean,
+    controlsVisible: Boolean = false,
+) {
     if (view == null) return
+    val density = view.resources.displayMetrics.density
+    val sidePx = if (isTv) (48f * density).toInt() else (16f * density).toInt()
+    val bottomDp = when {
+        isTv && controlsVisible -> 152f
+        isTv -> 36f
+        controlsVisible -> 124f
+        else -> 16f
+    }
+    view.setPadding(sidePx, 0, sidePx, (bottomDp * density).toInt())
     view.setApplyEmbeddedStyles(false)
     view.setApplyEmbeddedFontSizes(false)
     view.setStyle(
@@ -256,5 +270,5 @@ internal fun applySubtitleStyle(view: SubtitleView?, size: SubtitleSize, isTv: B
         ),
     )
     view.setFractionalTextSize(size.fraction)
-    view.setBottomPaddingFraction(if (isTv) 0.11f else 0.08f)
+    view.setBottomPaddingFraction(0.02f)
 }

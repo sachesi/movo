@@ -419,12 +419,18 @@ private fun MovoApp(
                         }
                         SnackbarHost(
                             snackbars,
-                            // Outside every Scaffold, so nothing else keeps it clear of the gesture bar.
-                            Modifier
-                                .align(Alignment.BottomCenter)
-                                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-                                // And clear of the overscan band, which the insets say nothing about.
-                                .padding(bottom = if (isTv) TV_OVERSCAN_VERTICAL else 0.dp),
+                            // Outside every Scaffold; keep clear of Player ControlBar at bottom and TV overscan.
+                            if (screen == Screen.Player) {
+                                Modifier
+                                    .align(Alignment.TopCenter)
+                                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                                    .padding(top = (if (isTv) TV_OVERSCAN_VERTICAL else 8.dp) + 68.dp)
+                            } else {
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                                    .padding(bottom = if (isTv) TV_OVERSCAN_VERTICAL else 0.dp)
+                            },
                         )
                         if (screen != Screen.Player && screen != Screen.Trailer) {
                             UpdateDialog(
