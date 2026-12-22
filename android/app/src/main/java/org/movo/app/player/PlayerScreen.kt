@@ -150,16 +150,15 @@ fun PlayerScreen(
     val haptics = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val playerFocusRequester = remember { FocusRequester() }
+    val upNextFocusRequester = remember { FocusRequester() }
     val contentKey = Triple(bundle.id, bundle.season, bundle.episode)
     val streamIdentity = remember(bundle.id, bundle.translatorId, bundle.season, bundle.episode) {
         listOf(bundle.id, bundle.translatorId, bundle.season, bundle.episode)
     }
-    val episodeTitle = seasons
-        .firstOrNull { it.id == bundle.season }
-        ?.episodes
-        ?.firstOrNull { it.id == bundle.episode }
-        ?.title
-    val displayTitle = episodeTitle?.takeUnless { it == title }?.let { "$title • $it" } ?: title
+    val currentSeasonObj = seasons.firstOrNull { it.id == bundle.season }
+    val episodeTitle = currentSeasonObj?.episodes?.firstOrNull { it.id == bundle.episode }?.title
+    val (headerTitle, headerSubtitle) = playerHeaderTitles(title, currentSeasonObj?.title, episodeTitle, isTv)
+    val mediaDisplayTitle = episodeTitle?.takeUnless { it == title }?.let { "$title • $it" } ?: title
 
     val ui = remember { PlayerUiState(initialSpeed = settings.playbackSpeed) }
     val content = remember(streamIdentity) {
@@ -216,6 +215,10 @@ fun PlayerScreen(
                     if (state == Player.STATE_READY) {
                         active.everReady = true
                         active.playbackError = null
+                        if (!active.timelineScrubbing && active.pendingSeekTargetMs != null) {
+                            active.pendingSeekTargetMs = null
+                            active.positionMs = currentPosition.coerceAtLeast(0L)
+                        }
                     }
                     if (state == Player.STATE_ENDED) {
                         active.completed = true
@@ -247,6 +250,18 @@ fun PlayerScreen(
                     latestContent.playWhenReady = ready
                     if (shouldShowControlsForPause(false, ready, latestIsTv, latestPauseShowsControls)) {
                         ui.controlsVisible = true
+                    }
+                }
+
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int,
+                ) {
+                    val active = latestContent
+                    if (reason == Player.DISCONTINUITY_REASON_SEEK && !active.timelineScrubbing) {
+                        active.pendingSeekTargetMs = null
+                        active.positionMs = newPosition.positionMs.coerceAtLeast(0L)
                     }
                 }
 
@@ -333,12 +348,12 @@ fun PlayerScreen(
         val sameContent = ui.preparedContentKey == contentKey
         val position = playbackStartPosition(
             sameContent = sameContent,
-            currentPosition = player.currentPosition,
+            currentPosition = content.pendingSeekTargetMs ?: player.currentPosition,
             resumePosition = resumePositionMs,
             everReady = content.everReady,
         )
         ui.preparedContentKey = contentKey
-        player.setMediaItem(buildPlayerMediaItem(uri, displayTitle, bundle))
+        player.setMediaItem(buildPlayerMediaItem(uri, mediaDisplayTitle, bundle))
         applySubtitleSelection(player, content.subtitle)
         player.prepare()
         if (position > 0L) player.seekTo(position)
@@ -357,11 +372,16 @@ fun PlayerScreen(
             val playing = player.isPlaying
             val reportedPosition = player.currentPosition.coerceAtLeast(0L)
             val pending = active.pendingSeekTargetMs
-            if (pending == null || seekTargetSettled(pending, reportedPosition)) {
+            if (pending == null) {
                 active.positionMs = reportedPosition
-                if (pending != null) active.pendingSeekTargetMs = null
             } else {
-                active.positionMs = pending
+                val elapsed = (SystemClock.uptimeMillis() - active.pendingSeekCommittedAtMs).coerceAtLeast(0L)
+                if (shouldClearPendingSeek(pending, reportedPosition, active.timelineScrubbing, ui.isBuffering, elapsed)) {
+                    active.pendingSeekTargetMs = null
+                    active.positionMs = reportedPosition
+                } else {
+                    active.positionMs = pending
+                }
             }
             val dur = player.duration
             if (dur > 0) active.durationMs = dur
@@ -379,8 +399,8 @@ fun PlayerScreen(
             }
         }
     }
-    LaunchedEffect(ui.controlsVisible, ui.isPlaying, isTv, ui.menuOpen) {
-        if (!shouldAutoHideControls(ui.controlsVisible, ui.isPlaying, ui.menuOpen)) return@LaunchedEffect
+    LaunchedEffect(ui.controlsVisible, ui.isPlaying, isTv, ui.menuOpen, content.timelineScrubbing) {
+        if (!shouldAutoHideControls(ui.controlsVisible, ui.isPlaying, ui.menuOpen, content.timelineScrubbing)) return@LaunchedEffect
         val timeout = if (isTv) TV_CONTROLS_TIMEOUT_MS else PHONE_CONTROLS_TIMEOUT_MS
         lastInteractionMs.longValue = SystemClock.uptimeMillis()
         var idle = SystemClock.uptimeMillis() - lastInteractionMs.longValue
@@ -465,7 +485,9 @@ fun PlayerScreen(
         )
 
     LaunchedEffect(ui.controlsVisible, showUpNext, isTv) {
-        if (isTv && !ui.controlsVisible && !showUpNext) runCatching { playerFocusRequester.requestFocus() }
+        if (!isTv || ui.controlsVisible) return@LaunchedEffect
+        val target = if (showUpNext) upNextFocusRequester else playerFocusRequester
+        runCatching { target.requestFocus() }
     }
 
     BackHandler {
@@ -492,30 +514,49 @@ fun PlayerScreen(
     fun seekTo(targetMs: Long) {
         val duration = currentDurationMs()
         val target = seekTarget(targetMs, duration, 0)
+        if (shouldResetCompletedAfterSeek(target, duration)) content.completed = false
         content.pendingSeekTargetMs = target
+        content.pendingSeekCommittedAtMs = SystemClock.uptimeMillis()
         player.seekTo(target)
         content.positionMs = target
     }
 
     fun commitPendingSeek() {
         content.pendingSeekTargetMs?.let { target ->
+            val duration = currentDurationMs()
+            if (shouldResetCompletedAfterSeek(target, duration)) content.completed = false
+            content.pendingSeekCommittedAtMs = SystemClock.uptimeMillis()
             player.seekTo(target)
             content.positionMs = target
         }
     }
 
+    LaunchedEffect(ui.controlsVisible) {
+        if (ui.controlsVisible && content.hiddenSeekPendingCommit) {
+            content.hiddenSeekPendingCommit = false
+            content.hiddenSeekDirection = null
+            content.timelineScrubbing = false
+            commitPendingSeek()
+        }
+    }
+
     fun seekBy(seconds: Int, commit: Boolean = true) {
         val duration = currentDurationMs()
+        val startMs = (content.pendingSeekTargetMs ?: player.currentPosition).coerceAtLeast(0L)
         val target = nextSeekTarget(
             logicalTargetMs = content.pendingSeekTargetMs,
             reportedPositionMs = player.currentPosition,
             durationMs = duration,
             seconds = seconds,
         )
+        if (shouldResetCompletedAfterSeek(target, duration)) content.completed = false
         content.pendingSeekTargetMs = target
         content.positionMs = target
-        if (commit) player.seekTo(target)
-        if (seconds != 0) {
+        if (commit) {
+            content.pendingSeekCommittedAtMs = SystemClock.uptimeMillis()
+            player.seekTo(target)
+        }
+        if (seconds != 0 && target != startMs) {
             val previous = ui.seekFeedback?.first
             val total = if (previous != null && (previous > 0) == (seconds > 0)) previous + seconds else seconds
             ui.seekFeedback = total to System.nanoTime()
@@ -533,14 +574,14 @@ fun PlayerScreen(
     val nextTitle = stringResource(R.string.next_episode)
 
     if (pip != null) {
-        LaunchedEffect(pip, autoEnter, content.videoFrame, videoBounds.value, displayTitle, ui.isPlaying, hasPreviousEpisode, hasNextEpisode) {
+        LaunchedEffect(pip, autoEnter, content.videoFrame, videoBounds.value, mediaDisplayTitle, ui.isPlaying, hasPreviousEpisode, hasNextEpisode) {
             val controls = buildList {
                 if (hasPreviousEpisode) add(PipControl(PIP_PREVIOUS, R.drawable.pip_previous, previousTitle))
                 add(PipControl(PIP_PLAY_PAUSE, if (ui.isPlaying) R.drawable.pip_pause else R.drawable.pip_play, playPauseTitle))
                 if (hasNextEpisode) add(PipControl(PIP_NEXT, R.drawable.pip_next, nextTitle))
             }
             val frame = content.videoFrame
-            pip.update(autoEnter, pipAspectRatio(frame.width, frame.height), videoBounds.value, displayTitle, controls)
+            pip.update(autoEnter, pipAspectRatio(frame.width, frame.height), videoBounds.value, mediaDisplayTitle, controls)
         }
         DisposableEffect(pip, lifecycleOwner) {
             val host = activity as? ComponentActivity
@@ -648,7 +689,19 @@ fun PlayerScreen(
                         .focusRequester(playerFocusRequester)
                         .onPreviewKeyEvent { event ->
                             if (event.type == KeyEventType.KeyDown) lastInteractionMs.longValue = SystemClock.uptimeMillis()
-                            false
+                            handleMediaKey(
+                                event = event,
+                                seekSeconds = settings.seekSeconds,
+                                hasPrevious = hasPreviousEpisode,
+                                hasNext = hasNextEpisode,
+                                onTogglePlay = ::togglePlayback,
+                                onPlay = { if (content.completed) togglePlayback() else player.play() },
+                                onPause = { player.pause() },
+                                onSeekBy = { seekBy(it) },
+                                onPrevious = ::previousEpisode,
+                                onNext = ::nextEpisode,
+                                onToggleControls = { ui.controlsVisible = !ui.controlsVisible },
+                            )
                         }
                         .onKeyEvent { event ->
                             val direction = when (event.key) {
@@ -659,10 +712,24 @@ fun PlayerScreen(
                             if (direction != 0) {
                                 if (event.type == KeyEventType.KeyUp && content.hiddenSeekDirection == event.key) {
                                     content.hiddenSeekDirection = null
+                                    if (content.hiddenSeekPendingCommit) {
+                                        content.hiddenSeekPendingCommit = false
+                                        content.timelineScrubbing = false
+                                        commitPendingSeek()
+                                    }
                                     true
                                 } else if (event.type == KeyEventType.KeyDown && !ui.controlsVisible) {
+                                    val isRepeat = event.nativeKeyEvent.repeatCount > 0 && content.hiddenSeekDirection == event.key
                                     content.hiddenSeekDirection = event.key
-                                    seekBy(direction * settings.seekSeconds)
+                                    if (isRepeat) {
+                                        content.hiddenSeekPendingCommit = true
+                                        content.timelineScrubbing = true
+                                        seekBy(direction * settings.seekSeconds, commit = false)
+                                    } else {
+                                        content.hiddenSeekPendingCommit = false
+                                        content.timelineScrubbing = false
+                                        seekBy(direction * settings.seekSeconds, commit = true)
+                                    }
                                     true
                                 } else {
                                     false
@@ -750,8 +817,8 @@ fun PlayerScreen(
             exit = fadeOut(),
         ) {
             PlayerTopBar(
-                displayTitle = displayTitle,
-                subtitleLine = if (isTv && episodeTitle != null && episodeTitle != title) title else null,
+                displayTitle = headerTitle,
+                subtitleLine = headerSubtitle,
                 isTv = isTv,
                 controlsLocked = ui.controlsLocked,
                 onToggleLock = {
@@ -773,6 +840,7 @@ fun PlayerScreen(
                     content.urlIndex = 0
                     content.brokenFiles = emptySet()
                     content.playbackError = null
+                    player.playWhenReady = true
                     content.retryTrigger++
                 },
                 onExit = ::exitPlayer,
@@ -784,7 +852,8 @@ fun PlayerScreen(
                 color = MaterialTheme.colorScheme.onErrorContainer,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(horizontal = 16.dp, vertical = 84.dp)
+                    .then(overlayInsets)
+                    .padding(horizontal = 16.dp, vertical = 72.dp)
                     .background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(12.dp))
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 style = MaterialTheme.typography.bodyMedium,
@@ -830,6 +899,7 @@ fun PlayerScreen(
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .then(overlayInsets)
                     .padding(top = 64.dp)
                     .background(Color.Black.copy(alpha = 0.68f), RoundedCornerShape(20.dp))
                     .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -853,6 +923,7 @@ fun PlayerScreen(
                 autoNext = settings.autoNext,
                 isTv = isTv,
                 takeInitialFocus = !overlay,
+                playNowFocusRequester = upNextFocusRequester,
                 onPlayNow = ::nextEpisode,
                 onDismiss = { content.upNextDismissed = true },
             )
@@ -886,17 +957,19 @@ fun PlayerScreen(
                     .padding(top = 32.dp, bottom = 8.dp),
             ) {
                 SeekRow(
-                    content.positionMs,
-                    content.durationMs,
-                    content.bufferedMs,
-                    bundle.storyboard,
-                    settings.showBuffer,
-                    settings.showEndTime,
-                    ui.playbackSpeed,
-                    isTv,
-                    { seconds, commit -> seekBy(seconds, commit) },
-                    ::seekTo,
-                    ::commitPendingSeek,
+                    positionMs = content.positionMs,
+                    durationMs = content.durationMs,
+                    bufferedMs = content.bufferedMs,
+                    storyboard = bundle.storyboard,
+                    showBuffer = settings.showBuffer,
+                    showEndTime = settings.showEndTime,
+                    playbackSpeed = ui.playbackSpeed,
+                    isTv = isTv,
+                    seekBy = { seconds, commit -> seekBy(seconds, commit) },
+                    seekTo = ::seekTo,
+                    commitPendingSeek = ::commitPendingSeek,
+                    onTogglePlay = ::togglePlayback,
+                    onScrubbingChange = { content.timelineScrubbing = it },
                 )
                 ControlBar(
                     bundle = bundle,
@@ -911,6 +984,8 @@ fun PlayerScreen(
                     onSelectStream = {
                         content.stream = it
                         content.urlIndex = 0
+                        content.brokenFiles = emptySet()
+                        content.playbackError = null
                         actions.qualityChanged(it.quality, true)
                     },
                     onSelectSubtitle = { content.subtitle = it; ui.subtitleLanguage = it?.language ?: SUBTITLES_OFF },
@@ -929,6 +1004,7 @@ fun PlayerScreen(
                         }
                     },
                     isTv = isTv,
+                    takeInitialFocus = isTv && content.playbackError == null,
                     previousEpisode = ::previousEpisode,
                     nextEpisode = ::nextEpisode,
                     hasPreviousEpisode = hasPreviousEpisode,
@@ -949,4 +1025,41 @@ fun PlayerScreen(
             }
         }
     }
+}
+
+internal fun handleMediaKey(
+    event: androidx.compose.ui.input.key.KeyEvent,
+    seekSeconds: Int,
+    hasPrevious: Boolean,
+    hasNext: Boolean,
+    onTogglePlay: () -> Unit,
+    onPlay: () -> Unit,
+    onPause: () -> Unit,
+    onSeekBy: (Int) -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onToggleControls: () -> Unit,
+): Boolean {
+    val handled = when (event.key) {
+        Key.MediaPlayPause, Key.Spacebar, Key.MediaPlay, Key.MediaPause,
+        Key.MediaFastForward, Key.MediaRewind, Key.Menu, Key.Info -> true
+        Key.MediaNext -> hasNext
+        Key.MediaPrevious -> hasPrevious
+        else -> false
+    }
+    if (!handled) return false
+    if (event.type == KeyEventType.KeyUp) return true
+    if (event.type != KeyEventType.KeyDown) return false
+    when (event.key) {
+        Key.MediaPlayPause, Key.Spacebar -> onTogglePlay()
+        Key.MediaPlay -> onPlay()
+        Key.MediaPause -> onPause()
+        Key.MediaFastForward -> onSeekBy(seekSeconds)
+        Key.MediaRewind -> onSeekBy(-seekSeconds)
+        Key.MediaNext -> onNext()
+        Key.MediaPrevious -> onPrevious()
+        Key.Menu, Key.Info -> onToggleControls()
+        else -> return false
+    }
+    return true
 }

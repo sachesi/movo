@@ -19,6 +19,8 @@ private const val TV_TARGET_BUFFER_BYTES = 32 * 1024 * 1024
 private const val PHONE_TARGET_BUFFER_BYTES = 64 * 1024 * 1024
 internal const val UP_NEXT_WINDOW_MS = 30_000L
 private const val UP_NEXT_MIN_DURATION_MS = 60_000L
+internal const val SEEK_SETTLE_TIMEOUT_MS = 1_500L
+internal const val SEEK_SETTLE_MAX_MS = 5_000L
 
 internal fun selectStream(
     bundle: StreamBundle,
@@ -115,8 +117,12 @@ internal fun storyboardSpriteSizes(cues: List<StoryboardCue>) = cues
 
 internal fun episodeMenuAnchorIndex(currentIndex: Int) = (currentIndex - 2).coerceAtLeast(0)
 
-internal fun shouldAutoHideControls(visible: Boolean, playing: Boolean, menuOpen: Boolean) =
-    visible && playing && !menuOpen
+internal fun shouldAutoHideControls(
+    visible: Boolean,
+    playing: Boolean,
+    menuOpen: Boolean,
+    scrubbing: Boolean = false,
+) = visible && playing && !menuOpen && !scrubbing
 
 internal fun seekTarget(currentMs: Long, durationMs: Long, seconds: Int): Long {
     val target = currentMs + seconds * 1_000L
@@ -128,6 +134,36 @@ internal fun nextSeekTarget(logicalTargetMs: Long?, reportedPositionMs: Long, du
 
 internal fun seekTargetSettled(targetMs: Long, reportedPositionMs: Long) =
     abs(targetMs - reportedPositionMs) <= 1_000L
+
+internal fun shouldClearPendingSeek(
+    pendingMs: Long,
+    reportedPositionMs: Long,
+    scrubbing: Boolean,
+    isBuffering: Boolean,
+    elapsedSinceCommitMs: Long,
+): Boolean {
+    if (scrubbing) return false
+    if (seekTargetSettled(pendingMs, reportedPositionMs)) return true
+    if (!isBuffering && elapsedSinceCommitMs >= SEEK_SETTLE_TIMEOUT_MS) return true
+    return elapsedSinceCommitMs >= SEEK_SETTLE_MAX_MS
+}
+
+internal fun shouldResetCompletedAfterSeek(targetMs: Long, durationMs: Long): Boolean =
+    durationMs <= 0L || targetMs < (durationMs - 1_000L).coerceAtLeast(0L)
+
+internal fun playerHeaderTitles(
+    title: String,
+    seasonTitle: String?,
+    episodeTitle: String?,
+    isTv: Boolean,
+): Pair<String, String?> {
+    val cleanEpisode = episodeTitle?.takeUnless { it.isBlank() || it == title }
+        ?: return title to null
+    if (!isTv) return "$title • $cleanEpisode" to null
+    val season = seasonTitle?.takeIf { it.isNotBlank() && !cleanEpisode.contains(it, ignoreCase = true) }
+    val subtitle = listOfNotNull(season, cleanEpisode).joinToString(" • ")
+    return title to subtitle
+}
 
 internal fun shouldShowControlsForPause(
     playing: Boolean,
@@ -149,7 +185,13 @@ internal fun timelineSeekSeconds(heldMs: Long): Int {
 internal fun formatSeekDelta(seconds: Int): String {
     val sign = if (seconds > 0) "+" else "-"
     val magnitude = abs(seconds)
-    return if (magnitude % 60 == 0) "$sign${magnitude / 60}m" else "$sign${magnitude}s"
+    val minutes = magnitude / 60
+    val remSeconds = magnitude % 60
+    return when {
+        minutes == 0 -> "$sign${magnitude}s"
+        remSeconds == 0 -> "$sign${minutes}m"
+        else -> "$sign${minutes}m ${remSeconds}s"
+    }
 }
 
 internal fun remainingPlaybackTimeMs(durationMs: Long, positionMs: Long, speed: Float): Long =
