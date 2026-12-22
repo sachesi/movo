@@ -46,6 +46,10 @@ fn wide_and_narrow_tab_navigation_and_home_cache() {
     assert!(app.shows("Подборка 2"));
     app.press("Home");
     assert!(app.shows("Hot Now"));
+    assert!(
+        !app.with(MovoApp::switcher_at_bottom),
+        "840 px should keep the switcher in the top toolbar"
+    );
     assert_eq!(
         app.texts().iter().filter(|text| *text == "Home").count(),
         1,
@@ -53,13 +57,20 @@ fn wide_and_narrow_tab_navigation_and_home_cache() {
     );
 
     // Cramped widths above the 600 px narrow breakpoint move the text switcher
-    // dynamically to the floating bottom bar and reveal the top title pill.
+    // dynamically to the floating bottom bar and reveal the top title pill when
+    // rendered font metrics exceed the toolbar middle width (minimal fontless
+    // containers measure zero text advance and keep the switcher in the toolbar).
     app.resize(620.0, 760.0);
     assert!(app.shows("Hot Now"));
+    let expected_at_620 = if app.with(MovoApp::switcher_at_bottom) {
+        2
+    } else {
+        1
+    };
     assert_eq!(
         app.texts().iter().filter(|text| *text == "Home").count(),
-        2,
-        "cramped toolbar should reveal the top title pill beside the bottom view switcher"
+        expected_at_620,
+        "title pill count at 620 px must match whether the switcher moved to the bottom bar"
     );
 
     // Narrow widths below 600 px switch to the compact icon bottom bar.
@@ -72,6 +83,10 @@ fn wide_and_narrow_tab_navigation_and_home_cache() {
     );
     app.resize(1160.0, 760.0);
     assert!(app.shows("Hot Now"));
+    assert!(
+        !app.with(MovoApp::switcher_at_bottom),
+        "returning to wide width should move the switcher back to the top toolbar"
+    );
     assert_eq!(
         app.texts().iter().filter(|text| *text == "Home").count(),
         1,

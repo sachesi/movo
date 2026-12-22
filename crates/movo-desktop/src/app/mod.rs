@@ -134,6 +134,10 @@ impl MovoApp {
         app
     }
 
+    pub fn switcher_at_bottom(&self) -> bool {
+        self.switcher_at_bottom
+    }
+
     pub(super) fn alloc_page_id(&mut self) -> u64 {
         let id = self.next_page_id;
         self.next_page_id = self.next_page_id.wrapping_add(1).max(1);
