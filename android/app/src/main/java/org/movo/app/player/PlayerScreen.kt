@@ -150,6 +150,7 @@ fun PlayerScreen(
     val haptics = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val playerFocusRequester = remember { FocusRequester() }
+    val playPauseFocusRequester = remember { FocusRequester() }
     val upNextFocusRequester = remember { FocusRequester() }
     val contentKey = Triple(bundle.id, bundle.season, bundle.episode)
     val streamIdentity = remember(bundle.id, bundle.translatorId, bundle.season, bundle.episode) {
@@ -285,7 +286,10 @@ fun PlayerScreen(
                             active.urlIndex = 0
                             latestActions.qualityChanged(fallback.quality, false)
                         } else {
-                            active.playbackError = error.message ?: playbackFailedText
+                            val rawMessage = error.message?.takeUnless {
+                                it.isBlank() || it.equals("Source error", ignoreCase = true)
+                            }
+                            active.playbackError = rawMessage ?: playbackFailedText
                             ui.controlsVisible = true
                         }
                     }
@@ -752,7 +756,7 @@ fun PlayerScreen(
                                 }
                             }
                         }
-                        .focusable()
+                        .focusable(enabled = !ui.controlsVisible)
                 } else {
                     Modifier
                 },
@@ -773,9 +777,10 @@ fun PlayerScreen(
                     VideoFit.Cover -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     VideoFit.Fill -> AspectRatioFrameLayout.RESIZE_MODE_FILL
                 }
-                val subtitleKey = settings.subtitleSize to isTv
+                val controlsShownForSubs = overlay && !ui.controlsLocked
+                val subtitleKey = Triple(settings.subtitleSize, isTv, controlsShownForSubs)
                 if (it.tag != subtitleKey) {
-                    applySubtitleStyle(it.subtitleView, settings.subtitleSize, isTv)
+                    applySubtitleStyle(it.subtitleView, settings.subtitleSize, isTv, controlsShownForSubs)
                     it.tag = subtitleKey
                 }
             },
@@ -874,7 +879,11 @@ fun PlayerScreen(
 
         ui.seekFeedback?.let { (seconds, _) ->
             Text(
-                text = formatSeekDelta(seconds),
+                text = formatSeekDelta(
+                    seconds = seconds,
+                    minuteUnit = stringResource(R.string.unit_minutes),
+                    secondUnit = stringResource(R.string.unit_seconds),
+                ),
                 color = Color.White,
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier
@@ -970,6 +979,7 @@ fun PlayerScreen(
                     commitPendingSeek = ::commitPendingSeek,
                     onTogglePlay = ::togglePlayback,
                     onScrubbingChange = { content.timelineScrubbing = it },
+                    downFocusRequester = playPauseFocusRequester,
                 )
                 ControlBar(
                     bundle = bundle,
@@ -1018,9 +1028,12 @@ fun PlayerScreen(
                         actions.playEpisode(season, episode, finished())
                     },
                     openRating = { actions.openRating(player.currentPosition, currentDurationMs()) },
-                    onMenuOpenChange = { ui.menuOpen = it },
+                    onMenuOpenChange = { open ->
+                        ui.openMenuCount = (ui.openMenuCount + if (open) 1 else -1).coerceAtLeast(0)
+                    },
                     onHideControls = { ui.controlsVisible = false },
                     enterPictureInPicture = pip?.let { { it.enter() } },
+                    playPauseFocusRequester = playPauseFocusRequester,
                 )
             }
         }

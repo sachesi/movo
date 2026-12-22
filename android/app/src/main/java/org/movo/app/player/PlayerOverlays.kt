@@ -1,3 +1,5 @@
+@file:OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
+
 package org.movo.app.player
 
 import androidx.compose.animation.AnimatedVisibility
@@ -92,6 +94,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -130,9 +133,14 @@ import org.movo.app.core.SubtitleTrack
 import org.movo.app.settings.VideoFit
 import org.movo.app.ui.LocalReducedMotion
 import org.movo.app.ui.MovoTooltip
+import org.movo.app.ui.TvButton
 import org.movo.app.ui.motionSpec
 import org.movo.app.ui.tvFocusScale
 import org.movo.app.ui.tvInitialFocus
+import androidx.tv.material3.ButtonDefaults as TvButtonDefaults
+import androidx.tv.material3.Icon as TvIcon
+import androidx.tv.material3.MaterialTheme as TvMaterialTheme
+import androidx.tv.material3.Text as TvText
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
@@ -304,16 +312,40 @@ internal fun PlaybackErrorCard(
         ) {
             Text(message, style = MaterialTheme.typography.bodyLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(
-                    onClick = onRetry,
-                    modifier = Modifier.tvInitialFocus(isTv),
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.retry))
-                }
-                TextButton(onClick = onExit) {
-                    Text(stringResource(R.string.back))
+                if (isTv) {
+                    TvButton(
+                        onClick = onRetry,
+                        modifier = Modifier.tvInitialFocus(true),
+                        colors = TvButtonDefaults.colors(
+                            containerColor = TvMaterialTheme.colorScheme.primary,
+                            contentColor = TvMaterialTheme.colorScheme.onPrimary,
+                        ),
+                    ) {
+                        TvIcon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        TvText(stringResource(R.string.retry))
+                    }
+                    TvButton(
+                        onClick = onExit,
+                        colors = TvButtonDefaults.colors(
+                            containerColor = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.16f),
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        ),
+                    ) {
+                        TvText(stringResource(R.string.back))
+                    }
+                } else {
+                    Button(onClick = onRetry) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.retry))
+                    }
+                    TextButton(
+                        onClick = onExit,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                    ) {
+                        Text(stringResource(R.string.back))
+                    }
                 }
             }
         }
@@ -372,8 +404,9 @@ internal fun UpNextCard(
             Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val secUnit = stringResource(R.string.unit_seconds)
             val header = if (autoNext && remainingSeconds > 0) {
-                "${stringResource(R.string.up_next)} · ${remainingSeconds}s"
+                "${stringResource(R.string.up_next)} · $remainingSeconds$secUnit"
             } else {
                 stringResource(R.string.up_next)
             }
@@ -390,21 +423,45 @@ internal fun UpNextCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = onPlayNow,
-                    modifier = Modifier
-                        .focusRequester(playNowFocusRequester)
-                        .tvInitialFocus(isTv && takeInitialFocus),
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.play_now))
-                }
-                TextButton(
-                    onClick = onDismiss,
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color.White.copy(alpha = 0.85f)),
-                ) {
-                    Text(stringResource(R.string.cancel))
+                if (isTv) {
+                    TvButton(
+                        onClick = onPlayNow,
+                        modifier = Modifier
+                            .focusRequester(playNowFocusRequester)
+                            .tvInitialFocus(takeInitialFocus),
+                        colors = TvButtonDefaults.colors(
+                            containerColor = TvMaterialTheme.colorScheme.primary,
+                            contentColor = TvMaterialTheme.colorScheme.onPrimary,
+                        ),
+                    ) {
+                        TvIcon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        TvText(stringResource(R.string.play_now))
+                    }
+                    TvButton(
+                        onClick = onDismiss,
+                        colors = TvButtonDefaults.colors(
+                            containerColor = Color.White.copy(alpha = 0.14f),
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        TvText(stringResource(R.string.cancel))
+                    }
+                } else {
+                    Button(
+                        onClick = onPlayNow,
+                        modifier = Modifier.focusRequester(playNowFocusRequester),
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.play_now))
+                    }
+                    TextButton(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.textButtonColors(contentColor = Color.White.copy(alpha = 0.85f)),
+                    ) {
+                        Text(stringResource(R.string.cancel))
+                    }
                 }
             }
         }
@@ -427,6 +484,7 @@ internal fun SeekRow(
     commitPendingSeek: () -> Unit,
     onTogglePlay: () -> Unit = {},
     onScrubbingChange: (Boolean) -> Unit = {},
+    downFocusRequester: FocusRequester? = null,
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -567,6 +625,13 @@ internal fun SeekRow(
                 },
                 modifier = Modifier
                     .weight(1f)
+                    .then(
+                        if (downFocusRequester != null) {
+                            Modifier.focusProperties { down = downFocusRequester }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .onFocusChanged { state ->
                         val nowFocused = state.hasFocus
                         focused = nowFocused
@@ -593,7 +658,7 @@ internal fun SeekRow(
                 style = tabularLabel,
                 modifier = Modifier.widthIn(min = 44.dp),
             )
-            if (showBuffer) {
+            if (showBuffer && durationMs > 0L) {
                 Text(
                     "+${formatTime((bufferedMs - activeMs).coerceAtLeast(0L))}",
                     color = Color.White.copy(alpha = 0.6f),
@@ -640,7 +705,7 @@ internal fun PlayerIconButton(
         IconButton(
             onClick = onClick,
             modifier = modifier
-                .size(if (isTv) 56.dp else 48.dp)
+                .size(if (isTv) 52.dp else 48.dp)
                 .onFocusChanged { focused = it.isFocused }
                 .graphicsLayer {
                     scaleX = scale
@@ -651,7 +716,7 @@ internal fun PlayerIconButton(
                 contentColor = if (focused && isTv) MaterialTheme.colorScheme.onPrimary else Color.White,
             ),
         ) {
-            Icon(icon, contentDescription, Modifier.size(if (isTv) 32.dp else 24.dp))
+            Icon(icon, contentDescription, Modifier.size(if (isTv) 30.dp else 24.dp))
         }
     }
     if (isTv) button() else MovoTooltip(contentDescription, content = button)
@@ -688,6 +753,7 @@ internal fun ControlBar(
     onMenuOpenChange: (Boolean) -> Unit,
     onHideControls: () -> Unit,
     enterPictureInPicture: (() -> Unit)?,
+    playPauseFocusRequester: FocusRequester? = null,
 ) {
     // Horizontally scrollable on narrow portrait/split-screen/tabletop windows so right-hand
     // quality, subtitle and speed controls never clip off-screen.
@@ -726,7 +792,9 @@ internal fun ControlBar(
                     },
                 ),
                 isTv = isTv,
-                modifier = Modifier.tvInitialFocus(takeInitialFocus),
+                modifier = Modifier
+                    .then(if (playPauseFocusRequester != null) Modifier.focusRequester(playPauseFocusRequester) else Modifier)
+                    .tvInitialFocus(takeInitialFocus),
             )
             if (hasPreviousEpisode) {
                 PlayerIconButton(previousEpisode, Icons.Default.SkipPrevious, stringResource(R.string.previous_episode), isTv)
@@ -741,7 +809,7 @@ internal fun ControlBar(
         }
         Spacer(Modifier.width(12.dp))
         Row(
-            horizontalArrangement = Arrangement.spacedBy(if (isTv) 6.dp else 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (enterPictureInPicture != null) {
@@ -768,12 +836,13 @@ internal fun ControlBar(
                     isTv = isTv,
                     onMenuOpenChange = onMenuOpenChange,
                     openKey = audioTracks,
-                ) { open ->
+                ) { open, triggerModifier ->
                     PlayerIconButton(
                         onClick = open,
                         icon = Icons.Default.Audiotrack,
                         contentDescription = stringResource(R.string.audio_track),
                         isTv = isTv,
+                        modifier = triggerModifier,
                     )
                 }
             }
@@ -787,12 +856,13 @@ internal fun ControlBar(
                     isTv = isTv,
                     onMenuOpenChange = onMenuOpenChange,
                     openKey = bundle.streams,
-                ) { open ->
+                ) { open, triggerModifier ->
                     if (qualityTag != null) {
                         PlayerTextPillButton(
                             text = qualityTag,
                             contentDescription = "${stringResource(R.string.quality)}: $qualityTag",
                             isTv = isTv,
+                            modifier = triggerModifier,
                             onClick = open,
                         )
                     } else {
@@ -801,6 +871,7 @@ internal fun ControlBar(
                             icon = Icons.Default.HighQuality,
                             contentDescription = stringResource(R.string.quality),
                             isTv = isTv,
+                            modifier = triggerModifier,
                         )
                     }
                 }
@@ -814,12 +885,13 @@ internal fun ControlBar(
                     isTv = isTv,
                     onMenuOpenChange = onMenuOpenChange,
                     reset = stringResource(R.string.subtitles_off) to { onSelectSubtitle(null) },
-                ) { open ->
+                ) { open, triggerModifier ->
                     PlayerIconButton(
                         onClick = open,
                         icon = Icons.Default.Subtitles,
                         contentDescription = stringResource(R.string.subtitles),
                         isTv = isTv,
+                        modifier = triggerModifier,
                         selected = subtitle != null,
                     )
                 }
@@ -831,13 +903,14 @@ internal fun ControlBar(
                 onSelect = onSelectSpeed,
                 isTv = isTv,
                 onMenuOpenChange = onMenuOpenChange,
-            ) { open ->
+            ) { open, triggerModifier ->
                 if (playbackSpeed != 1f) {
                     val speedText = formatSpeed(playbackSpeed)
                     PlayerTextPillButton(
                         text = speedText,
                         contentDescription = "${stringResource(R.string.speed)}: $speedText",
                         isTv = isTv,
+                        modifier = triggerModifier,
                         onClick = open,
                     )
                 } else {
@@ -846,6 +919,7 @@ internal fun ControlBar(
                         icon = Icons.Default.Speed,
                         contentDescription = stringResource(R.string.speed),
                         isTv = isTv,
+                        modifier = triggerModifier,
                     )
                 }
             }
@@ -858,6 +932,7 @@ private fun PlayerTextPillButton(
     text: String,
     contentDescription: String,
     isTv: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -865,8 +940,8 @@ private fun PlayerTextPillButton(
     TextButton(
         onClick = onClick,
         shape = RoundedCornerShape(24.dp),
-        modifier = Modifier
-            .heightIn(min = if (isTv) 48.dp else 40.dp)
+        modifier = modifier
+            .heightIn(min = if (isTv) 44.dp else 40.dp)
             .semantics { this.contentDescription = contentDescription }
             .onFocusChanged { focused = it.isFocused }
             .tvFocusScale(isTv, 1.08f),
@@ -890,9 +965,16 @@ internal fun EpisodeSelector(
     onMenuOpenChange: (Boolean) -> Unit,
 ) {
     var expanded by remember(seasons, currentSeason, currentEpisode) { mutableStateOf(false) }
+    val triggerFocusRequester = remember { FocusRequester() }
+    var wasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(expanded) {
+        if (wasOpen && !expanded && isTv) runCatching { triggerFocusRequester.requestFocus() }
+        wasOpen = expanded
+    }
     DisposableEffect(expanded) {
-        if (expanded) onMenuOpenChange(true)
-        onDispose { if (expanded) onMenuOpenChange(false) }
+        val open = expanded
+        if (open) onMenuOpenChange(true)
+        onDispose { if (open) onMenuOpenChange(false) }
     }
     val episodes = remember(seasons) {
         seasons.flatMap { season -> season.episodes.map { episode -> season to episode } }
@@ -910,7 +992,13 @@ internal fun EpisodeSelector(
         }
     }
     Box {
-        PlayerIconButton({ expanded = true }, Icons.Default.VideoLibrary, stringResource(R.string.episode), isTv)
+        PlayerIconButton(
+            onClick = { expanded = true },
+            icon = Icons.Default.VideoLibrary,
+            contentDescription = stringResource(R.string.episode),
+            isTv = isTv,
+            modifier = Modifier.focusRequester(triggerFocusRequester),
+        )
         if (expanded) {
             Popup(
                 popupPositionProvider = AboveOrBelowAnchor,
@@ -918,7 +1006,7 @@ internal fun EpisodeSelector(
                 properties = PopupProperties(focusable = true),
             ) {
                 Surface(
-                    shape = MaterialTheme.shapes.extraSmall,
+                    shape = MaterialTheme.shapes.medium,
                     tonalElevation = 3.dp,
                     shadowElevation = 3.dp,
                     modifier = Modifier.focusGroup(),
@@ -951,9 +1039,10 @@ private object AboveOrBelowAnchor : PopupPositionProvider {
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize,
     ): IntOffset {
+        val gap = 12
         val x = anchorBounds.left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
-        val below = anchorBounds.bottom
-        val y = if (below + popupContentSize.height <= windowSize.height) below else anchorBounds.top - popupContentSize.height
+        val below = anchorBounds.bottom + gap
+        val y = if (below + popupContentSize.height <= windowSize.height) below else anchorBounds.top - popupContentSize.height - gap
         return IntOffset(x, y.coerceAtLeast(0))
     }
 }
@@ -968,12 +1057,19 @@ private fun <T> PlayerMenu(
     onMenuOpenChange: (Boolean) -> Unit,
     openKey: Any? = Unit,
     reset: Pair<String, () -> Unit>? = null,
-    trigger: @Composable (open: () -> Unit) -> Unit,
+    trigger: @Composable (open: () -> Unit, triggerModifier: Modifier) -> Unit,
 ) {
     var expanded by remember(openKey) { mutableStateOf(false) }
+    val triggerFocusRequester = remember { FocusRequester() }
+    var wasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(expanded) {
+        if (wasOpen && !expanded && isTv) runCatching { triggerFocusRequester.requestFocus() }
+        wasOpen = expanded
+    }
     DisposableEffect(expanded) {
-        if (expanded) onMenuOpenChange(true)
-        onDispose { if (expanded) onMenuOpenChange(false) }
+        val open = expanded
+        if (open) onMenuOpenChange(true)
+        onDispose { if (open) onMenuOpenChange(false) }
     }
     val selectedIndex = items.indexOfFirst { it == selected }
     val focusReset = reset != null && selectedIndex < 0
@@ -983,10 +1079,12 @@ private fun <T> PlayerMenu(
         else -> -1
     }
     Box {
-        trigger { expanded = true }
+        trigger({ expanded = true }, Modifier.focusRequester(triggerFocusRequester))
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = EPISODE_MENU_MAX_HEIGHT),
+            shape = MaterialTheme.shapes.medium,
         ) {
             if (reset != null) {
                 val (resetLabel, onReset) = reset

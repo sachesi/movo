@@ -75,7 +75,8 @@ class PlayerUiState(initialSpeed: Float) {
     var statusMessageRes by mutableStateOf<Int?>(null)
     var videoFitOverride by mutableStateOf<VideoFit?>(null)
     internal var gestureFeedback by mutableStateOf<GestureFeedback?>(null)
-    var menuOpen by mutableStateOf(false)
+    var openMenuCount by mutableIntStateOf(0)
+    val menuOpen: Boolean get() = openMenuCount > 0
     var preparedContentKey by mutableStateOf<Triple<Long, Long?, Long?>?>(null)
     var subtitleLanguage by mutableStateOf<String?>(null)
 }

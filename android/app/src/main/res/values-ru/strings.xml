@@ -178,6 +178,8 @@
     <string name="unlock_controls">Разблокировать управление</string>
     <string name="seek_backward">Назад на %1$d с</string>
     <string name="seek_forward">Вперёд на %1$d с</string>
+    <string name="unit_seconds">с</string>
+    <string name="unit_minutes">мин</string>
     <string name="brightness">Яркость</string>
     <string name="volume">Громкость</string>
     <string name="up_next">Далее</string>

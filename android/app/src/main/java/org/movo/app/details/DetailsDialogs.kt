@@ -386,7 +386,7 @@ internal fun FavoriteFoldersSheet(
     dismiss: () -> Unit,
     toggle: (Long, Boolean) -> Unit,
 ) {
-    AdaptiveModal(isTv, dismiss) {
+    AdaptiveModal(isTv, dismiss, fillHeight = false) {
         Column(Modifier.fillMaxWidth()) {
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let {
