@@ -420,7 +420,7 @@ fn comment_card(comment: &Comment, revealed: bool) -> View<Message> {
     let like_btn = button(like_text)
         .small()
         .flat()
-        .when(comment.is_liked, |btn| btn.foreground(paint::ACCENT_TEXT))
+        .active(comment.is_liked)
         .on_press(Message::CommentsLike(comment.id.clone()))
         .align(Align::Start, Align::Center);
 

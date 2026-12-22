@@ -5,7 +5,7 @@ use crate::ui::cards::{CardEntry, poster_box};
 use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view, signed_out_view};
 use crate::views::LoadState;
-use meridian_toolkit::{paint, prelude::*, style::DIM};
+use meridian_toolkit::{TOOLBAR, paint, prelude::*, style::DIM};
 use movo_core::client::SyncedHistory;
 use movo_core::client::models::{MediaItem, ServerHistoryEntry};
 use movo_core::storage::history::WatchHistory;
@@ -152,14 +152,12 @@ pub fn page(
 
     if !signed_in {
         return Page::new(signed_out_view(tr!("history-sign-in"), Message::OpenSignIn))
-            .title(title)
-            .pinned(empty());
+            .title(title);
     }
 
     match &state.entries {
         LoadState::Idle | LoadState::Loading => Page::new(loading_view(tr!("history-loading")))
             .title(title)
-            .pinned(empty())
             .action(refresh),
         LoadState::Error(message) => Page::new(error_view(
             tr!("history-failed"),
@@ -167,23 +165,21 @@ pub fn page(
             Message::RefreshActive,
         ))
         .title(title)
-        .pinned(empty())
         .action(refresh),
         LoadState::Ready(entries) if entries.is_empty() => Page::new(empty_state(
             "document-open-recent-symbolic",
             tr!("history-empty"),
         ))
         .title(title)
-        .pinned(empty())
         .action(refresh),
         LoadState::Ready(entries) => {
             let rows = Arc::clone(entries);
             let poster_paths = Arc::clone(posters.ready_paths());
             let side_margin = if narrow { 16.0 } else { 24.0 };
-            let bottom_pad = if bottom_bar {
-                16.0 + NARROW_BAR_CLEARANCE
+            let bottom_inset = if bottom_bar {
+                NARROW_BAR_CLEARANCE
             } else {
-                24.0
+                0.0
             };
             let list = lazy_grid(1, rows.len(), (1.0, HISTORY_ROW_HEIGHT), move |index| {
                 history_row(&rows[index], &poster_paths)
@@ -194,16 +190,17 @@ pub fn page(
             .margin(Insets {
                 top: 12.0,
                 right: side_margin,
-                bottom: bottom_pad,
+                bottom: 24.0,
                 left: side_margin,
             });
             let scrolled = scroll(Axis::Down, list)
+                .scroll_insets(TOOLBAR, bottom_inset)
                 .on_scrolled_bounds(Message::HistoryScroll)
                 .expand()
                 .key("history-scroll");
             Page::new(scrolled)
+                .under_toolbar()
                 .title(title)
-                .pinned(empty())
                 .action(refresh)
         }
     }
@@ -303,7 +300,7 @@ fn history_row_actions(entry: &HistoryRowEntry) -> (View<Message>, View<Message>
         tr!("details-toggle-watched"),
     )
     .flat()
-    .when(entry.is_watched, |btn| btn.foreground(paint::ACCENT_TEXT))
+    .active(entry.is_watched)
     .on_press(Message::HistoryToggleWatched {
         id: entry.id.clone(),
         watched: !entry.is_watched,

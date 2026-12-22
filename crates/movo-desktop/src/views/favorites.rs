@@ -6,7 +6,7 @@ use crate::ui::cards::poster_grid;
 use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view, signed_out_view};
 use crate::views::PagedItems;
-use meridian_toolkit::prelude::*;
+use meridian_toolkit::{TOOLBAR, prelude::*};
 use movo_core::client::models::FavoritesCollection;
 
 #[derive(Debug, Default)]
@@ -38,19 +38,13 @@ pub fn page(
     let title = tr!("nav-favorites");
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
-    let clearance = if bottom_bar {
-        NARROW_BAR_CLEARANCE
-    } else {
-        0.0
-    };
 
     if !signed_in {
         return Page::new(signed_out_view(
             tr!("favorites-sign-in"),
             Message::OpenSignIn,
         ))
-        .title(title)
-        .pinned(empty());
+        .title(title);
     }
 
     let selector = (state.categories.len() > 1).then(|| {
@@ -60,39 +54,68 @@ pub fn page(
             .iter()
             .position(|cat| cat.id == state.selected)
             .unwrap_or(0);
+        let margin_x = if narrow { 16.0 } else { PAGE_MARGIN };
         row![
             dropdown(labels, chosen, Message::FavoritesCategory)
                 .accessible_name(tr!("favorites-collection"))
         ]
-        .margin(Insets::xy(PAGE_MARGIN, 8.0))
+        .margin(Insets::xy(margin_x, 8.0))
     });
 
-    let content: View<Message> =
+    let non_grid: Option<View<Message>> =
         if state.loading_categories || (state.paged.loading && state.paged.items.is_empty()) {
-            loading_view(tr!("favorites-loading"))
+            Some(loading_view(tr!("favorites-loading")))
         } else if let Some(error) = state
             .categories_error
             .as_ref()
             .or(state.paged.error.as_ref())
         {
-            error_view(tr!("favorites-failed"), error, Message::RefreshActive)
+            Some(error_view(
+                tr!("favorites-failed"),
+                error,
+                Message::RefreshActive,
+            ))
         } else if state.paged.items.is_empty() && state.paged.loaded_once {
-            empty_state("starred-symbolic", tr!("favorites-empty")).into()
+            Some(empty_state("starred-symbolic", tr!("favorites-empty")).into())
         } else {
-            poster_grid(
-                &state.paged,
-                posters.ready_paths(),
-                narrow,
-                clearance,
-                Message::OpenMedia,
-                Message::FavoritesScroll,
-            )
+            None
         };
 
-    Page::new(content)
-        .title(title)
-        .pinned(selector.map(View::from).unwrap_or_else(empty))
-        .action(refresh)
+    if let Some(content) = non_grid {
+        return Page::new(content)
+            .title(title)
+            .when_some(selector, Page::pinned)
+            .action(refresh);
+    }
+
+    if let Some(bar) = selector {
+        let grid = poster_grid(
+            &state.paged,
+            posters.ready_paths(),
+            narrow,
+            0.0,
+            0.0,
+            Message::OpenMedia,
+            Message::FavoritesScroll,
+        );
+        return Page::new(grid).title(title).pinned(bar).action(refresh);
+    }
+
+    let bottom_inset = if bottom_bar {
+        NARROW_BAR_CLEARANCE
+    } else {
+        0.0
+    };
+    let grid = poster_grid(
+        &state.paged,
+        posters.ready_paths(),
+        narrow,
+        TOOLBAR,
+        bottom_inset,
+        Message::OpenMedia,
+        Message::FavoritesScroll,
+    );
+    Page::new(grid).under_toolbar().title(title).action(refresh)
 }
 
 fn category_label(category: &FavoritesCollection) -> String {

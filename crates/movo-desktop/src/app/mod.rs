@@ -10,7 +10,7 @@ use crate::message::{Area, Message};
 use crate::playback::builtin::{BuiltinPlayerSession, PlayerMode, PlayerOpenedPayload};
 use crate::posters::PosterStore;
 use crate::runtime;
-use crate::ui::navigation::{COMPACT_NAV_WIDTH, apply_root_chrome, narrow_bottom_bar};
+use crate::ui::navigation::{COMPACT_NAV_WIDTH, apply_root_chrome};
 use crate::views::{
     actor::{self, ActorState},
     catalog::{self, CatalogState},
@@ -204,11 +204,11 @@ impl MovoApp {
         let signed_in = self.client.user().is_some();
         let root_base = match self.area {
             Area::Home => home::page(&self.home, &self.posters, narrow, bottom_bar),
-            Area::Catalog => catalog::page(&self.catalog, &self.posters, narrow, bottom_bar),
+            Area::Catalog => catalog::page(&self.catalog, &self.posters, narrow),
             Area::Collections => {
                 collections::page(&self.collections, &self.posters, narrow, bottom_bar)
             }
-            Area::Search => search::page(&self.search, &self.posters, narrow, bottom_bar),
+            Area::Search => search::page(&self.search, &self.posters, narrow),
             Area::Favorites => favorites::page(
                 &self.favorites,
                 signed_in,
@@ -219,7 +219,7 @@ impl MovoApp {
             Area::History => {
                 history::page(&self.history, signed_in, &self.posters, narrow, bottom_bar)
             }
-            Area::Notifications => notifications::page(&self.notifications, signed_in, bottom_bar),
+            Area::Notifications => notifications::page(&self.notifications, signed_in),
         };
         let root = apply_root_chrome(
             root_base,
@@ -481,13 +481,12 @@ impl App for MovoApp {
         let prefs_item =
             MenuItem::new(tr!("preferences"), Message::OpenSettings).shortcut("<Control>comma");
 
-        let narrow_nav =
-            (bottom_bar && self.stack.is_empty()).then(|| narrow_bottom_bar(self.area));
+        let root_bottom_bar_visible = bottom_bar && self.stack.is_empty();
         let mini_player = self
             .player
             .as_ref()
             .filter(|session| session.mode == PlayerMode::Mini)
-            .map(|session| player_view::mini_overlay(session, narrow, narrow_nav.is_some()));
+            .map(|session| player_view::mini_overlay(session, narrow, root_bottom_bar_visible));
         let modal_player = self
             .player
             .as_ref()
@@ -505,7 +504,6 @@ impl App for MovoApp {
                     height: geo.height,
                 }),
         )
-        .when_some(narrow_nav, |body, bar| body.over([bar]))
         .when_some(mini_player, |body, mini| body.over([mini]))
         .when_some(modal, |body, sheet| body.over([sheet]))
         .when_some(modal_player, |body, overlay| body.over([overlay]))
