@@ -3,7 +3,7 @@
 
 Name:           movo
 # The release workflow sets Version to the tag it builds; OBS counts the Release.
-Version:        0.7.2
+Version:        0.7.3
 Release:        0
 Summary:        Wayland client for HDRezka
 

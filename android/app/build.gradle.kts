@@ -18,8 +18,8 @@ android {
         applicationId = "org.movo.app"
         minSdk = 23
         targetSdk = 36
-        versionCode = (findProperty("movo.versionCode") as String?)?.toInt() ?: 14
-        versionName = findProperty("movo.versionName") as String? ?: "0.7.2"
+        versionCode = (findProperty("movo.versionCode") as String?)?.toInt() ?: 15
+        versionName = findProperty("movo.versionName") as String? ?: "0.7.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Matches the ABIs buildRust actually compiles; without this, transitive AndroidX
         // prebuilts pull an x86 lib/ dir into the APK with no native library in it, and a
