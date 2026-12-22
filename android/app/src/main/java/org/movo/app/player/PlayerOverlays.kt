@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -25,7 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -37,8 +39,12 @@ import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.Forward5
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -48,6 +54,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Replay30
+import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
@@ -82,6 +90,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -97,6 +108,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -222,7 +235,7 @@ internal fun PlayerTouchCenterControls(
                 ),
             ) {
                 Icon(
-                    Icons.Default.Replay10,
+                    seekBackwardIcon(seekSeconds),
                     contentDescription = stringResource(R.string.seek_backward, seekSeconds),
                     modifier = Modifier.size(30.dp),
                 )
@@ -260,7 +273,7 @@ internal fun PlayerTouchCenterControls(
                 ),
             ) {
                 Icon(
-                    Icons.Default.Forward10,
+                    seekForwardIcon(seekSeconds),
                     contentDescription = stringResource(R.string.seek_forward, seekSeconds),
                     modifier = Modifier.size(30.dp),
                 )
@@ -343,6 +356,7 @@ internal fun UpNextCard(
     autoNext: Boolean,
     isTv: Boolean,
     takeInitialFocus: Boolean,
+    playNowFocusRequester: FocusRequester,
     onPlayNow: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -378,7 +392,9 @@ internal fun UpNextCard(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = onPlayNow,
-                    modifier = Modifier.tvInitialFocus(isTv && takeInitialFocus),
+                    modifier = Modifier
+                        .focusRequester(playNowFocusRequester)
+                        .tvInitialFocus(isTv && takeInitialFocus),
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
@@ -409,6 +425,8 @@ internal fun SeekRow(
     seekBy: (Int, Boolean) -> Unit,
     seekTo: (Long) -> Unit,
     commitPendingSeek: () -> Unit,
+    onTogglePlay: () -> Unit = {},
+    onScrubbingChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -421,11 +439,24 @@ internal fun SeekRow(
     var focused by remember { mutableStateOf(false) }
     val accent = if (focused && isTv) MaterialTheme.colorScheme.primary else Color.White
     val activePosition = if (dragging) dragPosition else positionMs.coerceIn(0L, duration).toFloat()
+    val activeMs = activePosition.toLong()
+    val bufferedFraction = (bufferedMs.coerceIn(0L, duration).toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+    val tabularLabel = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+    val tabularSmall = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (hold.direction != null) {
+                finishTimelineHold(hold, commitPendingSeek, onScrubbingChange)
+            } else if (dragging) {
+                onScrubbingChange(false)
+            }
+        }
+    }
 
     Column {
-        val previewMs = activePosition.toLong()
         val previewing = dragging || hold.direction != null
-        val cue = if (previewing) storyboard.firstOrNull { previewMs in it.startMs until it.endMs } else null
+        val cue = if (previewing) storyboard.firstOrNull { activeMs in it.startMs until it.endMs } else null
         val spriteSize = cue?.let { spriteSizes[it.imageUrl] }
         if (cue != null && spriteSize != null && cue.width > 0 && cue.height > 0) {
             val scale = 192f / cue.width
@@ -463,92 +494,122 @@ internal fun SeekRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                formatTime(activePosition.toLong()),
+                formatTime(activeMs),
                 color = Color.White.copy(alpha = 0.92f),
-                style = MaterialTheme.typography.labelMedium,
+                style = tabularLabel,
                 modifier = Modifier.widthIn(min = 44.dp),
             )
             val sliderColors = SliderDefaults.colors(
                 thumbColor = accent,
                 activeTrackColor = accent,
-                inactiveTrackColor = Color.White.copy(alpha = 0.28f),
+                inactiveTrackColor = Color.White.copy(alpha = 0.24f),
                 disabledThumbColor = Color.White.copy(alpha = 0.5f),
                 disabledActiveTrackColor = Color.White.copy(alpha = 0.25f),
                 disabledInactiveTrackColor = Color.White.copy(alpha = 0.15f),
             )
+            val trackHeight = if (focused && isTv) 6.dp else 4.dp
             Slider(
                 value = activePosition.coerceIn(0f, duration.toFloat()),
-                onValueChange = { dragging = true; dragPosition = it },
+                onValueChange = {
+                    dragging = true
+                    dragPosition = it
+                    onScrubbingChange(true)
+                },
                 onValueChangeFinished = {
-                    seekTo(dragPosition.toLong())
-                    dragging = false
+                    // Material3 Slider also invokes this on D-pad KeyUp; ignore it unless a pointer
+                    // drag actually started so focus movement never jumps back to a stale dragPosition.
+                    if (dragging) {
+                        dragging = false
+                        onScrubbingChange(false)
+                        seekTo(dragPosition.toLong())
+                    }
                 },
                 valueRange = 0f..duration.toFloat(),
                 enabled = durationMs > 0,
                 colors = sliderColors,
                 thumb = {
                     Box(
-                        Modifier
-                            .size(if (focused && isTv) 18.dp else 14.dp)
-                            .background(accent, CircleShape),
-                    )
+                        Modifier.size(if (focused && isTv) 26.dp else 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (focused && isTv) {
+                            Box(Modifier.size(26.dp).background(accent.copy(alpha = 0.34f), CircleShape))
+                        }
+                        Box(
+                            Modifier
+                                .size(if (focused && isTv) 16.dp else 14.dp)
+                                .background(accent, CircleShape),
+                        )
+                    }
                 },
                 track = { sliderState ->
-                    SliderDefaults.Track(
-                        sliderState = sliderState,
-                        colors = sliderColors,
-                        drawStopIndicator = null,
-                        thumbTrackGapSize = 0.dp,
-                        modifier = Modifier.height(4.dp),
-                    )
+                    Box(
+                        Modifier.fillMaxWidth().height(trackHeight),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (bufferedFraction > 0f) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(bufferedFraction)
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.36f)),
+                            )
+                        }
+                        SliderDefaults.Track(
+                            sliderState = sliderState,
+                            colors = sliderColors,
+                            drawStopIndicator = null,
+                            thumbTrackGapSize = 0.dp,
+                            modifier = Modifier.height(trackHeight),
+                        )
+                    }
                 },
                 modifier = Modifier
                     .weight(1f)
-                    .onFocusChanged { focused = it.isFocused }
+                    .onFocusChanged { state ->
+                        val nowFocused = state.hasFocus
+                        focused = nowFocused
+                        if (!nowFocused && hold.direction != null) {
+                            finishTimelineHold(hold, commitPendingSeek, onScrubbingChange)
+                        }
+                    }
                     .onPreviewKeyEvent { event ->
                         if (!isTv) return@onPreviewKeyEvent false
-                        when (event.key) {
-                            Key.DirectionUp -> {
-                                if (event.type == KeyEventType.KeyDown) {
-                                    focusManager.moveFocus(FocusDirection.Up)
-                                    true
-                                } else false
-                            }
-                            Key.DirectionDown -> {
-                                if (event.type == KeyEventType.KeyDown) {
-                                    focusManager.moveFocus(FocusDirection.Down)
-                                    true
-                                } else false
-                            }
-                            Key.DirectionLeft -> handleTimelineKey(event, -1, hold, seekBy, commitPendingSeek)
-                            Key.DirectionRight -> handleTimelineKey(event, 1, hold, seekBy, commitPendingSeek)
-                            else -> false
-                        }
+                        handleSliderTvKey(
+                            event = event,
+                            hold = hold,
+                            focusManager = focusManager,
+                            seekBy = seekBy,
+                            commitPendingSeek = commitPendingSeek,
+                            onScrubbingChange = onScrubbingChange,
+                            onTogglePlay = onTogglePlay,
+                        )
                     },
             )
             Text(
                 formatTime(durationMs),
                 color = Color.White.copy(alpha = 0.92f),
-                style = MaterialTheme.typography.labelMedium,
+                style = tabularLabel,
                 modifier = Modifier.widthIn(min = 44.dp),
             )
             if (showBuffer) {
                 Text(
-                    "+${formatTime((bufferedMs - positionMs).coerceAtLeast(0L))}",
+                    "+${formatTime((bufferedMs - activeMs).coerceAtLeast(0L))}",
                     color = Color.White.copy(alpha = 0.6f),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = tabularSmall,
                 )
             }
-            if (showEndTime && durationMs > positionMs) {
-                val endText = remember(positionMs / 15_000L, durationMs, playbackSpeed) {
+            if (showEndTime && durationMs > activeMs) {
+                val endText = remember(activeMs / 15_000L, durationMs, playbackSpeed) {
                     endTimeFormat.format(
-                        Date(System.currentTimeMillis() + remainingPlaybackTimeMs(durationMs, positionMs, playbackSpeed)),
+                        Date(System.currentTimeMillis() + remainingPlaybackTimeMs(durationMs, activeMs, playbackSpeed)),
                     )
                 }
                 Text(
                     endText,
                     color = Color.White.copy(alpha = 0.6f),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = tabularSmall,
                 )
             }
         }
@@ -614,6 +675,7 @@ internal fun ControlBar(
     zoomed: Boolean,
     onCycleVideoFit: () -> Unit,
     isTv: Boolean,
+    takeInitialFocus: Boolean,
     previousEpisode: () -> Unit,
     nextEpisode: () -> Unit,
     hasPreviousEpisode: Boolean,
@@ -664,7 +726,7 @@ internal fun ControlBar(
                     },
                 ),
                 isTv = isTv,
-                modifier = Modifier.tvInitialFocus(isTv),
+                modifier = Modifier.tvInitialFocus(takeInitialFocus),
             )
             if (hasPreviousEpisode) {
                 PlayerIconButton(previousEpisode, Icons.Default.SkipPrevious, stringResource(R.string.previous_episode), isTv)
@@ -729,6 +791,7 @@ internal fun ControlBar(
                     if (qualityTag != null) {
                         PlayerTextPillButton(
                             text = qualityTag,
+                            contentDescription = "${stringResource(R.string.quality)}: $qualityTag",
                             isTv = isTv,
                             onClick = open,
                         )
@@ -770,7 +833,13 @@ internal fun ControlBar(
                 onMenuOpenChange = onMenuOpenChange,
             ) { open ->
                 if (playbackSpeed != 1f) {
-                    PlayerTextPillButton(formatSpeed(playbackSpeed), isTv, open)
+                    val speedText = formatSpeed(playbackSpeed)
+                    PlayerTextPillButton(
+                        text = speedText,
+                        contentDescription = "${stringResource(R.string.speed)}: $speedText",
+                        isTv = isTv,
+                        onClick = open,
+                    )
                 } else {
                     PlayerIconButton(
                         onClick = open,
@@ -785,17 +854,27 @@ internal fun ControlBar(
 }
 
 @Composable
-private fun PlayerTextPillButton(text: String, isTv: Boolean, onClick: () -> Unit) {
+private fun PlayerTextPillButton(
+    text: String,
+    contentDescription: String,
+    isTv: Boolean,
+    onClick: () -> Unit,
+) {
     var focused by remember { mutableStateOf(false) }
     val lit = focused && isTv
     TextButton(
         onClick = onClick,
-        modifier = Modifier.onFocusChanged { focused = it.isFocused }.tvFocusScale(isTv, 1.06f),
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier
+            .heightIn(min = if (isTv) 48.dp else 40.dp)
+            .semantics { this.contentDescription = contentDescription }
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocusScale(isTv, 1.08f),
         colors = ButtonDefaults.textButtonColors(
             containerColor = if (lit) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.14f),
             contentColor = if (lit) MaterialTheme.colorScheme.onPrimary else Color.White,
         ),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = if (isTv) 14.dp else 10.dp, vertical = 6.dp),
     ) {
         Text(text, style = MaterialTheme.typography.labelLarge)
     }
@@ -823,6 +902,7 @@ internal fun EpisodeSelector(
             season.id == currentSeason && episode.id == currentEpisode
         }
     }
+    val initialFocusIndex = if (currentIndex >= 0) currentIndex else 0
     val listState = rememberLazyListState()
     LaunchedEffect(expanded, currentIndex) {
         if (expanded && currentIndex >= 0) {
@@ -837,17 +917,24 @@ internal fun EpisodeSelector(
                 onDismissRequest = { expanded = false },
                 properties = PopupProperties(focusable = true),
             ) {
-                Surface(shape = MaterialTheme.shapes.extraSmall, tonalElevation = 3.dp, shadowElevation = 3.dp) {
+                Surface(
+                    shape = MaterialTheme.shapes.extraSmall,
+                    tonalElevation = 3.dp,
+                    shadowElevation = 3.dp,
+                    modifier = Modifier.focusGroup(),
+                ) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.width(EPISODE_MENU_WIDTH).heightIn(max = EPISODE_MENU_MAX_HEIGHT),
                         contentPadding = PaddingValues(vertical = 8.dp),
                     ) {
-                        items(episodes, key = { (season, episode) -> "${season.id}:${episode.id}" }) { (season, episode) ->
+                        itemsIndexed(episodes, key = { _, (season, episode) -> "${season.id}:${episode.id}" }) { index, (season, episode) ->
+                            val isCurrent = season.id == currentSeason && episode.id == currentEpisode
                             PlayerMenuItem(
                                 text = "${season.title} • ${episode.title}",
-                                selected = season.id == currentSeason && episode.id == currentEpisode,
+                                selected = isCurrent,
                                 isTv = isTv,
+                                initialFocus = isTv && index == initialFocusIndex,
                             ) { expanded = false; playEpisode(season.id, episode.id) }
                         }
                     }
@@ -888,6 +975,13 @@ private fun <T> PlayerMenu(
         if (expanded) onMenuOpenChange(true)
         onDispose { if (expanded) onMenuOpenChange(false) }
     }
+    val selectedIndex = items.indexOfFirst { it == selected }
+    val focusReset = reset != null && selectedIndex < 0
+    val focusItemIndex = when {
+        selectedIndex >= 0 -> selectedIndex
+        reset == null -> 0
+        else -> -1
+    }
     Box {
         trigger { expanded = true }
         DropdownMenu(
@@ -896,17 +990,29 @@ private fun <T> PlayerMenu(
         ) {
             if (reset != null) {
                 val (resetLabel, onReset) = reset
-                PlayerMenuItem(resetLabel, selected == null, isTv) { expanded = false; onReset() }
+                PlayerMenuItem(resetLabel, selected == null, isTv, initialFocus = isTv && focusReset) {
+                    expanded = false
+                    onReset()
+                }
             }
-            items.forEach { item ->
-                PlayerMenuItem(label(item), item == selected, isTv) { expanded = false; onSelect(item) }
+            items.forEachIndexed { index, item ->
+                PlayerMenuItem(label(item), item == selected, isTv, initialFocus = isTv && index == focusItemIndex) {
+                    expanded = false
+                    onSelect(item)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun PlayerMenuItem(text: String, selected: Boolean, isTv: Boolean, onClick: () -> Unit) {
+private fun PlayerMenuItem(
+    text: String,
+    selected: Boolean,
+    isTv: Boolean,
+    initialFocus: Boolean = false,
+    onClick: () -> Unit,
+) {
     var focused by remember { mutableStateOf(false) }
     val lit = focused && isTv
     val colors = MaterialTheme.colorScheme
@@ -914,6 +1020,7 @@ private fun PlayerMenuItem(text: String, selected: Boolean, isTv: Boolean, onCli
         onClick = onClick,
         text = { Text(text, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         modifier = Modifier
+            .tvInitialFocus(initialFocus)
             .onFocusChanged { focused = it.isFocused }
             .background(if (lit) colors.primary else Color.Transparent),
         trailingIcon = if (selected) {
@@ -932,21 +1039,86 @@ internal fun formatSpeed(speed: Float) = if (speed == 1f) "1×" else "${speed}×
 internal fun StreamEntry.label(): String =
     if (premium) "$quality · ${stringResource(R.string.tag_premium)}" else quality
 
+private fun seekBackwardIcon(seconds: Int): ImageVector = when (seconds) {
+    5 -> Icons.Default.Replay5
+    10 -> Icons.Default.Replay10
+    30 -> Icons.Default.Replay30
+    else -> Icons.Default.FastRewind
+}
+
+private fun seekForwardIcon(seconds: Int): ImageVector = when (seconds) {
+    5 -> Icons.Default.Forward5
+    10 -> Icons.Default.Forward10
+    30 -> Icons.Default.Forward30
+    else -> Icons.Default.FastForward
+}
+
+private fun finishTimelineHold(
+    hold: TimelineHoldState,
+    commitPendingSeek: () -> Unit,
+    onScrubbingChange: (Boolean) -> Unit,
+) {
+    hold.direction = null
+    hold.startedAtMs = 0L
+    hold.appliedSeconds = 0
+    onScrubbingChange(false)
+    commitPendingSeek()
+}
+
+private fun handleSliderTvKey(
+    event: KeyEvent,
+    hold: TimelineHoldState,
+    focusManager: FocusManager,
+    seekBy: (Int, Boolean) -> Unit,
+    commitPendingSeek: () -> Unit,
+    onScrubbingChange: (Boolean) -> Unit,
+    onTogglePlay: () -> Unit,
+): Boolean = when (event.key) {
+    Key.DirectionUp -> {
+        if (event.type == KeyEventType.KeyDown) {
+            if (hold.direction != null) finishTimelineHold(hold, commitPendingSeek, onScrubbingChange)
+            focusManager.moveFocus(FocusDirection.Up)
+        }
+        true
+    }
+    Key.DirectionDown -> {
+        if (event.type == KeyEventType.KeyDown) {
+            if (hold.direction != null) finishTimelineHold(hold, commitPendingSeek, onScrubbingChange)
+            focusManager.moveFocus(FocusDirection.Down)
+        }
+        true
+    }
+    Key.DirectionLeft -> handleTimelineKey(event, -1, hold, seekBy, commitPendingSeek, onScrubbingChange)
+    Key.DirectionRight -> handleTimelineKey(event, 1, hold, seekBy, commitPendingSeek, onScrubbingChange)
+    Key.DirectionCenter, Key.Enter -> {
+        if (event.type == KeyEventType.KeyDown) {
+            if (hold.direction != null) finishTimelineHold(hold, commitPendingSeek, onScrubbingChange)
+            else onTogglePlay()
+        }
+        true
+    }
+    Key.PageUp, Key.PageDown, Key.MoveHome, Key.MoveEnd -> true
+    else -> false
+}
+
 internal fun handleTimelineKey(
     event: KeyEvent,
     direction: Int,
     hold: TimelineHoldState,
     seekBy: (Int, Boolean) -> Unit,
     commitPendingSeek: () -> Unit,
+    onScrubbingChange: (Boolean) -> Unit = {},
 ): Boolean {
     val key = event.key
     val native = event.nativeKeyEvent
     return when (event.type) {
         KeyEventType.KeyDown -> {
-            if (hold.direction != key) {
+            val freshPress = hold.direction != key || native.repeatCount == 0
+            if (freshPress) {
                 hold.direction = key
                 hold.startedAtMs = native.eventTime
                 hold.appliedSeconds = TV_TIMELINE_SEEK_SECONDS
+                onScrubbingChange(true)
                 seekBy(direction * TV_TIMELINE_SEEK_SECONDS, false)
             } else {
                 val total = timelineSeekSeconds(native.eventTime - hold.startedAtMs)
@@ -960,14 +1132,9 @@ internal fun handleTimelineKey(
         }
         KeyEventType.KeyUp -> {
             if (hold.direction == key) {
-                commitPendingSeek()
-                hold.direction = null
-                hold.startedAtMs = 0L
-                hold.appliedSeconds = 0
-                true
-            } else {
-                false
+                finishTimelineHold(hold, commitPendingSeek, onScrubbingChange)
             }
+            true
         }
         else -> false
     }
