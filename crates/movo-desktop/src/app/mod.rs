@@ -10,7 +10,7 @@ use crate::message::{Area, Message};
 use crate::playback::builtin::{BuiltinPlayerSession, PlayerMode, PlayerOpenedPayload};
 use crate::posters::PosterStore;
 use crate::runtime;
-use crate::ui::navigation::{COMPACT_NAV_WIDTH, apply_root_chrome};
+use crate::ui::navigation::apply_root_chrome;
 use crate::views::{
     actor::{self, ActorState},
     catalog::{self, CatalogState},
@@ -50,7 +50,7 @@ pub struct MovoApp {
     pub(super) tray: Option<Tray>,
     pub(super) window_visible: bool,
     pub(super) window_size: (f32, f32),
-    pub(super) compact_nav: bool,
+    pub(super) switcher_at_bottom: bool,
     pub(super) signed_out_by_user: bool,
     pub(super) play_request_id: u64,
     pub(super) active_playbacks: usize,
@@ -104,7 +104,7 @@ impl MovoApp {
             tray,
             window_visible: true,
             window_size: (1160.0, 760.0),
-            compact_nav: false,
+            switcher_at_bottom: false,
             signed_out_by_user: false,
             play_request_id: 0,
             active_playbacks: 0,
@@ -225,7 +225,7 @@ impl MovoApp {
             root_base,
             self.area,
             self.notifications.unread_count(),
-            bottom_bar,
+            narrow,
         )
         .key(("root", self.area));
         let mut pages = Vec::with_capacity(1 + self.stack.len());
@@ -323,11 +323,13 @@ impl App for MovoApp {
             }
             Message::WindowGeometryChanged { width, height } => {
                 self.window_size = (width, height);
-                let next = width < COMPACT_NAV_WIDTH;
-                if self.compact_nav == next {
+                return false;
+            }
+            Message::SwitcherPlaced(at_bottom) => {
+                if self.switcher_at_bottom == at_bottom {
                     return false;
                 }
-                self.compact_nav = next;
+                self.switcher_at_bottom = at_bottom;
             }
             Message::Tray(event) => self.handle_tray_event(*event),
             Message::PostersLoaded => return self.posters.drain_completions(),
@@ -472,7 +474,7 @@ impl App for MovoApp {
     fn body(&self, cx: &Context) -> Body<Message> {
         let user = self.client.user();
         let narrow = cx.narrow();
-        let bottom_bar = narrow || self.compact_nav;
+        let bottom_bar = narrow || self.switcher_at_bottom;
         let pages = self.page_stack(narrow, bottom_bar);
         let modal = self.modal.as_ref().map(|active| {
             render_modal(active, &self.settings, user.as_ref(), &self.posters).key("modal-sheet")

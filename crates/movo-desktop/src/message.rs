@@ -80,6 +80,7 @@ pub enum Message {
         width: f32,
         height: f32,
     },
+    SwitcherPlaced(bool),
     Tray(Box<TrayEvent>),
 
     SelectArea(Area),

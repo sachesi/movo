@@ -1,7 +1,7 @@
 use crate::i18n::tr;
 use crate::message::{Area, Message};
 use crate::ui::{area_icon, area_title};
-use meridian_toolkit::{paint, prelude::*, style::control_radius};
+use meridian_toolkit::{TOOLBAR, paint, prelude::*, style::control_radius};
 
 pub const PRIMARY_TABS: [Area; 5] = [
     Area::Home,
@@ -13,15 +13,11 @@ pub const PRIMARY_TABS: [Area; 5] = [
 
 pub const NARROW_BAR_CLEARANCE: f32 = 58.0;
 
-/// Window width below which the five-tab switcher moves to the floating bottom
-/// bar instead of dropping into a second row below the toolbar title pill.
-pub const COMPACT_NAV_WIDTH: f32 = 880.0;
-
 pub fn apply_root_chrome(
     page: Page<Message>,
     active: Area,
     unread_notifications: usize,
-    compact_nav: bool,
+    narrow: bool,
 ) -> Page<Message> {
     let search_btn = icon_button("system-search-symbolic", tr!("nav-search"))
         .active(active == Area::Search)
@@ -31,7 +27,7 @@ pub fn apply_root_chrome(
 
     let page = page.leading(search_btn).action(notif_btn);
 
-    if compact_nav {
+    if narrow {
         page.bottom_bar(narrow_bottom_bar(active))
     } else {
         let names: Vec<String> = PRIMARY_TABS.into_iter().map(area_title).collect();
@@ -41,7 +37,8 @@ pub fn apply_root_chrome(
             .unwrap_or(usize::MAX);
         let switcher = view_switcher(names, chosen, |index| {
             Message::SelectArea(PRIMARY_TABS.get(index).copied().unwrap_or(Area::Home))
-        });
+        })
+        .on_placed(|placed| Message::SwitcherPlaced(placed.y > TOOLBAR));
         page.middle(switcher)
     }
 }

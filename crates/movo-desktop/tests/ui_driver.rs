@@ -41,21 +41,42 @@ fn wide_and_narrow_tab_navigation_and_home_cache() {
     app.run_until("Collections grid", |d| d.shows("Подборка 2"));
 
     let announce_before = provider.requests_to("/announce").len();
-    // Medium widths below COMPACT_NAV_WIDTH move tabs to the floating bottom bar
-    // so the five-tab switcher never drops into a second row under the title pill.
-    app.resize(720.0, 760.0);
+    // Medium widths where the five-tab switcher still fits keep it in the top toolbar.
+    app.resize(840.0, 760.0);
     assert!(app.shows("Подборка 2"));
     app.press("Home");
     assert!(app.shows("Hot Now"));
     assert_eq!(
         app.texts().iter().filter(|text| *text == "Home").count(),
         1,
-        "medium width should show only the single title pill at the top"
+        "840 px should keep the switcher in the top toolbar without a duplicate title pill"
     );
+
+    // Cramped widths above the 600 px narrow breakpoint move the text switcher
+    // dynamically to the floating bottom bar and reveal the top title pill.
+    app.resize(620.0, 760.0);
+    assert!(app.shows("Hot Now"));
+    assert_eq!(
+        app.texts().iter().filter(|text| *text == "Home").count(),
+        2,
+        "cramped toolbar should reveal the top title pill beside the bottom view switcher"
+    );
+
+    // Narrow widths below 600 px switch to the compact icon bottom bar.
     app.resize(420.0, 680.0);
     assert!(app.shows("Hot Now"));
+    assert_eq!(
+        app.texts().iter().filter(|text| *text == "Home").count(),
+        1,
+        "narrow width should show only the single title pill at the top"
+    );
     app.resize(1160.0, 760.0);
     assert!(app.shows("Hot Now"));
+    assert_eq!(
+        app.texts().iter().filter(|text| *text == "Home").count(),
+        1,
+        "returning to wide width should move the switcher back to the top toolbar"
+    );
     assert_eq!(
         provider.requests_to("/announce").len(),
         announce_before,
@@ -241,14 +262,14 @@ fn update_changed_skips_noop_poster_and_pop_messages() {
         width: 1140.0,
         height: 760.0,
     }));
-    assert!(state.update_changed(Message::WindowGeometryChanged {
+    assert!(!state.update_changed(Message::WindowGeometryChanged {
         width: 720.0,
         height: 760.0,
     }));
-    assert!(!state.update_changed(Message::WindowGeometryChanged {
-        width: 700.0,
-        height: 760.0,
-    }));
+    assert!(!state.update_changed(Message::SwitcherPlaced(false)));
+    assert!(state.update_changed(Message::SwitcherPlaced(true)));
+    assert!(!state.update_changed(Message::SwitcherPlaced(true)));
+    assert!(state.update_changed(Message::SwitcherPlaced(false)));
     assert!(!state.update_changed(Message::PlayerDetachedGeometry {
         width: 800.0,
         height: 450.0,
