@@ -1,0 +1,104 @@
+use super::{decrypt_streams, parse_storyboard};
+use super::{BASE64_STANDARD, NOISE_MARKER};
+use base64::Engine;
+
+/// Rebuilds a payload the way the site does: base64, cut into pieces, with
+/// a marker and a run of `@#!^$` wedged into every seam.
+fn obfuscate(plain: &str, pieces: usize) -> String {
+    let encoded = BASE64_STANDARD.encode(plain).replace('=', "");
+    let step = encoded.len().div_ceil(pieces).max(1);
+    let runs = ["@@", "#!^", "$$", "^@!", "!!"];
+
+    let mut payload = String::from("#h");
+    for (index, piece) in encoded.as_bytes().chunks(step).enumerate() {
+        if index > 0 {
+            payload.push_str(NOISE_MARKER);
+            payload.push_str(&BASE64_STANDARD.encode(runs[index % runs.len()]));
+        }
+        payload.push_str(std::str::from_utf8(piece).expect("base64 is ASCII"));
+    }
+    payload
+}
+
+#[test]
+fn decodes_a_payload_split_by_noise_runs() {
+    let plain = "[1080p]https://cdn.example.org/video/master.m3u8 or https://cdn.example.org/video/1080.mp4";
+    for pieces in 1..=8 {
+        assert_eq!(
+            decrypt_streams(&obfuscate(plain, pieces)),
+            plain,
+            "failed with {pieces} pieces"
+        );
+    }
+}
+
+#[test]
+fn decodes_a_payload_whose_padding_was_dropped() {
+    // "abcd" encodes to "YWJjZA==": both pad characters are stripped above.
+    assert_eq!(decrypt_streams("#hYWJjZA"), "abcd");
+}
+
+#[test]
+fn returns_a_plain_url_untouched() {
+    let url = "https://cdn.example.org/video/1080.mp4";
+    assert_eq!(decrypt_streams(url), url);
+}
+
+#[test]
+fn parses_storyboard_cues_and_resolves_relative_images() {
+    let cues = parse_storyboard(
+        "WEBVTT\n\n00:00:01.500 --> 00:00:03.000\nsprites/0.jpg#xywh=150,75,150,75\n",
+        "https://hdrzk.org/storyboards/video/index.vtt",
+    );
+
+    assert_eq!(cues.len(), 1);
+    assert_eq!(cues[0].start_ms, 1_500);
+    assert_eq!(cues[0].end_ms, 3_000);
+    assert_eq!(
+        cues[0].image_url,
+        "https://hdrzk.org/storyboards/video/sprites/0.jpg"
+    );
+    assert_eq!(
+        (cues[0].x, cues[0].y, cues[0].width, cues[0].height),
+        (150, 75, 150, 75)
+    );
+}
+
+#[test]
+fn storyboard_handles_comma_timestamps_short_form_and_skips_malformed_cues() {
+    let vtt = "\
+WEBVTT
+
+bad --> 00:00:01.000
+ignored.jpg#xywh=0,0,10,10
+
+01:02,5 --> 01:05,250 align:start
+sprites/1.jpg#xywh=10,20,30,40
+
+00:01:05.250 --> 00:01:08.000
+sprites/2.jpg#xywh=bad,data
+
+00:01:08.000 --> 00:01:10.000
+
+00:01:10.000 --> 00:01:12.000
+00:01:12.000 --> 00:01:14.000
+sprites/3.jpg#xywh=1,2,3,4,5
+";
+    let cues = parse_storyboard(vtt, "https://hdrzk.org/vtt/index.vtt");
+    assert_eq!(cues.len(), 3);
+    assert_eq!(cues[0].start_ms, 62_500);
+    assert_eq!(cues[0].end_ms, 65_250);
+    assert_eq!(
+        (cues[0].x, cues[0].y, cues[0].width, cues[0].height),
+        (10, 20, 30, 40)
+    );
+    // Malformed or 5-element xywh falls back to default tile dimensions.
+    assert_eq!(
+        (cues[1].x, cues[1].y, cues[1].width, cues[1].height),
+        (0, 0, 150, 75)
+    );
+    assert_eq!(
+        (cues[2].x, cues[2].y, cues[2].width, cues[2].height),
+        (0, 0, 150, 75)
+    );
+}
