@@ -77,6 +77,7 @@ pub fn sign_out_confirm() -> View<Message> {
             Answer::Destructive,
             Message::ConfirmSignOut,
         )
+        .escape(Message::CloseModal)
         .into()
 }
 
@@ -84,6 +85,7 @@ pub fn session_only_notice() -> View<Message> {
     alert(tr!("account-session-only-title"))
         .body(tr!("account-session-only-body"))
         .answer(tr!("done"), Answer::Suggested, Message::CloseModal)
+        .escape(Message::CloseModal)
         .into()
 }
 
@@ -96,6 +98,7 @@ pub fn remove_history_confirm(id: &str, title: &str) -> View<Message> {
             Answer::Destructive,
             Message::HistoryConfirmRemove(id.to_owned()),
         )
+        .escape(Message::CloseModal)
         .into()
 }
 
@@ -181,7 +184,7 @@ pub fn quality_picker(modal: &QualityPickerModal) -> View<Message> {
 
 pub fn app_picker(modal: &AppPickerModal) -> View<Message> {
     let body: View<Message> = if modal.apps.is_empty() {
-        empty_state("dialog-question-symbolic", tr!("play-no-app-title"))
+        empty_state("dialog-information-symbolic", tr!("play-no-app-title"))
             .description(tr!("play-no-app-body"))
             .min_size(0.0, 200.0)
             .into()
@@ -337,7 +340,7 @@ pub fn comments(modal: &CommentsModal) -> View<Message> {
         )
         .min_size(0.0, 260.0),
         LoadState::Ready(page_data) if page_data.items.is_empty() => {
-            empty_state("user-available-symbolic", tr!("comments-empty"))
+            empty_state("mail-unread-symbolic", tr!("comments-empty"))
                 .min_size(0.0, 220.0)
                 .into()
         }

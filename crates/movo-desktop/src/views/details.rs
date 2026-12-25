@@ -520,7 +520,7 @@ fn schedule_group_expander(page_id: u64, idx: usize, group: &ScheduleGroup) -> V
                     if item.is_watched {
                         "object-select-symbolic"
                     } else {
-                        "radio-symbolic"
+                        "media-record-symbolic"
                     },
                     tr!("details-toggle-watched"),
                 )

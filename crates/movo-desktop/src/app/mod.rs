@@ -31,7 +31,7 @@ use movo_core::client::RezkaClient;
 use movo_core::client::models::MediaItem;
 use movo_core::storage::cache::ImageCache;
 use movo_core::storage::settings::AppSettings;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -50,7 +50,7 @@ pub struct MovoApp {
     pub(super) tray: Option<Tray>,
     pub(super) window_visible: bool,
     pub(super) window_size: (f32, f32),
-    pub(super) switcher_at_bottom: bool,
+    last_bottom_clearance: Cell<f32>,
     pub(super) signed_out_by_user: bool,
     pub(super) play_request_id: u64,
     pub(super) active_playbacks: usize,
@@ -104,7 +104,7 @@ impl MovoApp {
             tray,
             window_visible: true,
             window_size: (1160.0, 760.0),
-            switcher_at_bottom: false,
+            last_bottom_clearance: Cell::new(0.0),
             signed_out_by_user: false,
             play_request_id: 0,
             active_playbacks: 0,
@@ -134,8 +134,8 @@ impl MovoApp {
         app
     }
 
-    pub fn switcher_at_bottom(&self) -> bool {
-        self.switcher_at_bottom
+    pub fn bottom_clearance(&self) -> f32 {
+        self.last_bottom_clearance.get()
     }
 
     pub(super) fn alloc_page_id(&mut self) -> u64 {
@@ -204,25 +204,46 @@ impl MovoApp {
         }
     }
 
-    fn page_stack(&self, narrow: bool, bottom_bar: bool) -> Vec<Page<Message>> {
+    fn page_stack(
+        &self,
+        narrow: bool,
+        toolbar_h: f32,
+        bottom_clearance: f32,
+    ) -> Vec<Page<Message>> {
         let signed_in = self.client.user().is_some();
         let root_base = match self.area {
-            Area::Home => home::page(&self.home, &self.posters, narrow, bottom_bar),
+            Area::Home => home::page(
+                &self.home,
+                &self.posters,
+                narrow,
+                toolbar_h,
+                bottom_clearance,
+            ),
             Area::Catalog => catalog::page(&self.catalog, &self.posters, narrow),
-            Area::Collections => {
-                collections::page(&self.collections, &self.posters, narrow, bottom_bar)
-            }
+            Area::Collections => collections::page(
+                &self.collections,
+                &self.posters,
+                narrow,
+                toolbar_h,
+                bottom_clearance,
+            ),
             Area::Search => search::page(&self.search, &self.posters, narrow),
             Area::Favorites => favorites::page(
                 &self.favorites,
                 signed_in,
                 &self.posters,
                 narrow,
-                bottom_bar,
+                toolbar_h,
+                bottom_clearance,
             ),
-            Area::History => {
-                history::page(&self.history, signed_in, &self.posters, narrow, bottom_bar)
-            }
+            Area::History => history::page(
+                &self.history,
+                signed_in,
+                &self.posters,
+                narrow,
+                toolbar_h,
+                bottom_clearance,
+            ),
             Area::Notifications => notifications::page(&self.notifications, signed_in),
         };
         let root = apply_root_chrome(
@@ -237,7 +258,9 @@ impl MovoApp {
         for pushed in &self.stack {
             let page = match pushed {
                 PushedPage::Details(state) => details_view::page(state, &self.posters, narrow),
-                PushedPage::Listing(state) => listing::page(state, &self.posters, narrow),
+                PushedPage::Listing(state) => {
+                    listing::page(state, &self.posters, narrow, toolbar_h)
+                }
                 PushedPage::Actor(state) => actor::page(state, &self.posters),
             };
             pages.push(page);
@@ -328,12 +351,6 @@ impl App for MovoApp {
             Message::WindowGeometryChanged { width, height } => {
                 self.window_size = (width, height);
                 return false;
-            }
-            Message::SwitcherPlaced(at_bottom) => {
-                if self.switcher_at_bottom == at_bottom {
-                    return false;
-                }
-                self.switcher_at_bottom = at_bottom;
             }
             Message::Tray(event) => self.handle_tray_event(*event),
             Message::PostersLoaded => return self.posters.drain_completions(),
@@ -478,8 +495,10 @@ impl App for MovoApp {
     fn body(&self, cx: &Context) -> Body<Message> {
         let user = self.client.user();
         let narrow = cx.narrow();
-        let bottom_bar = narrow || self.switcher_at_bottom;
-        let pages = self.page_stack(narrow, bottom_bar);
+        let toolbar_h = meridian_toolkit::toolbar_height(cx.style().corner_scale);
+        let bottom_clearance = cx.bottom_clearance();
+        self.last_bottom_clearance.set(bottom_clearance);
+        let pages = self.page_stack(narrow, toolbar_h, bottom_clearance);
         let modal = self.modal.as_ref().map(|active| {
             render_modal(active, &self.settings, user.as_ref(), &self.posters).key("modal-sheet")
         });
@@ -487,12 +506,16 @@ impl App for MovoApp {
         let prefs_item =
             MenuItem::new(tr!("preferences"), Message::OpenSettings).shortcut("<Control>comma");
 
-        let root_bottom_bar_visible = bottom_bar && self.stack.is_empty();
+        let mini_bottom_clearance = if self.stack.is_empty() {
+            bottom_clearance
+        } else {
+            0.0
+        };
         let mini_player = self
             .player
             .as_ref()
             .filter(|session| session.mode == PlayerMode::Mini)
-            .map(|session| player_view::mini_overlay(session, narrow, root_bottom_bar_visible));
+            .map(|session| player_view::mini_overlay(session, narrow, mini_bottom_clearance));
         let modal_player = self
             .player
             .as_ref()

@@ -2,10 +2,9 @@ use crate::i18n::tr;
 use crate::message::Message;
 use crate::posters::PosterStore;
 use crate::ui::cards::{CardEntry, poster_box};
-use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view, signed_out_view};
 use crate::views::LoadState;
-use meridian_toolkit::{TOOLBAR, paint, prelude::*, style::DIM};
+use meridian_toolkit::{paint, prelude::*, style::DIM};
 use movo_core::client::SyncedHistory;
 use movo_core::client::models::{MediaItem, ServerHistoryEntry};
 use movo_core::storage::history::WatchHistory;
@@ -144,7 +143,8 @@ pub fn page(
     signed_in: bool,
     posters: &PosterStore,
     narrow: bool,
-    bottom_bar: bool,
+    toolbar_h: f32,
+    bottom_clearance: f32,
 ) -> Page<Message> {
     let title = tr!("nav-history");
     let refresh =
@@ -176,11 +176,6 @@ pub fn page(
             let rows = Arc::clone(entries);
             let poster_paths = Arc::clone(posters.ready_paths());
             let side_margin = if narrow { 16.0 } else { 24.0 };
-            let bottom_inset = if bottom_bar {
-                NARROW_BAR_CLEARANCE
-            } else {
-                0.0
-            };
             let list = lazy_grid(1, rows.len(), (1.0, HISTORY_ROW_HEIGHT), move |index| {
                 history_row(&rows[index], &poster_paths)
             })
@@ -194,7 +189,7 @@ pub fn page(
                 left: side_margin,
             });
             let scrolled = scroll(Axis::Down, list)
-                .scroll_insets(TOOLBAR, bottom_inset)
+                .scroll_insets(toolbar_h, bottom_clearance)
                 .on_scrolled_bounds(Message::HistoryScroll)
                 .expand()
                 .key("history-scroll");
@@ -295,7 +290,7 @@ fn history_row_actions(entry: &HistoryRowEntry) -> (View<Message>, View<Message>
         if entry.is_watched {
             "object-select-symbolic"
         } else {
-            "radio-symbolic"
+            "media-record-symbolic"
         },
         tr!("details-toggle-watched"),
     )
@@ -355,70 +350,4 @@ fn history_subtitle(entry: &ServerHistoryEntry) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{HISTORY_ROW_STRIDE_Y, HistoryState};
-    use movo_core::client::SyncedHistory;
-    use movo_core::client::models::ServerHistoryEntry;
-    use movo_core::storage::history::WatchHistory;
-
-    fn sample_synced(count: usize) -> SyncedHistory {
-        let entries = (0..count)
-            .map(|idx| ServerHistoryEntry {
-                id: format!("h-{idx}"),
-                title: format!("Title {idx}"),
-                url: format!("/films/{idx}-title.html"),
-                poster_url: Some(format!("https://cdn.example/poster-{idx}.jpg")),
-                info: Some(format!("Season 1, Episode {}", idx + 1)),
-                additional_info: None,
-                date: Some("2026-01-01".to_owned()),
-                is_watched: idx % 5 == 0,
-            })
-            .collect();
-        SyncedHistory {
-            entries,
-            local: WatchHistory::default(),
-        }
-    }
-
-    #[test]
-    fn visible_poster_urls_stay_bounded_and_advance_with_scroll() {
-        let mut state = HistoryState::default();
-        state.set_synced(&sample_synced(200));
-
-        let initial = state.visible_poster_urls();
-        assert!(initial.len() < 30, "expected bounded initial poster window");
-        assert_eq!(
-            initial.first().copied(),
-            Some("https://cdn.example/poster-0.jpg")
-        );
-
-        assert!(!state.update_scroll_metrics(8.0, 900.0));
-        assert!(state.update_scroll_metrics(HISTORY_ROW_STRIDE_Y * 40.0, 900.0));
-        let scrolled = state.visible_poster_urls();
-        assert!(scrolled.contains(&"https://cdn.example/poster-40.jpg"));
-        assert!(!scrolled.contains(&"https://cdn.example/poster-0.jpg"));
-    }
-
-    #[test]
-    fn watched_and_remove_updates_keep_continue_cards_in_sync() {
-        let mut state = HistoryState::default();
-        state.set_synced(&sample_synced(20));
-
-        assert_eq!(state.continue_cards().len(), 12);
-        assert!(state.set_watched("h-1", true));
-        assert!(
-            !state
-                .continue_cards()
-                .iter()
-                .any(|c| c.item.title == "Title 1")
-        );
-
-        assert!(state.remove_entry("h-2"));
-        assert!(
-            !state
-                .continue_cards()
-                .iter()
-                .any(|c| c.item.title == "Title 2")
-        );
-    }
-}
+mod tests;

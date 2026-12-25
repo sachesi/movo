@@ -1,7 +1,7 @@
 use crate::i18n::tr;
 use crate::message::{Area, Message};
 use crate::ui::{area_icon, area_title};
-use meridian_toolkit::{TOOLBAR, paint, prelude::*, style::control_radius};
+use meridian_toolkit::prelude::*;
 
 pub const PRIMARY_TABS: [Area; 5] = [
     Area::Home,
@@ -10,8 +10,6 @@ pub const PRIMARY_TABS: [Area; 5] = [
     Area::Favorites,
     Area::History,
 ];
-
-pub const NARROW_BAR_CLEARANCE: f32 = 58.0;
 
 pub fn apply_root_chrome(
     page: Page<Message>,
@@ -37,41 +35,24 @@ pub fn apply_root_chrome(
             .unwrap_or(usize::MAX);
         let switcher = view_switcher(names, chosen, |index| {
             Message::SelectArea(PRIMARY_TABS.get(index).copied().unwrap_or(Area::Home))
-        })
-        .on_placed(|placed| Message::SwitcherPlaced(placed.y > TOOLBAR));
+        });
         page.middle(switcher)
     }
 }
 
-fn notifications_toolbar_item(active: bool, unread: usize) -> View<Message> {
-    let btn = icon_button(
+fn notifications_toolbar_item(active: bool, unread: usize) -> Button<Message> {
+    let badge = if active {
+        0
+    } else {
+        u32::try_from(unread).unwrap_or(u32::MAX)
+    };
+    icon_button(
         "preferences-system-notifications-symbolic",
         tr!("nav-notifications"),
     )
     .active(active)
-    .on_press(Message::SelectArea(Area::Notifications));
-
-    let view = ToolbarItem::into_toolbar_item(btn);
-    if unread == 0 || active {
-        return view;
-    }
-    let badge_text = if unread > 99 {
-        "99+".to_owned()
-    } else {
-        unread.to_string()
-    };
-    let dot = overlay![
-        label(badge_text)
-            .font(Font::SMALL.bold().tabular())
-            .color(paint::ON_ACCENT)
-            .margin(Insets::xy(4.0, 0.0))
-    ]
-    .min_size(14.0, 14.0)
-    .radius(control_radius(14.0))
-    .background(paint::ACCENT)
-    .align(Align::End, Align::Start);
-
-    overlay![view, dot].into()
+    .badge(badge)
+    .on_press(Message::SelectArea(Area::Notifications))
 }
 
 pub fn narrow_bottom_bar(active: Area) -> View<Message> {
@@ -91,3 +72,6 @@ pub fn narrow_bottom_bar(active: Area) -> View<Message> {
         .slide_fade_transition(Spring::QUICK, 0.0, 16.0)
         .key("narrow-bottom-bar")
 }
+
+#[cfg(test)]
+mod tests;

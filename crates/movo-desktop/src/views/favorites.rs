@@ -3,10 +3,9 @@ use crate::message::Message;
 use crate::posters::PosterStore;
 use crate::ui::PAGE_MARGIN;
 use crate::ui::cards::poster_grid;
-use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view, signed_out_view};
 use crate::views::PagedItems;
-use meridian_toolkit::{TOOLBAR, prelude::*};
+use meridian_toolkit::prelude::*;
 use movo_core::client::models::FavoritesCollection;
 
 #[derive(Debug, Default)]
@@ -33,7 +32,8 @@ pub fn page(
     signed_in: bool,
     posters: &PosterStore,
     narrow: bool,
-    bottom_bar: bool,
+    toolbar_h: f32,
+    bottom_clearance: f32,
 ) -> Page<Message> {
     let title = tr!("nav-favorites");
     let refresh =
@@ -101,17 +101,12 @@ pub fn page(
         return Page::new(grid).title(title).pinned(bar).action(refresh);
     }
 
-    let bottom_inset = if bottom_bar {
-        NARROW_BAR_CLEARANCE
-    } else {
-        0.0
-    };
     let grid = poster_grid(
         &state.paged,
         posters.ready_paths(),
         narrow,
-        TOOLBAR,
-        bottom_inset,
+        toolbar_h,
+        bottom_clearance,
         Message::OpenMedia,
         Message::FavoritesScroll,
     );
