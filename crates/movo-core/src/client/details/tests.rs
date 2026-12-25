@@ -161,3 +161,113 @@ fn parse_schedules_html_matches_full_details_without_needing_media_id() {
     assert!(groups[0].items[0].is_watched);
     assert!(!groups[0].items[1].is_watched);
 }
+
+fn build_large_details_html(
+    actor_count: usize,
+    translator_count: usize,
+    season_count: usize,
+    episodes_per_season: usize,
+    related_count: usize,
+) -> String {
+    use std::fmt::Write as _;
+
+    let mut html = String::with_capacity(192 * 1024);
+    html.push_str(
+        r#"<!DOCTYPE html><html><head><meta property="og:type" content="video.tv_series"></head><body>
+        <div id="user-favorites-holder" data-post_id="9001"></div>
+        <div class="b-post__title"><h1>Large Series</h1></div>
+        <div class="b-post__origtitle">Large Series Original</div>
+        <div class="b-post__description_text">Detailed synopsis for large HTML parsing.</div>
+        <div class="b-sidecover"><a href="/posters/hq/9001.jpg"><img data-src="/posters/9001.jpg"></a></div>
+        <div class="b-post__rating"><span class="num">8.7</span></div>
+        <table class="b-post__info">
+          <tr><td>Дата выхода:</td><td><a href="/year/2025/">2025</a></td></tr>
+          <tr><td>Страна:</td><td><a href="/country/us/">США</a>, <a href="/country/uk/">Великобритания</a></td></tr>
+          <tr><td>Жанр:</td><td><a href="/genre/drama/">Драма</a>, <a href="/genre/sci-fi/">Фантастика</a></td></tr>
+          <tr><td>Время:</td><td>52 мин.</td></tr>
+          <tr><td>Рейтинги:</td><td><span>IMDb: 8.6 (123 456)</span><span>Кинопоиск: 8.4 (45 678)</span></td></tr>
+          <tr><td>В ролях актеры:</td><td>"#,
+    );
+    for idx in 0..actor_count {
+        let _ = write!(
+            html,
+            r#"<span class="person-name-item" data-photo="/p/{idx}.jpg"><a href="/person/{idx}/"><span>Actor {idx}</span></a></span>"#
+        );
+    }
+    html.push_str(r#"</td></tr></table><ul id="translators-list">"#);
+    for idx in 1..=translator_count {
+        let premium = if idx % 5 == 0 {
+            " b-prem_translator"
+        } else {
+            ""
+        };
+        let _ = write!(
+            html,
+            r#"<li class="b-translator__item{premium}" data-translator_id="{idx}" data-camrip="0" data-ad="0" data-director="0">Voice {idx}</li>"#
+        );
+    }
+    html.push_str("</ul>");
+    for season in 1..=season_count {
+        let _ = write!(
+            html,
+            r#"<div class="b-post__schedule_block"><div class="b-post__schedule_block_title"><span class="title">Season {season}</span></div><table>"#
+        );
+        for ep in 1..=episodes_per_season {
+            let watched = if ep % 3 == 0 { " watched" } else { "" };
+            let _ = write!(
+                html,
+                r#"<tr><td>{ep} серия</td><td><b>Episode {season}-{ep}</b><span>Ep {season}.{ep}</span></td><td><i class="b-watch{watched}" data-id="s{season}e{ep}"></i></td><td>1 Jan</td><td><span class="exists-episode">✓</span></td></tr>"#
+            );
+        }
+        html.push_str("</table></div>");
+    }
+    html.push_str(r#"<div class="b-content__inline_items">"#);
+    for idx in 1..=related_count {
+        let _ = write!(
+            html,
+            r#"<div class="b-content__inline_item"><div class="b-content__inline_item-cover"><a href="/series/{idx}-related.html"><img data-src="/rel/{idx}.jpg"><span class="cat series">Series</span><span class="rating">7.9</span></a></div><div class="b-content__inline_item-link"><a href="/series/{idx}-related.html">Related {idx}</a><div>2024, США, Драма</div></div></div>"#
+        );
+    }
+    html.push_str("</div></body></html>");
+    html
+}
+
+#[test]
+fn parse_details_large_html_fixture_throughput() {
+    use std::time::{Duration, Instant};
+
+    let html = build_large_details_html(80, 40, 10, 24, 60);
+    assert!(html.len() > 40_000, "fixture should be large HTML");
+
+    let iterations = 10;
+    let start = Instant::now();
+    let mut last = None;
+    for _ in 0..iterations {
+        let parsed = parse_details_html(
+            &html,
+            "https://example.test/series/9001-large-benchmark.html",
+        )
+        .unwrap();
+        last = Some(parsed);
+    }
+    let elapsed = start.elapsed();
+
+    let details = last.unwrap();
+    assert_eq!(details.id, 9001);
+    assert_eq!(details.actors_details.len(), 80);
+    assert_eq!(details.translators.len(), 40);
+    assert_eq!(details.schedules.len(), 10);
+    assert_eq!(
+        details
+            .schedules
+            .iter()
+            .map(|group| group.items.len())
+            .sum::<usize>(),
+        240
+    );
+    assert_eq!(details.related.len(), 60);
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "parsing large details HTML {iterations} times took {elapsed:?}"
+    );
+}

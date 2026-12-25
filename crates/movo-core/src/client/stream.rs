@@ -262,12 +262,14 @@ async fn fetch_storyboard_cues(session: &RezkaSession, url: Option<&str>) -> Vec
 
 fn parse_storyboard(vtt: &str, source_url: &str) -> Vec<StoryboardCue> {
     let source = url::Url::parse(source_url).ok();
-    let mut cues = Vec::new();
+    let mut cues = Vec::with_capacity(vtt.len() / 64);
     let mut lines = vtt.lines().map(str::trim);
     let mut prev = match lines.next() {
         Some(line) => line,
         None => return cues,
     };
+    let mut last_image: Option<&str> = None;
+    let mut last_url = String::new();
     for next in lines {
         if let Some((start, end)) = prev.split_once(" --> ") {
             if let (Some(start_ms), Some(end_ms)) = (
@@ -276,16 +278,19 @@ fn parse_storyboard(vtt: &str, source_url: &str) -> Vec<StoryboardCue> {
             ) {
                 if !next.is_empty() && !next.contains(" --> ") {
                     let (image, fragment) = next.split_once('#').unwrap_or((next, ""));
-                    let image_url = source
-                        .as_ref()
-                        .and_then(|base| base.join(image).ok())
-                        .map(String::from)
-                        .unwrap_or_else(|| image.to_string());
+                    if last_image != Some(image) {
+                        last_url = source
+                            .as_ref()
+                            .and_then(|base| base.join(image).ok())
+                            .map(String::from)
+                            .unwrap_or_else(|| image.to_string());
+                        last_image = Some(image);
+                    }
                     let (x, y, width, height) = parse_xywh(fragment).unwrap_or((0, 0, 150, 75));
                     cues.push(StoryboardCue {
                         start_ms,
                         end_ms,
-                        image_url,
+                        image_url: last_url.clone(),
                         x,
                         y,
                         width,
