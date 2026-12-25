@@ -651,3 +651,30 @@ async fn catalog_country_filter_combines_country_and_category() {
         .unwrap_or_default()
         .contains("Япония")));
 }
+
+#[tokio::test]
+async fn fetch_schedules_fast_path_matches_details_schedules() {
+    let (provider, client) = start();
+    let url = page_of(&provider, 1);
+    let details = client.fetch_details(&url).await.unwrap();
+    let fast = movo_core::client::details::fetch_schedules(client.session(), &url)
+        .await
+        .unwrap();
+    assert!(!details.schedules.is_empty());
+    assert_eq!(fast.len(), details.schedules.len());
+    assert_eq!(fast[0].name, details.schedules[0].name);
+    assert_eq!(fast[0].items.len(), details.schedules[0].items.len());
+}
+
+#[tokio::test]
+async fn fetch_details_preserves_provider_error_kind_on_http_error() {
+    let (provider, client) = start();
+    provider.inject(Fault::always("films", FaultKind::Status(403)));
+
+    let error = client
+        .fetch_details(&page_of(&provider, 4))
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Provider);
+}

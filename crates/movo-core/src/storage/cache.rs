@@ -37,12 +37,7 @@ impl ImageCache {
     }
 
     pub fn get(url: &str) -> Option<Vec<u8>> {
-        let path = Self::key_path(url);
-        if path.exists() {
-            fs::read(path).ok()
-        } else {
-            None
-        }
+        read_cached(&Self::key_path(url))
     }
 
     /// Path to an already-cached poster file on disk, if present.
@@ -85,6 +80,10 @@ impl ImageCache {
     }
 }
 
+fn read_cached(path: &Path) -> Option<Vec<u8>> {
+    fs::read(path).ok()
+}
+
 fn trim_dir(dir: &Path, max_bytes: u64) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -115,9 +114,26 @@ fn trim_dir(dir: &Path, max_bytes: u64) {
 
 #[cfg(test)]
 mod tests {
-    use super::trim_dir;
+    use super::{read_cached, trim_dir};
     use std::fs;
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn read_cached_returns_bytes_when_present_and_none_when_missing() {
+        let dir = std::env::temp_dir().join(format!("movo-cache-read-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let missing = dir.join("missing.img");
+        assert_eq!(read_cached(&missing), None);
+
+        let present = dir.join("poster.img");
+        fs::write(&present, b"poster-bytes").unwrap();
+        assert_eq!(
+            read_cached(&present).as_deref(),
+            Some(b"poster-bytes".as_slice())
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn trimming_removes_the_oldest_until_it_fits() {
