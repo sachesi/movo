@@ -18,6 +18,9 @@ pub(super) const DEFAULT_USER_AGENT: &str =
     "Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
 pub const OFFICIAL_MIRROR: &str = "https://hdrzk.org";
 
+/// Maximum time to wait for a TCP + TLS handshake before trying the next attempt.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// First retry waits this long; each further attempt doubles it.
 const RETRY_BASE_DELAY: Duration = Duration::from_millis(300);
 
@@ -50,11 +53,9 @@ static ANUBIS_INFLIGHT: OnceLock<tokio::sync::Mutex<HashMap<String, Arc<tokio::s
 
 #[derive(Clone)]
 pub struct RezkaSession {
+    /// Redirects are handled manually so Set-Cookie headers on 302 responses
+    /// (including Anubis clearance cookies) are captured before following.
     client: reqwest::Client,
-    /// Client that does NOT follow redirects — used for the Anubis
-    /// pass-challenge call, whose 302 carries the clearance Set-Cookie that
-    /// would be hidden if followed.
-    pass_client: reqwest::Client,
     cookie_jar: Arc<SharedCookieJar>,
     base_url: String,
     throttle: Arc<Throttle>,
@@ -115,7 +116,8 @@ impl RezkaSession {
         let headers = Self::default_headers();
 
         let client = reqwest::Client::builder()
-            .default_headers(headers.clone())
+            .default_headers(headers)
+            .connect_timeout(CONNECT_TIMEOUT.min(timeout))
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
             .gzip(true)
@@ -123,18 +125,8 @@ impl RezkaSession {
             .build()
             .expect("Failed to build reqwest HTTP client");
 
-        let pass_client = reqwest::Client::builder()
-            .default_headers(headers)
-            .timeout(timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .gzip(true)
-            .brotli(true)
-            .build()
-            .expect("Failed to build Anubis pass-challenge HTTP client");
-
         Self {
             client,
-            pass_client,
             cookie_jar,
             base_url: base,
             throttle: Arc::new(throttle),
@@ -239,7 +231,7 @@ impl RezkaSession {
         body: &str,
         full_url: &str,
         rejected_clearance: Option<&str>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ClientError> {
         let has_fresh_clearance = || {
             self.anubis_clearance_token(full_url)
                 .is_some_and(|token| Some(token.as_str()) != rejected_clearance)
@@ -271,7 +263,9 @@ impl RezkaSession {
         // Drop any rejected clearance cookie before solving so pass_anubis verifies a fresh one.
         self.cookie_jar.remove_anubis_cookies();
         log::info!("Anubis challenge encountered for {}, solving...", full_url);
-        let solution = anubis::extract_and_solve(&self.base_url, body, full_url).await?;
+        let solution = anubis::extract_and_solve(&self.base_url, body, full_url)
+            .await
+            .map_err(|err| ClientError::new(ErrorKind::Provider, err))?;
         self.pass_anubis(&solution, full_url).await
     }
 
@@ -279,9 +273,13 @@ impl RezkaSession {
     /// following the 302 would hide the Set-Cookie header. Only the
     /// verification cookie is echoed; any clearance Set-Cookie is captured and
     /// stored in the jar manually.
-    async fn pass_anubis(&self, solution: &AnubisSolution, full_url: &str) -> Result<(), String> {
+    async fn pass_anubis(
+        &self,
+        solution: &AnubisSolution,
+        full_url: &str,
+    ) -> Result<(), ClientError> {
         let mut pass_req = self
-            .pass_client
+            .client
             .get(&solution.pass_url)
             .query(&[
                 ("id", solution.challenge_id.as_str()),
@@ -314,7 +312,7 @@ impl RezkaSession {
         let resp = pass_req
             .send()
             .await
-            .map_err(|e| format!("Failed to send Anubis pass challenge: {}", e.without_url()))?;
+            .map_err(|e| Self::transport_error("Failed to send Anubis pass challenge", e))?;
 
         // Store any clearance cookies set on the (non-redirected) response.
         let cookie_url = Url::parse(&solution.pass_url)
@@ -326,9 +324,12 @@ impl RezkaSession {
             }
         }
         if !self.has_anubis_clearance(full_url) {
-            return Err(format!(
-                "Anubis clearance cookie not obtained after solving for {}",
-                full_url
+            return Err(ClientError::new(
+                ErrorKind::Provider,
+                format!(
+                    "Anubis clearance cookie not obtained after solving for {}",
+                    full_url
+                ),
             ));
         }
         Ok(())
@@ -415,7 +416,7 @@ impl RezkaSession {
             );
             self.solve_anubis_challenge(&html, full_url, prior_clearance.as_deref())
                 .await
-                .map_err(|e| AttemptError::Fatal(ClientError::from(e)))?;
+                .map_err(AttemptError::Fatal)?;
 
             // Re-fetch the target URL now that the clearance cookie is stored
             let (status, content_type, final_html) = self
@@ -543,7 +544,7 @@ impl RezkaSession {
             );
             self.solve_anubis_challenge(&body, full_url, prior_clearance.as_deref())
                 .await
-                .map_err(|e| AttemptError::Fatal(ClientError::from(e)))?;
+                .map_err(AttemptError::Fatal)?;
 
             // Retry original post after passing PoW
             let (status, content_type, body) = self
@@ -688,14 +689,19 @@ impl RezkaSession {
             .chars()
             .take(80)
             .collect();
-        let mut body = Vec::new();
+        let hint = response.content_length().map_or(0, |len| {
+            usize::try_from(len)
+                .unwrap_or(MAX_RESPONSE_BYTES)
+                .min(MAX_RESPONSE_BYTES)
+        });
+        let mut body = Vec::with_capacity(hint);
         let mut response = response;
         while let Some(chunk) = response
             .chunk()
             .await
             .map_err(|error| Self::transport_error("Failed to read HTTP response", error))?
         {
-            if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            if body.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
                 return Err(ClientError::new(
                     ErrorKind::Network,
                     format!("HTTP response exceeded {} bytes", MAX_RESPONSE_BYTES),
@@ -705,7 +711,8 @@ impl RezkaSession {
         }
         // Matches what `Response::text` does: the provider labels pages UTF-8
         // and a stray byte should not lose the whole page.
-        let body = String::from_utf8_lossy(&body).into_owned();
+        let body = String::from_utf8(body)
+            .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
         Ok((status, content_type, body))
     }
 
@@ -1281,6 +1288,61 @@ mod tests {
         release_tx.send(()).unwrap();
         assert_eq!(home_task.await.unwrap().unwrap(), "ok");
         assert_eq!(session.authenticated_user_id().as_deref(), Some("42"));
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn redirect_loop_stops_after_max_redirects() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let expected_hits = MAX_REDIRECTS + 1;
+        let server = std::thread::spawn(move || {
+            let mut hits = 0;
+            for _ in 0..expected_hits {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                hits += 1;
+                let mut buf = [0; 4096];
+                let _ = stream.read(&mut buf);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 302 Found\r\nLocation: /loop\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            }
+            hits
+        });
+
+        let session = RezkaSession::new_for_test(&base_url);
+        let error = session
+            .post_ajax_once("loop", &[("k", "v")])
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.kind, crate::error::ErrorKind::Network);
+        assert!(error.message.contains("exceeded"), "{error}");
+        assert_eq!(server.join().unwrap(), expected_hits);
+    }
+
+    #[tokio::test]
+    async fn response_with_invalid_utf8_replaces_stray_bytes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0; 4096];
+            let _ = stream.read(&mut buf);
+            let payload = b"hi \xff ok";
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                payload.len()
+            );
+            let _ = stream.write_all(header.as_bytes());
+            let _ = stream.write_all(payload);
+        });
+
+        let session = RezkaSession::new_for_test(&base_url);
+        assert_eq!(session.get_html("page").await.unwrap(), "hi \u{FFFD} ok");
         server.join().unwrap();
     }
 }

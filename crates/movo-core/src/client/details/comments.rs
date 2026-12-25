@@ -1,5 +1,6 @@
 use super::super::models::{Comment, CommentsPage};
 use super::super::session::RezkaSession;
+use crate::error::{ClientError, ErrorKind};
 use scraper::{Html, Selector};
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -27,14 +28,14 @@ pub async fn fetch_comments(
     session: &RezkaSession,
     post_id: i64,
     page: usize,
-) -> Result<CommentsPage, String> {
+) -> Result<CommentsPage, ClientError> {
     let response = session
         .get_html(&format!(
             "ajax/get_comments?news_id={post_id}&cstart={page}&type=0&comment_id=0&skin=hdrezka"
         ))
         .await?;
     let value: Value = serde_json::from_str(&response)
-        .map_err(|_| "Comments response was malformed".to_string())?;
+        .map_err(|_| ClientError::new(ErrorKind::Provider, "Comments response was malformed"))?;
     let mut page = parse_comments(
         value
             .get("comments")
@@ -120,7 +121,7 @@ fn parse_comments(html: &str, navigation: &str, page: usize) -> CommentsPage {
     }
 }
 
-pub async fn like_comment(session: &RezkaSession, id: &str) -> Result<(), String> {
+pub async fn like_comment(session: &RezkaSession, id: &str) -> Result<(), ClientError> {
     crate::client::details::require_success(
         &session
             .post_ajax_once("engine/ajax/comments_like.php", &[("id", id)])

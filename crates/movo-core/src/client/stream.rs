@@ -1,6 +1,7 @@
 use super::cdn;
 use super::models::{StoryboardCue, StreamBundle, StreamEntry, SubtitleTrack, Translator};
 use super::session::RezkaSession;
+use crate::error::{ClientError, ErrorKind};
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
 use serde_json::Value;
@@ -38,7 +39,7 @@ pub async fn fetch_movie_stream(
     session: &RezkaSession,
     post_id: i64,
     translator: &Translator,
-) -> Result<StreamBundle, String> {
+) -> Result<StreamBundle, ClientError> {
     fetch_movie_stream_with_options(session, post_id, translator, true).await
 }
 
@@ -47,7 +48,7 @@ pub async fn fetch_movie_stream_with_options(
     post_id: i64,
     translator: &Translator,
     include_storyboard: bool,
-) -> Result<StreamBundle, String> {
+) -> Result<StreamBundle, ClientError> {
     let tr_id = if translator.id <= 0 {
         238
     } else {
@@ -81,7 +82,7 @@ pub async fn fetch_episode_stream(
     translator_id: i64,
     season: i64,
     episode: i64,
-) -> Result<StreamBundle, String> {
+) -> Result<StreamBundle, ClientError> {
     fetch_episode_stream_with_options(session, post_id, translator_id, season, episode, true).await
 }
 
@@ -92,7 +93,7 @@ pub async fn fetch_episode_stream_with_options(
     season: i64,
     episode: i64,
     include_storyboard: bool,
-) -> Result<StreamBundle, String> {
+) -> Result<StreamBundle, ClientError> {
     let tr_id = if translator_id <= 0 {
         238
     } else {
@@ -148,9 +149,13 @@ pub fn parse_stream_json(
     translator_id: i64,
     season: Option<i64>,
     episode: Option<i64>,
-) -> Result<StreamBundle, String> {
-    let parsed: Value = serde_json::from_str(json_str)
-        .map_err(|e| format!("Failed to parse stream JSON: {}", e))?;
+) -> Result<StreamBundle, ClientError> {
+    let parsed: Value = serde_json::from_str(json_str).map_err(|e| {
+        ClientError::new(
+            ErrorKind::Provider,
+            format!("Failed to parse stream JSON: {}", e),
+        )
+    })?;
 
     if !parsed
         .get("success")
@@ -161,7 +166,10 @@ pub fn parse_stream_json(
             .get("message")
             .and_then(|m| m.as_str())
             .unwrap_or("Unknown error");
-        return Err(format!("Stream request failed: {}", msg));
+        return Err(ClientError::new(
+            ErrorKind::Other,
+            format!("Stream request failed: {}", msg),
+        ));
     }
 
     // If the response contains a `streams` object (some mirrors return the
@@ -255,71 +263,101 @@ async fn fetch_storyboard_cues(session: &RezkaSession, url: Option<&str>) -> Vec
 fn parse_storyboard(vtt: &str, source_url: &str) -> Vec<StoryboardCue> {
     let source = url::Url::parse(source_url).ok();
     let mut cues = Vec::new();
-    let lines = vtt.lines().map(str::trim).collect::<Vec<_>>();
-    for window in lines.windows(2) {
-        let Some((start, end)) = window[0].split_once(" --> ") else {
-            continue;
-        };
-        let Some(start_ms) = parse_timestamp(start) else {
-            continue;
-        };
-        let Some(end_ms) = end.split_whitespace().next().and_then(parse_timestamp) else {
-            continue;
-        };
-        let (image, fragment) = window[1].split_once('#').unwrap_or((window[1], ""));
-        let image_url = source
-            .as_ref()
-            .and_then(|base| base.join(image).ok())
-            .map(|url| url.to_string())
-            .unwrap_or_else(|| image.to_string());
-        let dimensions = fragment
-            .strip_prefix("xywh=")
-            .and_then(|value| {
-                let values = value
-                    .split(',')
-                    .filter_map(|part| part.parse().ok())
-                    .collect::<Vec<u32>>();
-                (values.len() == 4).then(|| (values[0], values[1], values[2], values[3]))
-            })
-            .unwrap_or((0, 0, 150, 75));
-        cues.push(StoryboardCue {
-            start_ms,
-            end_ms,
-            image_url,
-            x: dimensions.0,
-            y: dimensions.1,
-            width: dimensions.2,
-            height: dimensions.3,
-        });
+    let mut lines = vtt.lines().map(str::trim);
+    let mut prev = match lines.next() {
+        Some(line) => line,
+        None => return cues,
+    };
+    for next in lines {
+        if let Some((start, end)) = prev.split_once(" --> ") {
+            if let (Some(start_ms), Some(end_ms)) = (
+                parse_timestamp(start.trim()),
+                end.split_whitespace().next().and_then(parse_timestamp),
+            ) {
+                if !next.is_empty() && !next.contains(" --> ") {
+                    let (image, fragment) = next.split_once('#').unwrap_or((next, ""));
+                    let image_url = source
+                        .as_ref()
+                        .and_then(|base| base.join(image).ok())
+                        .map(String::from)
+                        .unwrap_or_else(|| image.to_string());
+                    let (x, y, width, height) = parse_xywh(fragment).unwrap_or((0, 0, 150, 75));
+                    cues.push(StoryboardCue {
+                        start_ms,
+                        end_ms,
+                        image_url,
+                        x,
+                        y,
+                        width,
+                        height,
+                    });
+                }
+            }
+        }
+        prev = next;
     }
     cues
 }
 
-fn parse_timestamp(value: &str) -> Option<u64> {
-    let normalized = value.replace(',', ".");
-    let parts = normalized.split(':').collect::<Vec<_>>();
-    let (hours, minutes, seconds) = match parts.as_slice() {
-        [minutes, seconds] => (
-            0,
-            minutes.parse::<u64>().ok()?,
-            seconds.parse::<f64>().ok()?,
-        ),
-        [hours, minutes, seconds] => (
-            hours.parse().ok()?,
-            minutes.parse().ok()?,
-            seconds.parse().ok()?,
-        ),
-        _ => return None,
-    };
-    Some(hours * 3_600_000 + minutes * 60_000 + (seconds * 1_000.0) as u64)
+fn parse_xywh(fragment: &str) -> Option<(u32, u32, u32, u32)> {
+    let mut parts = fragment.strip_prefix("xywh=")?.split(',');
+    let x = parts.next()?.parse().ok()?;
+    let y = parts.next()?.parse().ok()?;
+    let w = parts.next()?.parse().ok()?;
+    let h = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((x, y, w, h))
 }
 
-fn decoded_url(parsed: &Value) -> Result<String, String> {
+fn parse_timestamp(value: &str) -> Option<u64> {
+    let mut parts = value.split(':');
+    let first = parts.next()?;
+    let second = parts.next()?;
+    let (hours, minutes, sec_part) = match (parts.next(), parts.next()) {
+        (None, _) => (0u64, first.parse::<u64>().ok()?, second),
+        (Some(third), None) => (
+            first.parse::<u64>().ok()?,
+            second.parse::<u64>().ok()?,
+            third,
+        ),
+        (Some(_), Some(_)) => return None,
+    };
+    let (whole_secs, frac_ms) = match sec_part.split_once(['.', ',']) {
+        Some((secs, frac)) => {
+            if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let whole = secs.parse::<u64>().ok()?;
+            let mut ms = 0u64;
+            let bytes = frac.as_bytes();
+            for i in 0..3 {
+                let digit = bytes.get(i).map_or(0, |b| u64::from(b - b'0'));
+                ms = ms * 10 + digit;
+            }
+            (whole, ms)
+        }
+        None => (sec_part.parse::<u64>().ok()?, 0),
+    };
+    hours
+        .checked_mul(3_600_000)?
+        .checked_add(minutes.checked_mul(60_000)?)?
+        .checked_add(whole_secs.checked_mul(1_000)?)?
+        .checked_add(frac_ms)
+}
+
+fn decoded_url(parsed: &Value) -> Result<String, ClientError> {
     parsed
         .get("url")
         .and_then(Value::as_str)
         .map(decrypt_streams)
-        .ok_or_else(|| "No stream URL found (may be restricted or require login)".to_string())
+        .ok_or_else(|| {
+            ClientError::new(
+                ErrorKind::Other,
+                "No stream URL found (may be restricted or require login)",
+            )
+        })
 }
 
 /// Decodes the obfuscated stream list the player endpoint returns.
@@ -603,6 +641,45 @@ mod tests {
         assert_eq!(
             (cues[0].x, cues[0].y, cues[0].width, cues[0].height),
             (150, 75, 150, 75)
+        );
+    }
+
+    #[test]
+    fn storyboard_handles_comma_timestamps_short_form_and_skips_malformed_cues() {
+        let vtt = "\
+WEBVTT
+
+bad --> 00:00:01.000
+ignored.jpg#xywh=0,0,10,10
+
+01:02,5 --> 01:05,250 align:start
+sprites/1.jpg#xywh=10,20,30,40
+
+00:01:05.250 --> 00:01:08.000
+sprites/2.jpg#xywh=bad,data
+
+00:01:08.000 --> 00:01:10.000
+
+00:01:10.000 --> 00:01:12.000
+00:01:12.000 --> 00:01:14.000
+sprites/3.jpg#xywh=1,2,3,4,5
+";
+        let cues = parse_storyboard(vtt, "https://hdrzk.org/vtt/index.vtt");
+        assert_eq!(cues.len(), 3);
+        assert_eq!(cues[0].start_ms, 62_500);
+        assert_eq!(cues[0].end_ms, 65_250);
+        assert_eq!(
+            (cues[0].x, cues[0].y, cues[0].width, cues[0].height),
+            (10, 20, 30, 40)
+        );
+        // Malformed or 5-element xywh falls back to default tile dimensions.
+        assert_eq!(
+            (cues[1].x, cues[1].y, cues[1].width, cues[1].height),
+            (0, 0, 150, 75)
+        );
+        assert_eq!(
+            (cues[2].x, cues[2].y, cues[2].width, cues[2].height),
+            (0, 0, 150, 75)
         );
     }
 }

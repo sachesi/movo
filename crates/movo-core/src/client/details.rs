@@ -4,6 +4,7 @@ use super::models::{
     VoiceRating,
 };
 use super::session::RezkaSession;
+use crate::error::{ClientError, ErrorKind};
 use regex::Regex;
 use scraper::{Html, Selector};
 use serde_json::Value;
@@ -88,7 +89,7 @@ pub use episodes::fetch_episodes;
 use episodes::{request_episodes, Episodes};
 pub use schedule::{labelled_position, mark_scheduled, schedule_item_for};
 
-pub async fn fetch_details(session: &RezkaSession, url: &str) -> Result<MediaDetails, String> {
+pub async fn fetch_details(session: &RezkaSession, url: &str) -> Result<MediaDetails, ClientError> {
     let html_content = session.get_html(url).await?;
     let mut details = parse_details_html(&html_content, url)?;
     details.poster_url = details
@@ -138,16 +139,26 @@ fn take_first_episodes(details: &mut MediaDetails, reply: Episodes) {
 pub async fn fetch_schedules(
     session: &RezkaSession,
     url: &str,
-) -> Result<Vec<ScheduleGroup>, String> {
+) -> Result<Vec<ScheduleGroup>, ClientError> {
     let html = session.get_html(url).await?;
-    Ok(parse_details_html(&html, url)?.schedules)
+    Ok(parse_schedules_html(&html))
 }
 
-pub fn parse_details_html(html: &str, url: &str) -> Result<MediaDetails, String> {
+/// Parses only the episode schedule tables from a title's HTML document.
+pub fn parse_schedules_html(html: &str) -> Vec<ScheduleGroup> {
+    let document = Html::parse_document(html);
+    schedule::parse_schedules(&document)
+}
+
+pub fn parse_details_html(html: &str, url: &str) -> Result<MediaDetails, ClientError> {
     let document = Html::parse_document(html);
 
-    let id = extract_post_id(&document, url)
-        .ok_or_else(|| "The provider page has no valid media ID".to_string())?;
+    let id = extract_post_id(&document, url).ok_or_else(|| {
+        ClientError::new(
+            ErrorKind::Provider,
+            "The provider page has no valid media ID",
+        )
+    })?;
 
     let title = document
         .select(&TITLE_SEL)
@@ -234,29 +245,13 @@ pub fn parse_details_html(html: &str, url: &str) -> Result<MediaDetails, String>
                     }
                 }
             } else if key.contains("страна") {
-                countries = val_cell
-                    .select(&A_SEL)
-                    .map(|a| a.text().collect::<String>().trim().to_string())
-                    .collect();
-                country_links = linked_items(val_cell);
+                (countries, country_links) = linked_names_and_items(val_cell);
             } else if key.contains("жанр") {
-                genres = val_cell
-                    .select(&A_SEL)
-                    .map(|a| a.text().collect::<String>().trim().to_string())
-                    .collect();
-                genre_links = linked_items(val_cell);
+                (genres, genre_links) = linked_names_and_items(val_cell);
             } else if key.contains("режиссер") {
-                directors = val_cell
-                    .select(&A_SEL)
-                    .map(|a| a.text().collect::<String>().trim().to_string())
-                    .collect();
-                directors_details = people(val_cell);
+                (directors, directors_details) = people_with_names(val_cell);
             } else if key.contains("в ролях") {
-                actors = val_cell
-                    .select(&A_SEL)
-                    .map(|a| a.text().collect::<String>().trim().to_string())
-                    .collect();
-                actors_details = people(val_cell);
+                (actors, actors_details) = people_with_names(val_cell);
             } else if key.contains("входит в списки") {
                 included_in = linked_items(val_cell);
             } else if key.contains("из серии") {
@@ -411,6 +406,30 @@ fn flag(value: Option<&str>) -> bool {
     matches!(value, Some(value) if value != "0" && !value.is_empty())
 }
 
+fn linked_names_and_items(cell: &scraper::ElementRef<'_>) -> (Vec<String>, Vec<LinkedItem>) {
+    let mut names = Vec::new();
+    let mut items = Vec::new();
+    for link in cell.select(&A_SEL) {
+        let name = link.text().collect::<String>().trim().to_string();
+        if let Some(href) = link.value().attr("href") {
+            if !name.is_empty() {
+                items.push(LinkedItem {
+                    name: name.clone(),
+                    url: href.to_string(),
+                });
+            }
+        }
+        names.push(name);
+    }
+    (names, items)
+}
+
+fn people_with_names(cell: &scraper::ElementRef<'_>) -> (Vec<String>, Vec<Person>) {
+    let items = people(cell);
+    let names = items.iter().map(|person| person.name.clone()).collect();
+    (names, items)
+}
+
 fn linked_items(cell: &scraper::ElementRef<'_>) -> Vec<LinkedItem> {
     cell.select(&A_HREF_SEL)
         .filter_map(|link| {
@@ -504,13 +523,16 @@ fn parse_voice_ratings(document: &Html) -> Vec<VoiceRating> {
         .collect()
 }
 
-pub async fn fetch_trailer(session: &RezkaSession, post_id: i64) -> Result<Option<String>, String> {
+pub async fn fetch_trailer(
+    session: &RezkaSession,
+    post_id: i64,
+) -> Result<Option<String>, ClientError> {
     let id = post_id.to_string();
     let response = session
         .post_ajax("engine/ajax/gettrailervideo.php", &[("id", &id)])
         .await?;
     let value: Value = serde_json::from_str(&response)
-        .map_err(|_| "Trailer response was malformed".to_string())?;
+        .map_err(|_| ClientError::new(ErrorKind::Provider, "Trailer response was malformed"))?;
     if value.get("success").and_then(Value::as_bool) != Some(true) {
         return Ok(None);
     }
@@ -521,9 +543,16 @@ pub async fn fetch_trailer(session: &RezkaSession, post_id: i64) -> Result<Optio
     Ok(TRAILER_URL.find(code).map(|url| url.as_str().to_string()))
 }
 
-pub async fn post_rating(session: &RezkaSession, post_id: i64, rating: u8) -> Result<(), String> {
+pub async fn post_rating(
+    session: &RezkaSession,
+    post_id: i64,
+    rating: u8,
+) -> Result<(), ClientError> {
     if !(1..=10).contains(&rating) {
-        return Err("Rating must be between 1 and 10".to_string());
+        return Err(ClientError::new(
+            ErrorKind::Other,
+            "Rating must be between 1 and 10",
+        ));
     }
     let id = post_id.to_string();
     let rating = rating.to_string();
@@ -538,13 +567,13 @@ pub async fn post_rating(session: &RezkaSession, post_id: i64, rating: u8) -> Re
     )
 }
 
-fn require_success(response: &str, fallback: &str) -> Result<(), String> {
+fn require_success(response: &str, fallback: &str) -> Result<(), ClientError> {
     let value: Value = serde_json::from_str(response)
-        .map_err(|_| "Provider response was malformed".to_string())?;
+        .map_err(|_| ClientError::new(ErrorKind::Provider, "Provider response was malformed"))?;
     if value.get("success").and_then(Value::as_bool) == Some(true) {
         Ok(())
     } else {
-        Err(fallback.to_string())
+        Err(ClientError::new(ErrorKind::Provider, fallback))
     }
 }
 
@@ -718,5 +747,29 @@ mod tests {
         );
         assert_eq!(details.voice_ratings[0].rating, 87.5);
         assert!(details.has_trailer && details.has_posted_rating);
+        assert_eq!(details.countries, ["США"]);
+        assert_eq!(details.genres, ["Драма"]);
+        assert_eq!(details.directors, ["Director"]);
+        assert_eq!(details.actors, ["Actor"]);
+    }
+
+    #[test]
+    fn parse_schedules_html_matches_full_details_without_needing_media_id() {
+        let html = r#"
+            <div class="b-post__schedule_block">
+              <div class="b-post__schedule_block_title"><span class="title">Season 2</span></div>
+              <table>
+                <tr><td>1 серия</td><td><b>Return</b><span>Back</span></td><td><i class="watched" data-id="s2e1"></i></td><td>5 May</td><td><span class="exists-episode">✓</span></td></tr>
+                <tr><td>2 серия</td><td><b>Next</b></td><td><i data-id="s2e2"></i></td><td>12 May</td><td></td></tr>
+              </table>
+            </div>
+        "#;
+        let groups = super::parse_schedules_html(html);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name, "Season 2");
+        assert_eq!(groups[0].items.len(), 2);
+        assert_eq!(groups[0].items[0].id, "s2e1");
+        assert!(groups[0].items[0].is_watched);
+        assert!(!groups[0].items[1].is_watched);
     }
 }

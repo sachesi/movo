@@ -271,21 +271,21 @@ impl RezkaClient {
         post_id: i64,
         page: usize,
     ) -> Result<CommentsPage, ClientError> {
-        Ok(details::fetch_comments(&self.session, post_id, page).await?)
+        details::fetch_comments(&self.session, post_id, page).await
     }
 
     pub async fn fetch_trailer(&self, post_id: i64) -> Result<Option<String>, ClientError> {
-        Ok(details::fetch_trailer(&self.session, post_id).await?)
+        details::fetch_trailer(&self.session, post_id).await
     }
 
     pub async fn post_rating(&self, post_id: i64, rating: u8) -> Result<(), ClientError> {
         self.ensure_signed_in()?;
-        Ok(details::post_rating(&self.session, post_id, rating).await?)
+        details::post_rating(&self.session, post_id, rating).await
     }
 
     pub async fn like_comment(&self, id: &str) -> Result<(), ClientError> {
         self.ensure_signed_in()?;
-        Ok(details::like_comment(&self.session, id).await?)
+        details::like_comment(&self.session, id).await
     }
 
     pub async fn account_data(&self) -> Result<AccountData, ClientError> {

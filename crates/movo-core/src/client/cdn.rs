@@ -74,7 +74,13 @@ fn url_origin(url: &str) -> String {
 /// Follows `urls` with the same files on every other known host, so a player
 /// that cannot reach the provider's choice has somewhere to go next.
 pub(super) fn with_mirrors(urls: Vec<String>) -> Vec<String> {
-    let mut all = urls.clone();
+    let mut all = Vec::with_capacity(urls.len().saturating_mul(HOSTS.len()));
+    let mut seen = HashSet::with_capacity(urls.len().saturating_mul(HOSTS.len()));
+    for url in &urls {
+        if seen.insert(url.clone()) {
+            all.push(url.clone());
+        }
+    }
     for url in &urls {
         let Ok(parsed) = url::Url::parse(url) else {
             continue;
@@ -88,7 +94,7 @@ pub(super) fn with_mirrors(urls: Vec<String>) -> Vec<String> {
                 continue;
             }
             let mirror = String::from(mirror);
-            if !all.contains(&mirror) {
+            if seen.insert(mirror.clone()) {
                 all.push(mirror);
             }
         }
@@ -217,7 +223,7 @@ async fn promote_reachable(
     };
     for entry in streams.iter_mut() {
         // A stable sort, so the provider's order holds among equals.
-        entry.urls.sort_by_key(|url| {
+        entry.urls.sort_by_cached_key(|url| {
             let url_origin = url_origin(url);
             let group = if url_origin == origin {
                 0
@@ -338,6 +344,17 @@ mod tests {
     fn leaves_urls_on_other_hosts_alone() {
         let urls = with_mirrors(vec!["https://cdn.example.com/720.mp4".to_string()]);
         assert_eq!(urls, ["https://cdn.example.com/720.mp4"]);
+    }
+
+    #[test]
+    fn with_mirrors_deduplicates_repeated_primary_and_mirror_urls() {
+        let a = "https://prx-ams.ukrtelcdn.net/s/a/720.mp4".to_string();
+        let b = "https://stream.voidboost.cc/s/a/720.mp4".to_string();
+        let urls = with_mirrors(vec![a.clone(), b.clone(), a.clone()]);
+        assert_eq!(&urls[..2], [a.as_str(), b.as_str()]);
+        let unique: HashSet<&String> = urls.iter().collect();
+        assert_eq!(unique.len(), urls.len());
+        assert_eq!(urls.len(), HOSTS.len());
     }
 
     #[test]
