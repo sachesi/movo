@@ -3,6 +3,8 @@ mod builtin_player;
 mod details;
 mod playback;
 mod settings;
+#[cfg(test)]
+mod tests;
 
 use crate::dialogs::{Modal, render_modal};
 use crate::i18n::tr;
@@ -602,6 +604,29 @@ fn attach_shortcuts(body: Body<Message>) -> Body<Message> {
         .fold(body, |acc, (label, key, area)| {
             acc.shortcut_in(&nav, label, key, Message::SelectArea(area))
         })
+        .shortcuts([player_shortcut_section()])
+}
+
+fn player_shortcut_section() -> ShortcutSection {
+    ShortcutSection {
+        title: tr!("shortcuts-player"),
+        shortcuts: vec![
+            (tr!("shortcuts-player-play-pause"), vec!["Space".to_owned()]),
+            (
+                tr!("shortcuts-player-fullscreen"),
+                vec!["f".to_owned(), "F11".to_owned()],
+            ),
+            (tr!("shortcuts-player-mute"), vec!["m".to_owned()]),
+            (tr!("shortcuts-player-seek-back"), vec!["Left".to_owned()]),
+            (
+                tr!("shortcuts-player-seek-forward"),
+                vec!["Right".to_owned()],
+            ),
+            (tr!("shortcuts-player-volume-up"), vec!["Up".to_owned()]),
+            (tr!("shortcuts-player-volume-down"), vec!["Down".to_owned()]),
+            (tr!("shortcuts-player-close"), vec!["Escape".to_owned()]),
+        ],
+    }
 }
 
 fn tray_spec(unread: usize) -> TraySpec {
