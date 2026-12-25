@@ -96,7 +96,7 @@ pub fn modal_overlay(
 pub fn mini_overlay(
     session: &BuiltinPlayerSession,
     narrow: bool,
-    bottom_bar_visible: bool,
+    bottom_clearance: f32,
 ) -> View<Message> {
     let snapshot = StageSnapshot::from_session(session);
     let (width, height) = if narrow {
@@ -104,7 +104,11 @@ pub fn mini_overlay(
     } else {
         MINI_WIDE_SIZE
     };
-    let bottom_margin = if bottom_bar_visible { 84.0 } else { 16.0 };
+    let bottom_margin = if bottom_clearance > 0.0 {
+        bottom_clearance + 16.0
+    } else {
+        16.0
+    };
 
     let content: View<Message> = match &snapshot {
         StageSnapshot::Loading => overlay![

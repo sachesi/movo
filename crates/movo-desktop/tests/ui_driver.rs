@@ -46,8 +46,9 @@ fn wide_and_narrow_tab_navigation_and_home_cache() {
     assert!(app.shows("Подборка 2"));
     app.press("Home");
     assert!(app.shows("Hot Now"));
-    assert!(
-        !app.with(MovoApp::switcher_at_bottom),
+    assert_eq!(
+        app.with(MovoApp::bottom_clearance),
+        0.0,
         "840 px should keep the switcher in the top toolbar"
     );
     assert_eq!(
@@ -62,7 +63,7 @@ fn wide_and_narrow_tab_navigation_and_home_cache() {
     // containers measure zero text advance and keep the switcher in the toolbar).
     app.resize(620.0, 760.0);
     assert!(app.shows("Hot Now"));
-    let expected_at_620 = if app.with(MovoApp::switcher_at_bottom) {
+    let expected_at_620 = if app.with(MovoApp::bottom_clearance) > 0.0 {
         2
     } else {
         1
@@ -76,6 +77,10 @@ fn wide_and_narrow_tab_navigation_and_home_cache() {
     // Narrow widths below 600 px switch to the compact icon bottom bar.
     app.resize(420.0, 680.0);
     assert!(app.shows("Hot Now"));
+    assert!(
+        app.with(MovoApp::bottom_clearance) > 0.0,
+        "narrow width should reserve bottom clearance for the icon tab bar"
+    );
     assert_eq!(
         app.texts().iter().filter(|text| *text == "Home").count(),
         1,
@@ -83,8 +88,9 @@ fn wide_and_narrow_tab_navigation_and_home_cache() {
     );
     app.resize(1160.0, 760.0);
     assert!(app.shows("Hot Now"));
-    assert!(
-        !app.with(MovoApp::switcher_at_bottom),
+    assert_eq!(
+        app.with(MovoApp::bottom_clearance),
+        0.0,
         "returning to wide width should move the switcher back to the top toolbar"
     );
     assert_eq!(
@@ -281,10 +287,6 @@ fn update_changed_skips_noop_poster_and_pop_messages() {
         width: 720.0,
         height: 760.0,
     }));
-    assert!(!state.update_changed(Message::SwitcherPlaced(false)));
-    assert!(state.update_changed(Message::SwitcherPlaced(true)));
-    assert!(!state.update_changed(Message::SwitcherPlaced(true)));
-    assert!(state.update_changed(Message::SwitcherPlaced(false)));
     assert!(!state.update_changed(Message::PlayerDetachedGeometry {
         width: 800.0,
         height: 450.0,

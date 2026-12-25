@@ -2,11 +2,10 @@ use crate::i18n::tr;
 use crate::message::Message;
 use crate::posters::PosterStore;
 use crate::ui::cards::{CARD_HEIGHT, CardEntry, NARROW_CARD_HEIGHT, poster_rail};
-use crate::ui::navigation::NARROW_BAR_CLEARANCE;
 use crate::ui::states::{error_view, loading_view};
 use crate::ui::{PAGE_MARGIN, home_section_path, home_section_title};
 use crate::views::LoadState;
-use meridian_toolkit::{TOOLBAR, prelude::*};
+use meridian_toolkit::prelude::*;
 use movo_core::client::models::{HomeSection, MediaItem, ServerHistoryEntry};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -196,7 +195,8 @@ pub fn page(
     state: &HomeState,
     posters: &PosterStore,
     narrow: bool,
-    bottom_bar: bool,
+    toolbar_h: f32,
+    bottom_clearance: f32,
 ) -> Page<Message> {
     let title = tr!("nav-home");
     let refresh =
@@ -225,11 +225,6 @@ pub fn page(
                 } else {
                     (CARD_HEIGHT + RAIL_HEADER_CHROME, RAIL_SPACING_WIDE)
                 };
-                let bottom_inset = if bottom_bar {
-                    NARROW_BAR_CLEARANCE
-                } else {
-                    0.0
-                };
                 let list = lazy_grid(1, rails.len(), (1.0, rail_height), move |index| {
                     rail_section(&rails[index], &poster_paths, narrow)
                 })
@@ -241,7 +236,7 @@ pub fn page(
                     ..Insets::default()
                 });
                 let scrolled = scroll(Axis::Down, list)
-                    .scroll_insets(TOOLBAR, bottom_inset)
+                    .scroll_insets(toolbar_h, bottom_clearance)
                     .on_scrolled_bounds(Message::HomePageScroll)
                     .expand()
                     .key("home-scroll");
@@ -295,38 +290,4 @@ fn rail_section(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{HomeState, RAIL_STRIDE_Y};
-    use movo_core::client::models::{HomeSection, MediaItem};
-
-    fn sample_home(rail_count: usize) -> HomeState {
-        let sections = (0..rail_count)
-            .map(|idx| HomeSection {
-                id: format!("rail-{idx}"),
-                items: vec![MediaItem {
-                    id: idx as i64 + 1,
-                    title: format!("Title {idx}"),
-                    orig_title: None,
-                    url: format!("/films/{idx}.html"),
-                    poster_url: Some(format!("https://cdn.example/rail-{idx}.jpg")),
-                    year: None,
-                    category: None,
-                    rating: None,
-                    info: None,
-                }],
-            })
-            .collect();
-        let mut home = HomeState::default();
-        home.set_sections(sections);
-        home
-    }
-
-    #[test]
-    fn update_scroll_reports_change_only_when_visible_rail_band_shifts() {
-        let mut home = sample_home(6);
-        assert!(!home.update_scroll_metrics(0.0, 900.0));
-        assert!(!home.update_scroll_metrics(24.0, 900.0));
-        assert!(home.update_scroll_metrics(RAIL_STRIDE_Y * 2.0 + 12.0, 900.0));
-        assert!(!home.update_scroll_metrics(RAIL_STRIDE_Y * 2.0 + 24.0, 900.0));
-    }
-}
+mod tests;

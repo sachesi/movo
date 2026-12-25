@@ -4,7 +4,7 @@ use crate::posters::PosterStore;
 use crate::ui::cards::poster_grid;
 use crate::ui::states::{error_view, loading_view};
 use crate::views::PagedItems;
-use meridian_toolkit::{TOOLBAR, prelude::*};
+use meridian_toolkit::prelude::*;
 
 #[derive(Debug)]
 pub struct ListingState {
@@ -25,7 +25,12 @@ impl ListingState {
     }
 }
 
-pub fn page(state: &ListingState, posters: &PosterStore, narrow: bool) -> Page<Message> {
+pub fn page(
+    state: &ListingState,
+    posters: &PosterStore,
+    narrow: bool,
+    toolbar_h: f32,
+) -> Page<Message> {
     let page_id = state.id;
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
@@ -57,7 +62,7 @@ pub fn page(state: &ListingState, posters: &PosterStore, narrow: bool) -> Page<M
         &state.paged,
         posters.ready_paths(),
         narrow,
-        TOOLBAR,
+        toolbar_h,
         0.0,
         Message::OpenMedia,
         move |bounds| Message::ListingScroll { page_id, bounds },

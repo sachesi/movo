@@ -2,8 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use zbus::blocking::Connection;
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{Connection, OwnedVariant, Variant};
 
 const SYSFS_BACKLIGHT_DIR: &str = "/sys/class/backlight";
 pub const MIN_BRIGHTNESS: f32 = 0.01;
@@ -107,22 +106,22 @@ struct BacklightDevice {
 }
 
 impl Backend {
-    fn probe() -> Option<(Self, f32)> {
-        if let Ok(session) = Connection::session() {
-            if let Some(found) = probe_meridian(&session) {
+    async fn probe() -> Option<(Self, f32)> {
+        if let Ok(session) = Connection::session().await {
+            if let Some(found) = probe_meridian(&session).await {
                 return Some(found);
             }
-            if let Some(found) = probe_gnome(&session) {
+            if let Some(found) = probe_gnome(&session).await {
                 return Some(found);
             }
-            if let Some(found) = probe_kde(&session) {
+            if let Some(found) = probe_kde(&session).await {
                 return Some(found);
             }
         }
-        probe_logind(Path::new(SYSFS_BACKLIGHT_DIR))
+        probe_logind(Path::new(SYSFS_BACKLIGHT_DIR)).await
     }
 
-    fn read(&self) -> Option<f32> {
+    async fn read(&self) -> Option<f32> {
         match self {
             Self::Meridian(conn) => {
                 let level: f64 = get_property(
@@ -131,23 +130,24 @@ impl Backend {
                     MERIDIAN_PATH,
                     MERIDIAN_IFACE,
                     "Brightness",
-                )?;
+                )
+                .await?;
                 Some(clamp_brightness(level as f32))
             }
             Self::Gnome(conn) => {
                 let pct: i32 =
-                    get_property(conn, GNOME_DEST, GNOME_PATH, GNOME_IFACE, "Brightness")?;
+                    get_property(conn, GNOME_DEST, GNOME_PATH, GNOME_IFACE, "Brightness").await?;
                 (pct >= 0).then(|| clamp_brightness(pct as f32 / 100.0))
             }
             Self::Kde { conn, max } => {
-                let raw = call_kde_i32(conn, "brightness")?;
+                let raw = call_kde_i32(conn, "brightness").await?;
                 (*max > 0 && raw >= 0).then(|| clamp_brightness(raw as f32 / *max as f32))
             }
             Self::Logind { device, .. } => read_sysfs_level(device),
         }
     }
 
-    fn write(&self, level: f32) -> Result<(), String> {
+    async fn write(&self, level: f32) -> Result<(), zbus::Error> {
         let clamped = clamp_brightness(level);
         match self {
             Self::Meridian(conn) => conn
@@ -158,8 +158,8 @@ impl Backend {
                     "SetBrightness",
                     &(f64::from(clamped),),
                 )
-                .map(drop)
-                .map_err(|e| e.to_string()),
+                .await
+                .map(drop),
             Self::Gnome(conn) => {
                 let pct = (clamped * 100.0).round().clamp(1.0, 100.0) as i32;
                 set_property(
@@ -168,8 +168,9 @@ impl Backend {
                     GNOME_PATH,
                     GNOME_IFACE,
                     "Brightness",
-                    Value::from(pct),
+                    Variant::from(pct),
                 )
+                .await
             }
             Self::Kde { conn, max } => {
                 let raw = level_to_raw(clamped, (*max).max(1) as u32) as i32;
@@ -180,8 +181,8 @@ impl Backend {
                     "setBrightness",
                     &(raw,),
                 )
+                .await
                 .map(drop)
-                .map_err(|e| e.to_string())
             }
             Self::Logind { conn, device } => {
                 let raw = level_to_raw(clamped, device.max);
@@ -192,8 +193,8 @@ impl Backend {
                     "SetBrightness",
                     &("backlight", device.name.as_str(), raw),
                 )
+                .await
                 .map(drop)
-                .map_err(|e| e.to_string())
             }
         }
     }
@@ -203,7 +204,7 @@ fn run_worker(
     shared: Arc<(Mutex<WorkerState>, Condvar)>,
     on_sync: impl Fn(Option<f32>) + Send + 'static,
 ) {
-    let Some((backend, initial)) = Backend::probe() else {
+    let Some((backend, initial)) = zbus::block_on(Backend::probe()) else {
         tracing::debug!("no display brightness backend available");
         on_sync(None);
         return;
@@ -227,24 +228,25 @@ fn run_worker(
         };
 
         if let Some(level) = target_level
-            && let Err(error) = backend.write(level)
+            && let Err(error) = zbus::block_on(backend.write(level))
         {
             tracing::warn!("failed to set display brightness to {level:.2}: {error}");
         }
-        if should_refresh && let Some(current) = backend.read() {
+        if should_refresh && let Some(current) = zbus::block_on(backend.read()) {
             on_sync(Some(current));
         }
     }
 }
 
-fn probe_meridian(conn: &Connection) -> Option<(Backend, f32)> {
+async fn probe_meridian(conn: &Connection) -> Option<(Backend, f32)> {
     let available: bool = get_property(
         conn,
         MERIDIAN_DEST,
         MERIDIAN_PATH,
         MERIDIAN_IFACE,
         "Available",
-    )?;
+    )
+    .await?;
     if !available {
         return None;
     }
@@ -254,15 +256,16 @@ fn probe_meridian(conn: &Connection) -> Option<(Backend, f32)> {
         MERIDIAN_PATH,
         MERIDIAN_IFACE,
         "Brightness",
-    )?;
+    )
+    .await?;
     Some((
         Backend::Meridian(conn.clone()),
         clamp_brightness(level as f32),
     ))
 }
 
-fn probe_gnome(conn: &Connection) -> Option<(Backend, f32)> {
-    let pct: i32 = get_property(conn, GNOME_DEST, GNOME_PATH, GNOME_IFACE, "Brightness")?;
+async fn probe_gnome(conn: &Connection) -> Option<(Backend, f32)> {
+    let pct: i32 = get_property(conn, GNOME_DEST, GNOME_PATH, GNOME_IFACE, "Brightness").await?;
     if pct < 0 {
         return None;
     }
@@ -272,9 +275,9 @@ fn probe_gnome(conn: &Connection) -> Option<(Backend, f32)> {
     ))
 }
 
-fn probe_kde(conn: &Connection) -> Option<(Backend, f32)> {
-    let max = call_kde_i32(conn, "brightnessMax")?;
-    let current = call_kde_i32(conn, "brightness")?;
+async fn probe_kde(conn: &Connection) -> Option<(Backend, f32)> {
+    let max = call_kde_i32(conn, "brightnessMax").await?;
+    let current = call_kde_i32(conn, "brightness").await?;
     if max <= 0 || current < 0 {
         return None;
     }
@@ -287,17 +290,23 @@ fn probe_kde(conn: &Connection) -> Option<(Backend, f32)> {
     ))
 }
 
-fn probe_logind(backlight_root: &Path) -> Option<(Backend, f32)> {
+async fn probe_logind(backlight_root: &Path) -> Option<(Backend, f32)> {
     let device = select_backlight_device(backlight_root)?;
     let initial = read_sysfs_level(&device)?;
-    let conn = Connection::system().ok()?;
-    let _: String = get_property(&conn, LOGIND_DEST, LOGIND_PATH, LOGIND_IFACE, "Id")?;
+    let conn = Connection::system().await.ok()?;
+    let _: String = get_property(&conn, LOGIND_DEST, LOGIND_PATH, LOGIND_IFACE, "Id").await?;
     Some((Backend::Logind { conn, device }, initial))
 }
 
-fn get_property<T>(conn: &Connection, dest: &str, path: &str, iface: &str, prop: &str) -> Option<T>
+async fn get_property<T>(
+    conn: &Connection,
+    dest: &str,
+    path: &str,
+    iface: &str,
+    prop: &str,
+) -> Option<T>
 where
-    T: TryFrom<OwnedValue>,
+    T: TryFrom<OwnedVariant>,
 {
     let reply = conn
         .call_method(
@@ -307,19 +316,20 @@ where
             "Get",
             &(iface, prop),
         )
+        .await
         .ok()?;
-    let owned: OwnedValue = reply.body().deserialize().ok()?;
+    let owned: OwnedVariant = reply.body().deserialize().ok()?;
     T::try_from(owned).ok()
 }
 
-fn set_property(
+async fn set_property(
     conn: &Connection,
     dest: &str,
     path: &str,
     iface: &str,
     prop: &str,
-    value: Value<'_>,
-) -> Result<(), String> {
+    value: Variant<'_>,
+) -> Result<(), zbus::Error> {
     conn.call_method(
         Some(dest),
         path,
@@ -327,13 +337,14 @@ fn set_property(
         "Set",
         &(iface, prop, value),
     )
+    .await
     .map(drop)
-    .map_err(|e| e.to_string())
 }
 
-fn call_kde_i32(conn: &Connection, method: &str) -> Option<i32> {
+async fn call_kde_i32(conn: &Connection, method: &str) -> Option<i32> {
     let reply = conn
         .call_method(Some(KDE_DEST), KDE_PATH, Some(KDE_IFACE), method, &())
+        .await
         .ok()?;
     reply.body().deserialize::<i32>().ok()
 }
@@ -394,52 +405,4 @@ fn level_to_raw(level: f32, max: u32) -> u32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn clamp_brightness_keeps_finite_level_above_blackout_floor() {
-        assert_eq!(clamp_brightness(0.0), MIN_BRIGHTNESS);
-        assert_eq!(clamp_brightness(-0.5), MIN_BRIGHTNESS);
-        assert_eq!(clamp_brightness(0.65), 0.65);
-        assert_eq!(clamp_brightness(1.5), 1.0);
-        assert_eq!(clamp_brightness(f32::NAN), 1.0);
-    }
-
-    #[test]
-    fn level_to_raw_never_writes_zero_on_multi_step_backlights() {
-        assert_eq!(level_to_raw(0.0, 4095), 41);
-        assert_eq!(level_to_raw(0.0001, 10), 1);
-        assert_eq!(level_to_raw(0.5, 100), 50);
-        assert_eq!(level_to_raw(1.0, 4095), 4095);
-        assert_eq!(level_to_raw(0.5, 1), 1);
-    }
-
-    #[test]
-    fn select_backlight_prefers_raw_over_firmware_and_skips_invalid_entries() {
-        let temp = tempfile::tempdir().expect("temp dir");
-
-        let broken = temp.path().join("zero_max");
-        fs::create_dir(&broken).unwrap();
-        fs::write(broken.join("type"), "raw\n").unwrap();
-        fs::write(broken.join("max_brightness"), "0\n").unwrap();
-        fs::write(broken.join("brightness"), "0\n").unwrap();
-
-        let firmware = temp.path().join("acpi_video0");
-        fs::create_dir(&firmware).unwrap();
-        fs::write(firmware.join("type"), "firmware\n").unwrap();
-        fs::write(firmware.join("max_brightness"), "100\n").unwrap();
-        fs::write(firmware.join("brightness"), "40\n").unwrap();
-
-        let raw = temp.path().join("intel_backlight");
-        fs::create_dir(&raw).unwrap();
-        fs::write(raw.join("type"), "raw\n").unwrap();
-        fs::write(raw.join("max_brightness"), "1000\n").unwrap();
-        fs::write(raw.join("brightness"), "600\n").unwrap();
-
-        let chosen = select_backlight_device(temp.path()).expect("raw backlight selected");
-        assert_eq!(chosen.name, "intel_backlight");
-        assert_eq!(chosen.max, 1000);
-        assert!((read_sysfs_level(&chosen).unwrap() - 0.6).abs() < 1e-6);
-    }
-}
+mod tests;
