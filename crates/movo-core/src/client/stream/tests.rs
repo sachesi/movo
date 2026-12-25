@@ -102,3 +102,69 @@ sprites/3.jpg#xywh=1,2,3,4,5
         (0, 0, 150, 75)
     );
 }
+
+#[test]
+fn parse_storyboard_large_vtt_throughput() {
+    use std::fmt::Write as _;
+    use std::time::{Duration, Instant};
+
+    let cue_count = 3_600usize;
+    let tiles_per_sheet = 100usize;
+    let mut vtt = String::with_capacity(cue_count * 84);
+    vtt.push_str("WEBVTT\n\n");
+    for idx in 0..cue_count {
+        let start_s = idx * 2;
+        let end_s = start_s + 2;
+        let sheet = idx / tiles_per_sheet;
+        let tile = idx % tiles_per_sheet;
+        let x = (tile % 10) * 150;
+        let y = (tile / 10) * 75;
+        let _ = writeln!(
+            vtt,
+            "{:02}:{:02}:{:02}.000 --> {:02}:{:02}:{:02}.000\nsprites/{sheet}.jpg#xywh={x},{y},150,75\n",
+            start_s / 3600,
+            (start_s % 3600) / 60,
+            start_s % 60,
+            end_s / 3600,
+            (end_s % 3600) / 60,
+            end_s % 60,
+        );
+    }
+
+    let iterations = 20;
+    let start = Instant::now();
+    let mut last = Vec::new();
+    for _ in 0..iterations {
+        last = parse_storyboard(&vtt, "https://hdrzk.org/storyboards/movie/index.vtt");
+    }
+    let elapsed = start.elapsed();
+
+    assert_eq!(last.len(), cue_count);
+    assert_eq!(last[0].start_ms, 0);
+    assert_eq!(last[0].end_ms, 2_000);
+    assert_eq!(
+        last[0].image_url,
+        "https://hdrzk.org/storyboards/movie/sprites/0.jpg"
+    );
+    assert_eq!(
+        last[100].image_url,
+        "https://hdrzk.org/storyboards/movie/sprites/1.jpg"
+    );
+    assert_eq!(
+        last[cue_count - 1].image_url,
+        "https://hdrzk.org/storyboards/movie/sprites/35.jpg"
+    );
+    assert_eq!(
+        (
+            last[cue_count - 1].x,
+            last[cue_count - 1].y,
+            last[cue_count - 1].width,
+            last[cue_count - 1].height
+        ),
+        (1_350, 675, 150, 75)
+    );
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "parsing {cue_count}-cue storyboard {iterations} times took {elapsed:?}"
+    );
+}
