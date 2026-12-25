@@ -22,3 +22,35 @@ fn detects_ui_language_from_posix_env() {
     );
     assert_eq!(language_from_env(None, None), UiLanguage::En);
 }
+
+#[test]
+fn settings_row_subtitles_omit_trailing_periods_and_empty_states_keep_them() {
+    for id in [
+        "account-sign-in-row-hint",
+        "settings-ask-quality-hint",
+        "settings-auto-next-hint",
+        "settings-sort-voices-hint",
+        "settings-player-builtin-hint",
+        "settings-player-ask-hint",
+        "settings-player-default-hint",
+        "settings-player-mpv-hint",
+        "settings-clear-cache-hint",
+    ] {
+        let text = tr!(id);
+        assert!(
+            !text.ends_with('.'),
+            "row subtitle {id} must not end with a period: {text:?}"
+        );
+    }
+    for id in [
+        "search-empty-hint",
+        "search-prompt-hint",
+        "account-not-signed-in-hint",
+    ] {
+        let text = tr!(id);
+        assert!(
+            text.ends_with('.'),
+            "empty-state description {id} must end with a period: {text:?}"
+        );
+    }
+}
