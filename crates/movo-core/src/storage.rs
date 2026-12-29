@@ -8,7 +8,7 @@ use crate::error::{ClientError, ErrorKind};
 use directories::ProjectDirs;
 use serde::{de::DeserializeOwned, Serialize};
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind as IoErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -89,10 +89,10 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
     fs::create_dir_all(path)
 }
 
-/// Opens `path` for writing, readable only by the account that owns it.
+/// Opens `path` exclusively for writing, readable only by the account that owns it.
 fn create_private_file(path: &Path) -> std::io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -103,17 +103,51 @@ fn create_private_file(path: &Path) -> std::io::Result<fs::File> {
 
 static SAVE_ID: AtomicU64 = AtomicU64::new(0);
 
+/// Bounds JSON state file reads (watch history, settings, search history, and
+/// seen notifications) so a corrupt or unexpected file cannot exhaust memory.
+const MAX_JSON_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
 pub fn load_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
     load_json_checked(path).ok().flatten()
 }
 
 pub fn load_json_checked<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, StorageError> {
-    if !path.exists() {
-        return Ok(None);
+    load_json_checked_with_limit(path, MAX_JSON_FILE_BYTES)
+}
+
+fn load_json_checked_with_limit<T: DeserializeOwned>(
+    path: &Path,
+    limit: u64,
+) -> Result<Option<T>, StorageError> {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(source) if source.kind() == IoErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(StorageError::Read {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|source| StorageError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
+        return Err(StorageError::Read {
+            path: path.to_path_buf(),
+            source: std::io::Error::new(
+                IoErrorKind::InvalidData,
+                format!("JSON file exceeds {limit} bytes"),
+            ),
+        });
     }
-    let content = fs::read_to_string(path).map_err(|source| StorageError::Read {
+    let content = String::from_utf8(bytes).map_err(|err| StorageError::Read {
         path: path.to_path_buf(),
-        source,
+        source: std::io::Error::new(IoErrorKind::InvalidData, err),
     })?;
     serde_json::from_str(&content)
         .map(Some)
@@ -134,7 +168,10 @@ pub fn save_json<T: Serialize>(path: &Path, data: &T) -> Result<(), StorageError
         SAVE_ID.fetch_add(1, Ordering::Relaxed)
     ));
     create_private_file(&temporary)
-        .and_then(|mut file| file.write_all(content.as_bytes()))
+        .and_then(|mut file| {
+            file.write_all(content.as_bytes())?;
+            file.sync_all()
+        })
         .and_then(|()| fs::rename(&temporary, path))
         .map_err(|source| {
             // The rename never happened, so the partial file is nobody's.
