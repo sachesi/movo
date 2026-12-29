@@ -94,6 +94,64 @@ fn builds_stream_options_with_headers_mirrors_and_qualities() {
 }
 
 #[test]
+fn prefers_same_origin_mp4_over_hls_and_groups_mp4_mirrors_first() {
+    let bundle = StreamBundle {
+        id: 7,
+        translator_id: 1,
+        season: None,
+        episode: None,
+        streams: vec![
+            StreamEntry {
+                quality: "1080p".to_owned(),
+                is_premium: false,
+                urls: vec![
+                    "https://stream.voidboost.cc/1080.mp4:hls:manifest.m3u8".to_owned(),
+                    "https://stream.voidboost.cc/1080.mp4".to_owned(),
+                    "https://stream.voidboost.one/1080.mp4:hls:manifest.m3u8".to_owned(),
+                    "https://stream.voidboost.one/1080.mp4".to_owned(),
+                ],
+            },
+            StreamEntry {
+                quality: "720p".to_owned(),
+                is_premium: false,
+                urls: vec![
+                    "https://stream.voidboost.cc/720.mp4:hls:manifest.m3u8".to_owned(),
+                    "https://stream.voidboost.one/720.mp4:hls:manifest.m3u8".to_owned(),
+                ],
+            },
+        ],
+        subtitles: Vec::new(),
+        storyboard_url: None,
+        storyboard: Vec::new(),
+        user_agent: String::new(),
+        referer: String::new(),
+    };
+
+    let (url, opts) =
+        build_stream_options(&sample_request(), &bundle, 0, 0.0).expect("valid options");
+    assert_eq!(url, "https://stream.voidboost.cc/1080.mp4");
+    assert_eq!(
+        opts.mirrors,
+        vec![
+            "https://stream.voidboost.one/1080.mp4",
+            "https://stream.voidboost.cc/1080.mp4:hls:manifest.m3u8",
+            "https://stream.voidboost.one/1080.mp4:hls:manifest.m3u8",
+        ]
+    );
+
+    let (hls_url, hls_opts) =
+        build_stream_options(&sample_request(), &bundle, 1, 0.0).expect("valid options");
+    assert_eq!(
+        hls_url,
+        "https://stream.voidboost.cc/720.mp4:hls:manifest.m3u8"
+    );
+    assert_eq!(
+        hls_opts.mirrors,
+        vec!["https://stream.voidboost.one/720.mp4:hls:manifest.m3u8"]
+    );
+}
+
+#[test]
 fn rejects_invalid_stream_and_subtitle_urls() {
     let bundle = StreamBundle {
         id: 7,
