@@ -1,23 +1,41 @@
 use super::models::{CatalogCategory, MediaItem};
 use super::session::RezkaSession;
 use crate::error::ClientError;
-use scraper::{ElementRef, Html, Selector};
-use std::sync::LazyLock;
+use scraper::{ElementRef, Html};
 
-static ITEM_SEL: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse(".b-content__inline_item").expect("static selector"));
-static LINK_SEL: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse(".b-content__inline_item-link a").expect("static selector"));
-static COVER_SEL: LazyLock<Selector> = LazyLock::new(|| {
-    Selector::parse(".b-content__inline_item-cover img").expect("static selector")
-});
-static MISC_SEL: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse(".b-content__inline_item-link div").expect("static selector"));
-static CAT_SEL: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse(".cat").expect("static selector"));
-static RATING_SEL: LazyLock<Selector> = LazyLock::new(|| {
-    Selector::parse(".rating, .b-content__inline_item-cover .rating").expect("static selector")
-});
+pub(super) fn class_tokens(el: ElementRef<'_>) -> impl Iterator<Item = &str> {
+    el.value()
+        .attr("class")
+        .into_iter()
+        .flat_map(str::split_ascii_whitespace)
+}
+
+pub(super) fn has_class(el: ElementRef<'_>, name: &str) -> bool {
+    class_tokens(el).any(|class| class == name)
+}
+
+pub(super) fn trimmed_text(el: ElementRef<'_>) -> String {
+    let mut iter = el.text();
+    let Some(first) = iter.next() else {
+        return String::new();
+    };
+    let Some(second) = iter.next() else {
+        return first.trim().to_owned();
+    };
+    let mut buf = String::with_capacity(first.len() + second.len());
+    buf.push_str(first);
+    buf.push_str(second);
+    for chunk in iter {
+        buf.push_str(chunk);
+    }
+    let trimmed_end = buf.trim_end().len();
+    buf.truncate(trimmed_end);
+    let trimmed_start = buf.len() - buf.trim_start().len();
+    if trimmed_start > 0 {
+        buf.drain(..trimmed_start);
+    }
+    buf
+}
 
 pub(super) fn image_src(el: &ElementRef<'_>) -> Option<String> {
     ["data-src", "data-original", "src"]
@@ -95,65 +113,104 @@ pub fn parse_catalog_html(html: &str) -> Vec<MediaItem> {
 }
 
 pub(super) fn parse_catalog_document(document: &Html) -> Vec<MediaItem> {
-    parse_catalog_elements(document.select(&ITEM_SEL))
+    parse_catalog_in(document.root_element())
 }
 
 pub(super) fn parse_catalog_in(root: ElementRef<'_>) -> Vec<MediaItem> {
-    parse_catalog_elements(root.select(&ITEM_SEL))
+    let mut results = Vec::new();
+    let mut stack = vec![root];
+    while let Some(el) = stack.pop() {
+        if has_class(el, "b-content__inline_item") {
+            if let Some(item) = parse_catalog_item(el) {
+                results.push(item);
+            }
+            continue;
+        }
+        let children: Vec<_> = el.children().filter_map(ElementRef::wrap).collect();
+        for child in children.into_iter().rev() {
+            stack.push(child);
+        }
+    }
+    results
 }
 
-fn parse_catalog_elements<'a>(items: impl Iterator<Item = ElementRef<'a>>) -> Vec<MediaItem> {
-    let mut results = Vec::new();
+pub(super) fn parse_catalog_item(element: ElementRef<'_>) -> Option<MediaItem> {
+    let mut link_el: Option<ElementRef<'_>> = None;
+    let mut info_el: Option<ElementRef<'_>> = None;
+    let mut poster_url: Option<String> = None;
+    let mut rating: Option<f32> = None;
+    let mut category: Option<String> = None;
 
-    for element in items {
-        let (title, url, id) = if let Some(link) = element.select(&LINK_SEL).next() {
-            let href = link.value().attr("href").unwrap_or_default().to_string();
-            let title = link.text().collect::<String>().trim().to_string();
-            let id = extract_id_from_url(&href);
-            (title, href, id)
-        } else {
+    for el in element.descendants().skip(1).filter_map(ElementRef::wrap) {
+        let Some(class_attr) = el.value().attr("class") else {
             continue;
         };
-
-        let poster_url = element
-            .select(&COVER_SEL)
-            .next()
-            .and_then(|img| image_src(&img))
-            .map(|url| super::session::normalize_media_url(&url));
-
-        let info = element
-            .select(&MISC_SEL)
-            .next()
-            .map(|div| div.text().collect::<String>().trim().to_string());
-
-        let year = info.as_ref().and_then(|info_text| extract_year(info_text));
-
-        let rating = element
-            .select(&RATING_SEL)
-            .next()
-            .and_then(|r| r.text().collect::<String>().trim().parse::<f32>().ok());
-
-        let category = element.select(&CAT_SEL).next().and_then(|cat| {
-            cat.value()
-                .attr("class")
-                .and_then(|c| c.split_whitespace().find(|token| *token != "cat"))
-                .map(str::to_string)
-        });
-
-        results.push(MediaItem {
-            id,
-            title,
-            orig_title: None,
-            url,
-            poster_url,
-            year,
-            category,
-            rating,
-            info,
-        });
+        for class in class_attr.split_ascii_whitespace() {
+            match class {
+                "b-content__inline_item-link" => {
+                    parse_inline_item_link(el, &mut link_el, &mut info_el);
+                }
+                "b-content__inline_item-cover" if poster_url.is_none() => {
+                    poster_url = parse_inline_item_cover(el);
+                }
+                "rating" if rating.is_none() => {
+                    rating = trimmed_text(el).parse::<f32>().ok();
+                }
+                "cat" if category.is_none() => {
+                    category = class_attr
+                        .split_ascii_whitespace()
+                        .find(|token| *token != "cat")
+                        .map(str::to_string);
+                }
+                _ => {}
+            }
+        }
     }
 
-    results
+    let link = link_el?;
+    let url = link.value().attr("href").unwrap_or_default().to_string();
+    let title = trimmed_text(link);
+    let id = extract_id_from_url(&url);
+    let info = info_el.map(trimmed_text);
+    let year = info.as_deref().and_then(extract_year);
+
+    Some(MediaItem {
+        id,
+        title,
+        orig_title: None,
+        url,
+        poster_url,
+        year,
+        category,
+        rating,
+        info,
+    })
+}
+
+fn parse_inline_item_link<'a>(
+    el: ElementRef<'a>,
+    link_el: &mut Option<ElementRef<'a>>,
+    info_el: &mut Option<ElementRef<'a>>,
+) {
+    for sub_el in el.descendants().skip(1).filter_map(ElementRef::wrap) {
+        match sub_el.value().name() {
+            "a" if link_el.is_none() => *link_el = Some(sub_el),
+            "div" if info_el.is_none() => *info_el = Some(sub_el),
+            _ => {}
+        }
+        if link_el.is_some() && info_el.is_some() {
+            break;
+        }
+    }
+}
+
+fn parse_inline_item_cover(el: ElementRef<'_>) -> Option<String> {
+    let img = el
+        .descendants()
+        .skip(1)
+        .filter_map(ElementRef::wrap)
+        .find(|sub| sub.value().name() == "img")?;
+    image_src(&img).map(|url| super::session::normalize_media_url(&url))
 }
 
 fn extract_id_from_url(url: &str) -> i64 {

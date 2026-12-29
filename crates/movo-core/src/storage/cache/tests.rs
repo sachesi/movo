@@ -201,3 +201,54 @@ fn put_in_dir_auto_trims_on_byte_threshold() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn bench_cache_key_and_trim() {
+    use super::ImageCache;
+    use std::time::Instant;
+
+    let urls: Vec<String> = (0..1_000)
+        .map(|i| format!("https://static.hdrezka.ac/i/2025/poster_{i:06}.jpg"))
+        .collect();
+    let start = Instant::now();
+    let mut total_len = 0usize;
+    for _ in 0..20 {
+        for url in &urls {
+            total_len += ImageCache::key_path_in(std::path::Path::new("/tmp/cache"), url)
+                .as_os_str()
+                .len();
+        }
+    }
+    let key_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert!(total_len > 0);
+
+    let dir = fresh_test_dir("bench-trim");
+    fs::create_dir_all(&dir).unwrap();
+    let now = SystemTime::now();
+    for i in 0..2_000u64 {
+        let name = format!("poster_{i:06}.img");
+        let path = dir.join(&name);
+        fs::write(&path, [0u8; 16]).unwrap();
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(now - Duration::from_secs(2_500 - i))
+            .unwrap();
+    }
+
+    let start = Instant::now();
+    for _ in 0..5 {
+        trim_dir(&dir, u64::MAX);
+    }
+    let noop_trim_ms = start.elapsed().as_secs_f64() * 1000.0;
+
+    let start = Instant::now();
+    trim_dir(&dir, 1_500 * 16);
+    let evict_trim_ms = start.elapsed().as_secs_f64() * 1000.0;
+
+    let remaining = fs::read_dir(&dir).unwrap().count();
+    assert_eq!(remaining, 1_500);
+    let _ = fs::remove_dir_all(&dir);
+
+    eprintln!("BENCH cache_key_20k: {key_ms:.3} ms");
+    eprintln!("BENCH cache_trim_noop_2kx5: {noop_trim_ms:.3} ms");
+    eprintln!("BENCH cache_trim_evict_2k: {evict_trim_ms:.3} ms");
+}

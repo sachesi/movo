@@ -1,10 +1,13 @@
 use sha2::{Digest, Sha256};
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::SystemTime;
+
+const CACHE_KEY_LEN: usize = 68;
 
 /// Some ten thousand posters at the size a grid shows them.
 const MAX_CACHE_BYTES: u64 = 512 * 1024 * 1024;
@@ -107,14 +110,24 @@ impl ImageCache {
         DIR.get_or_init(Self::cache_dir)
     }
 
-    fn key_name(url: &str) -> String {
+    fn key_name_buf(url: &str) -> [u8; CACHE_KEY_LEN] {
         let mut hasher = Sha256::new();
         hasher.update(url.as_bytes());
-        format!("{}.img", hex::encode(hasher.finalize()))
+        let digest = hasher.finalize();
+        let mut buf = [0u8; CACHE_KEY_LEN];
+        hex::encode_to_slice(digest, &mut buf[..64]).expect("32-byte SHA-256 fits in 64 hex bytes");
+        buf[64..].copy_from_slice(b".img");
+        buf
+    }
+
+    fn key_path_in(dir: &Path, url: &str) -> PathBuf {
+        let buf = Self::key_name_buf(url);
+        let name = std::str::from_utf8(&buf).expect("ASCII hex cache key");
+        dir.join(name)
     }
 
     fn key_path(url: &str) -> PathBuf {
-        Self::resolved_dir().join(Self::key_name(url))
+        Self::key_path_in(Self::resolved_dir(), url)
     }
 
     pub fn get(url: &str) -> Option<Vec<u8>> {
@@ -136,9 +149,11 @@ impl ImageCache {
     /// Writes `bytes` atomically with owner-only permissions and returns the
     /// cached file path on success.
     pub fn put_path(url: &str, bytes: &[u8]) -> Option<PathBuf> {
+        let buf = Self::key_name_buf(url);
+        let name = std::str::from_utf8(&buf).expect("ASCII hex cache key");
         put_in_dir(
             Self::resolved_dir(),
-            &Self::key_name(url),
+            name,
             bytes,
             DEFAULT_TRIM_POLICY,
             &TRIM_TRACKER,
@@ -197,8 +212,12 @@ fn put_in_dir(
     Some(path)
 }
 
-fn is_temp_file(path: &Path) -> bool {
-    path.extension()
+fn is_temp_file_name(name: &OsStr) -> bool {
+    if name.as_encoded_bytes().ends_with(b".img") {
+        return false;
+    }
+    Path::new(name)
+        .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.starts_with("tmp-"))
 }
@@ -207,33 +226,40 @@ fn trim_dir(dir: &Path, max_bytes: u64) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            if is_temp_file(&path) {
-                return None;
-            }
-            let metadata = entry.metadata().ok()?;
-            metadata
-                .is_file()
-                .then(|| Some((metadata.modified().ok()?, metadata.len(), path)))?
-        })
-        .collect();
-    let mut total: u64 = files
-        .iter()
-        .fold(0u64, |acc, (_, size, _)| acc.saturating_add(*size));
+    let mut files: Vec<(SystemTime, u64, OsString)> = Vec::new();
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if is_temp_file_name(&name) {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        let Ok(modified) = metadata.modified() else {
+            continue;
+        };
+        let size = metadata.len();
+        total = total.saturating_add(size);
+        files.push((modified, size, name));
+    }
     if total <= max_bytes {
         return;
     }
-    files.sort_unstable();
-    for (_, size, path) in files {
+    files.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let mut path = dir.to_path_buf();
+    for (_, size, name) in files {
         if total <= max_bytes {
             break;
         }
-        if fs::remove_file(path).is_ok() {
+        path.push(&name);
+        if fs::remove_file(&path).is_ok() {
             total = total.saturating_sub(size);
         }
+        path.pop();
     }
 }
 

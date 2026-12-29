@@ -1,23 +1,7 @@
+use super::super::catalog::{has_class, trimmed_text};
 use super::super::models::{ScheduleGroup, ScheduleItem, Season};
-use scraper::{Html, Selector};
+use scraper::{ElementRef, Html, Node};
 use std::collections::HashMap;
-use std::sync::LazyLock;
-
-static BLOCK_SEL: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse(".b-post__schedule_block").expect("static selector"));
-static TITLE_SEL: LazyLock<Selector> = LazyLock::new(|| {
-    Selector::parse(".b-post__schedule_block_title .title").expect("static selector")
-});
-static ROW_SEL: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("tr").expect("static selector"));
-static CELL_SEL: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("td").expect("static selector"));
-static MARKER_SEL: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("i[data-id]").expect("static selector"));
-static BOLD_SEL: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("b").expect("static selector"));
-static SPAN_SEL: LazyLock<Selector> =
-    LazyLock::new(|| Selector::parse("span").expect("static selector"));
 
 /// Words the provider puts next to a season or an episode number, in the
 /// languages it serves.
@@ -29,13 +13,13 @@ const EPISODE_LABELS: [&str; 5] = ["episode", "серия", "серія", "эп�
 /// does not state it.
 pub fn labelled_position(text: &str) -> (Option<i64>, Option<i64>) {
     let lower = text.to_lowercase();
-    let tokens = lower
+    let tokens: Vec<&str> = lower
         .split(|character: char| !character.is_alphanumeric())
         .filter(|token| !token.is_empty())
-        .collect::<Vec<_>>();
+        .collect();
     let mut season = None;
     let mut episode = None;
-    let mut taken = vec![false; tokens.len()];
+    let mut taken_index: Option<usize> = None;
     for (index, token) in tokens.iter().enumerate() {
         let slot = if SEASON_LABELS.contains(token) {
             &mut season
@@ -51,15 +35,19 @@ pub fn labelled_position(text: &str) -> (Option<i64>, Option<i64>) {
         // a number already claimed by the other label is never reused.
         let before = index
             .checked_sub(1)
-            .filter(|&at| !taken[at])
+            .filter(|&at| taken_index != Some(at))
             .and_then(|at| tokens[at].parse::<i64>().ok().map(|number| (at, number)));
         let after = tokens
             .get(index + 1)
+            .filter(|_| taken_index != Some(index + 1))
             .and_then(|next| next.parse::<i64>().ok())
             .map(|number| (index + 1, number));
         if let Some((at, number)) = before.or(after) {
-            taken[at] = true;
+            taken_index = Some(at);
             *slot = Some(number);
+            if season.is_some() && episode.is_some() {
+                break;
+            }
         }
     }
     (season, episode)
@@ -67,10 +55,9 @@ pub fn labelled_position(text: &str) -> (Option<i64>, Option<i64>) {
 
 /// Where a schedule row sits: the row names both numbers, or only the episode
 /// under a block titled with the season.
-fn schedule_position(group: &str, label: &str) -> Option<(i64, i64)> {
+fn schedule_position_with_group(group_season: Option<i64>, label: &str) -> Option<(i64, i64)> {
     let (season, episode) = labelled_position(label);
-    let season = season.or_else(|| labelled_position(group).0);
-    Some((season?, episode?))
+    Some((season.or(group_season)?, episode?))
 }
 
 /// The schedule row of an episode, if the provider lists it.
@@ -79,27 +66,31 @@ pub fn schedule_item_for(
     season: i64,
     episode: i64,
 ) -> Option<&ScheduleItem> {
-    schedules
-        .iter()
-        .flat_map(|group| group.items.iter().map(move |item| (group, item)))
-        .find(|(group, item)| {
-            schedule_position(&group.name, &item.episode) == Some((season, episode))
-        })
-        .map(|(_, item)| item)
+    for group in schedules {
+        let group_season = labelled_position(&group.name).0;
+        for item in &group.items {
+            if schedule_position_with_group(group_season, &item.episode) == Some((season, episode))
+            {
+                return Some(item);
+            }
+        }
+    }
+    None
 }
 
 /// Carries the schedule's watched state onto the episodes it lists. The
 /// episode list itself never says which episodes were watched; the provider
 /// keeps that on the schedule rows of the title's page.
 pub fn mark_scheduled(seasons: &mut [Season], schedules: &[ScheduleGroup]) {
-    let rows = schedules
-        .iter()
-        .flat_map(|group| {
-            group.items.iter().filter_map(move |item| {
-                schedule_position(&group.name, &item.episode).map(|at| (at, item))
-            })
-        })
-        .collect::<HashMap<_, _>>();
+    let mut rows = HashMap::new();
+    for group in schedules {
+        let group_season = labelled_position(&group.name).0;
+        for item in &group.items {
+            if let Some(at) = schedule_position_with_group(group_season, &item.episode) {
+                rows.insert(at, item);
+            }
+        }
+    }
     if rows.is_empty() {
         return;
     }
@@ -116,65 +107,126 @@ pub fn mark_scheduled(seasons: &mut [Season], schedules: &[ScheduleGroup]) {
 }
 
 pub(super) fn parse_schedules(document: &Html) -> Vec<ScheduleGroup> {
-    document
-        .select(&BLOCK_SEL)
-        .map(|table| ScheduleGroup {
-            name: table
-                .select(&TITLE_SEL)
-                .next()
-                .map(|node| node.text().collect::<String>().trim().to_string())
-                .unwrap_or_default(),
-            items: table
-                .select(&ROW_SEL)
-                .filter_map(|row| {
-                    let cells = row.select(&CELL_SEL).collect::<Vec<_>>();
-                    (cells.len() > 2).then(|| {
-                        // The provider marks a released episode with a
-                        // check mark inside a span; only its text belongs
-                        // in the model, never the markup.
-                        let status_markup = cells.get(4).map(|node| node.inner_html());
-                        let status = cells
-                            .get(4)
-                            .map(|node| node.text().collect::<String>().trim().to_string())
-                            .filter(|text| !text.is_empty());
-                        let watch = cells
-                            .get(2)
-                            .and_then(|node| node.select(&MARKER_SEL).next());
-                        ScheduleItem {
-                            id: watch
-                                .and_then(|node| node.value().attr("data-id"))
-                                .unwrap_or_default()
-                                .to_string(),
-                            episode: cells[0].text().collect::<String>().trim().to_string(),
-                            title: cells[1]
-                                .select(&BOLD_SEL)
-                                .next()
-                                .map(|node| node.text().collect::<String>().trim().to_string())
-                                .unwrap_or_else(|| {
-                                    cells[1].text().collect::<String>().trim().to_string()
-                                }),
-                            original_title: cells[1]
-                                .select(&SPAN_SEL)
-                                .next()
-                                .map(|node| node.text().collect::<String>().trim().to_string()),
-                            date: cells
-                                .get(3)
-                                .map(|node| node.text().collect::<String>().trim().to_string()),
-                            release_status: status.clone(),
-                            is_released: status_markup.is_some_and(|markup| {
-                                markup.contains("check") || markup.contains("exists-episode")
-                            }),
-                            is_watched: watch.is_some_and(|node| {
-                                node.value()
-                                    .attr("class")
-                                    .is_some_and(|value| value.contains("watched"))
-                            }),
-                        }
-                    })
-                })
-                .collect(),
-        })
-        .collect()
+    let mut groups = Vec::new();
+    for node in document.root_element().descendants() {
+        if let Some(el) = ElementRef::wrap(node) {
+            if has_class(el, "b-post__schedule_block") {
+                groups.push(parse_schedule_block(el));
+            }
+        }
+    }
+    groups
+}
+
+pub(super) fn parse_schedule_block(table: ElementRef<'_>) -> ScheduleGroup {
+    let mut name = String::new();
+    let mut items = Vec::new();
+    let mut stack = vec![table];
+
+    while let Some(el) = stack.pop() {
+        if el.value().name() == "tr" {
+            if let Some(item) = parse_schedule_row(el) {
+                items.push(item);
+            }
+            continue;
+        }
+        if name.is_empty() && has_class(el, "b-post__schedule_block_title") {
+            for sub in el.descendants().skip(1) {
+                if let Some(title_el) = ElementRef::wrap(sub) {
+                    if has_class(title_el, "title") {
+                        name = trimmed_text(title_el);
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        let start = stack.len();
+        for child in el.children() {
+            if let Some(child_el) = ElementRef::wrap(child) {
+                stack.push(child_el);
+            }
+        }
+        stack[start..].reverse();
+    }
+
+    ScheduleGroup { name, items }
+}
+
+fn parse_schedule_row(row: ElementRef<'_>) -> Option<ScheduleItem> {
+    let mut cells: [Option<ElementRef<'_>>; 5] = [None; 5];
+    let mut count = 0usize;
+    for child in row.children() {
+        if let Some(el) = ElementRef::wrap(child) {
+            if el.value().name() == "td" {
+                if count < cells.len() {
+                    cells[count] = Some(el);
+                }
+                count += 1;
+            }
+        }
+    }
+    if count <= 2 {
+        return None;
+    }
+
+    let c0 = cells[0]?;
+    let c1 = cells[1]?;
+    let c2 = cells[2]?;
+
+    let mut bold_el: Option<ElementRef<'_>> = None;
+    let mut span_el: Option<ElementRef<'_>> = None;
+    for el in c1.descendants().skip(1).filter_map(ElementRef::wrap) {
+        match el.value().name() {
+            "b" if bold_el.is_none() => bold_el = Some(el),
+            "span" if span_el.is_none() => span_el = Some(el),
+            _ => {}
+        }
+        if bold_el.is_some() && span_el.is_some() {
+            break;
+        }
+    }
+
+    let watch = c2.descendants().skip(1).find_map(|node| {
+        let el = ElementRef::wrap(node)?;
+        (el.value().name() == "i" && el.value().attr("data-id").is_some()).then_some(el)
+    });
+
+    let status_cell = cells[4];
+    let release_status = status_cell
+        .map(trimmed_text)
+        .filter(|text| !text.is_empty());
+    let is_released = status_cell.is_some_and(has_release_marker);
+
+    Some(ScheduleItem {
+        id: watch
+            .and_then(|node| node.value().attr("data-id"))
+            .unwrap_or_default()
+            .to_string(),
+        episode: trimmed_text(c0),
+        title: bold_el
+            .map(trimmed_text)
+            .unwrap_or_else(|| trimmed_text(c1)),
+        original_title: span_el.map(trimmed_text),
+        date: cells[3].map(trimmed_text),
+        release_status,
+        is_released,
+        is_watched: watch.is_some_and(|node| {
+            node.value()
+                .attr("class")
+                .is_some_and(|value| value.contains("watched"))
+        }),
+    })
+}
+
+fn has_release_marker(cell: ElementRef<'_>) -> bool {
+    cell.descendants().skip(1).any(|node| match node.value() {
+        Node::Element(el) => el
+            .attrs()
+            .any(|(_, value)| value.contains("check") || value.contains("exists-episode")),
+        Node::Text(text) => text.contains("check") || text.contains("exists-episode"),
+        _ => false,
+    })
 }
 
 #[cfg(test)]

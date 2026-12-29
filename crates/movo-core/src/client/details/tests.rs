@@ -143,6 +143,35 @@ fn parses_detail_page_surfaces() {
 }
 
 #[test]
+fn parses_voice_ratings_and_status_nested_inside_info_table() {
+    let details = parse_details_html(
+        r#"
+            <div id="user-favorites-holder" data-post_id="42"></div>
+            <div class="b-post__title"><h1>Show</h1></div>
+            <div class="b-sidecover">
+              <a href="/poster-hq.jpg"><img src="/poster.jpg"></a>
+              <span class="b-post__go_status">Скоро</span>
+            </div>
+            <table class="b-post__info">
+              <tr><td>Рейтинги:</td><td><div class="b-post__rating"><span class="num">8.4</span></div></td></tr>
+              <tr><td>В переводе:</td><td>Дубляж <span class="b-rgstats__help" title="&lt;div class='b-rgstats__list_item'&gt;&lt;span class='title'&gt;LostFilm&lt;/span&gt;&lt;span class='count'&gt;64,2%&lt;/span&gt;&lt;/div&gt;"></span></td></tr>
+            </table>
+            <script>sof.tv.initCDNSeriesEvents(42, 56, 1, 1, false, 'hdrezka');</script>
+        "#,
+        "https://example.test/series/42-show.html",
+    )
+    .unwrap();
+    assert_eq!(details.rating_rezka, Some(8.4));
+    assert_eq!(details.voice_ratings.len(), 1);
+    assert_eq!(details.voice_ratings[0].title, "LostFilm");
+    assert_eq!(details.voice_ratings[0].rating, 64.2);
+    assert!(
+        details.translators.is_empty(),
+        "b-post__go_status inside b-sidecover must mark pending release"
+    );
+}
+
+#[test]
 fn parse_schedules_html_matches_full_details_without_needing_media_id() {
     let html = r#"
             <div class="b-post__schedule_block">
@@ -270,4 +299,32 @@ fn parse_details_large_html_fixture_throughput() {
         elapsed < Duration::from_secs(10),
         "parsing large details HTML {iterations} times took {elapsed:?}"
     );
+}
+
+#[test]
+fn bench_parse_details_large_html() {
+    use std::time::Instant;
+
+    let html = build_large_details_html(80, 40, 10, 24, 60);
+    let iterations = 20;
+    let start = Instant::now();
+    let mut total_items = 0usize;
+    for _ in 0..iterations {
+        let parsed = parse_details_html(
+            &html,
+            "https://example.test/series/9001-large-benchmark.html",
+        )
+        .unwrap();
+        total_items += parsed.actors_details.len()
+            + parsed.translators.len()
+            + parsed.related.len()
+            + parsed
+                .schedules
+                .iter()
+                .map(|g| g.items.len())
+                .sum::<usize>();
+    }
+    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(total_items, iterations * (80 + 40 + 60 + 240));
+    eprintln!("BENCH details_large_20: {elapsed_ms:.3} ms");
 }

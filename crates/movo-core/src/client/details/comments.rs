@@ -1,3 +1,4 @@
+use super::super::catalog::trimmed_text;
 use super::super::models::{Comment, CommentsPage};
 use super::super::session::RezkaSession;
 use crate::error::{ClientError, ErrorKind};
@@ -64,30 +65,22 @@ fn parse_comments(html: &str, navigation: &str, page: usize) -> CommentsPage {
             let find = |selector: &Selector| node.select(selector).next();
             Comment {
                 id: node.value().attr("data-id").unwrap_or_default().to_string(),
-                username: find(&NAME_SEL)
-                    .map(|item| item.text().collect::<String>().trim().to_string())
-                    .unwrap_or_default(),
+                username: find(&NAME_SEL).map(trimmed_text).unwrap_or_default(),
                 avatar_url: find(&AVATAR_SEL)
                     .and_then(|item| item.value().attr("src"))
                     .map(str::to_string),
                 date: find(&DATE_SEL)
                     .map(|item| {
-                        item.text()
-                            .collect::<String>()
-                            .replace("оставлен ", "")
-                            .trim()
-                            .to_string()
+                        let raw = trimmed_text(item);
+                        if raw.contains("оставлен ") {
+                            raw.replace("оставлен ", "").trim().to_owned()
+                        } else {
+                            raw
+                        }
                     })
                     .unwrap_or_default(),
                 text: find(&TEXT_SEL)
-                    .map(|item| {
-                        item.text()
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                            .split_whitespace()
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    })
+                    .map(collapsed_comment_text)
                     .unwrap_or_default(),
                 has_spoiler: find(&SPOILER_SEL).is_some(),
                 indent: node
@@ -119,6 +112,17 @@ fn parse_comments(html: &str, navigation: &str, page: usize) -> CommentsPage {
         page,
         total_pages,
     }
+}
+
+fn collapsed_comment_text(item: scraper::ElementRef<'_>) -> String {
+    let mut out = String::new();
+    for word in item.text().flat_map(str::split_whitespace) {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 pub async fn like_comment(session: &RezkaSession, id: &str) -> Result<(), ClientError> {

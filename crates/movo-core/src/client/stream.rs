@@ -5,7 +5,8 @@ use crate::error::{ClientError, ErrorKind};
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -16,23 +17,40 @@ const NOISE_MARKER: &str = "//_//";
 /// lengths in exactly four characters, so one fixed window matches them all.
 const NOISE_WIDTH: usize = 4;
 
-/// The base64 spellings of every noise run the site emits.
-static NOISE: LazyLock<HashSet<[u8; NOISE_WIDTH]>> = LazyLock::new(|| {
+/// Sorted 4-byte base64 spellings of every noise run the site emits.
+static NOISE_WINDOWS: LazyLock<Vec<u32>> = LazyLock::new(|| {
     const RUN_CHARS: [u8; 5] = *b"@#!^$";
-    let mut spellings = HashSet::with_capacity(RUN_CHARS.len().pow(2) + RUN_CHARS.len().pow(3));
+    let mut spellings = Vec::with_capacity(RUN_CHARS.len().pow(2) + RUN_CHARS.len().pow(3));
     for &first in &RUN_CHARS {
         for &second in &RUN_CHARS {
-            spellings.extend(noise_spelling(&[first, second]));
+            if let Some(word) = noise_word(&[first, second]) {
+                spellings.push(word);
+            }
             for &third in &RUN_CHARS {
-                spellings.extend(noise_spelling(&[first, second, third]));
+                if let Some(word) = noise_word(&[first, second, third]) {
+                    spellings.push(word);
+                }
             }
         }
     }
+    spellings.sort_unstable();
+    spellings.dedup();
     spellings
 });
 
-fn noise_spelling(run: &[u8]) -> Option<[u8; NOISE_WIDTH]> {
-    BASE64_STANDARD.encode(run).into_bytes().try_into().ok()
+fn noise_word(run: &[u8]) -> Option<u32> {
+    let bytes: [u8; NOISE_WIDTH] = BASE64_STANDARD.encode(run).into_bytes().try_into().ok()?;
+    Some(u32::from_ne_bytes(bytes))
+}
+
+#[inline]
+fn is_noise_window(bytes: &[u8], at: usize) -> bool {
+    // Base64 of `@#!^$` always begins with I, J, Q, or X.
+    if !matches!(bytes[at], b'I' | b'J' | b'Q' | b'X') || at + NOISE_WIDTH > bytes.len() {
+        return false;
+    }
+    let word = u32::from_ne_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    NOISE_WINDOWS.binary_search(&word).is_ok()
 }
 
 pub async fn fetch_movie_stream(
@@ -270,20 +288,25 @@ fn parse_storyboard(vtt: &str, source_url: &str) -> Vec<StoryboardCue> {
     };
     let mut last_image: Option<&str> = None;
     let mut last_url = String::new();
-    for next in lines {
+    while let Some(next) = lines.next() {
         if let Some((start, end)) = prev.split_once(" --> ") {
-            if let (Some(start_ms), Some(end_ms)) = (
-                parse_timestamp(start.trim()),
-                end.split_whitespace().next().and_then(parse_timestamp),
-            ) {
+            let end_token = end.split_whitespace().next().unwrap_or("");
+            if let (Some(start_ms), Some(end_ms)) =
+                (parse_timestamp(start.trim()), parse_timestamp(end_token))
+            {
                 if !next.is_empty() && !next.contains(" --> ") {
                     let (image, fragment) = next.split_once('#').unwrap_or((next, ""));
                     if last_image != Some(image) {
-                        last_url = source
-                            .as_ref()
-                            .and_then(|base| base.join(image).ok())
-                            .map(String::from)
-                            .unwrap_or_else(|| image.to_string());
+                        last_url = if image.starts_with("http://") || image.starts_with("https://")
+                        {
+                            image.to_string()
+                        } else {
+                            source
+                                .as_ref()
+                                .and_then(|base| base.join(image).ok())
+                                .map(String::from)
+                                .unwrap_or_else(|| image.to_string())
+                        };
                         last_image = Some(image);
                     }
                     let (x, y, width, height) = parse_xywh(fragment).unwrap_or((0, 0, 150, 75));
@@ -296,6 +319,14 @@ fn parse_storyboard(vtt: &str, source_url: &str) -> Vec<StoryboardCue> {
                         width,
                         height,
                     });
+                    // `next` was consumed as the cue payload, so skip checking it as a timing line.
+                    match lines.next() {
+                        Some(after) => {
+                            prev = after;
+                            continue;
+                        }
+                        None => break,
+                    }
                 }
             }
         }
@@ -335,12 +366,15 @@ fn parse_timestamp(value: &str) -> Option<u64> {
                 return None;
             }
             let whole = secs.parse::<u64>().ok()?;
-            let mut ms = 0u64;
-            let bytes = frac.as_bytes();
-            for i in 0..3 {
-                let digit = bytes.get(i).map_or(0, |b| u64::from(b - b'0'));
-                ms = ms * 10 + digit;
-            }
+            let ms = if frac.len() == 3 {
+                frac.parse::<u64>().ok()?
+            } else {
+                let bytes = frac.as_bytes();
+                let d0 = u64::from(bytes[0] - b'0');
+                let d1 = bytes.get(1).map_or(0, |b| u64::from(b - b'0'));
+                let d2 = bytes.get(2).map_or(0, |b| u64::from(b - b'0'));
+                d0 * 100 + d1 * 10 + d2
+            };
             (whole, ms)
         }
         None => (sec_part.parse::<u64>().ok()?, 0),
@@ -383,17 +417,28 @@ fn decrypt_streams(encrypted: &str) -> String {
     for segment in payload.as_str().split(NOISE_MARKER) {
         let bytes = segment.as_bytes();
         let mut at = 0;
+        let mut run_start = 0;
         while at < bytes.len() {
-            if let Some(window) = bytes.get(at..at + NOISE_WIDTH) {
-                if NOISE.contains(window) {
-                    at += NOISE_WIDTH;
-                    continue;
+            if is_noise_window(bytes, at) {
+                if run_start < at {
+                    cleaned.extend_from_slice(&bytes[run_start..at]);
                 }
+                at += NOISE_WIDTH;
+                run_start = at;
+                continue;
             }
-            if !bytes[at].is_ascii_whitespace() {
-                cleaned.push(bytes[at]);
+            if bytes[at].is_ascii_whitespace() {
+                if run_start < at {
+                    cleaned.extend_from_slice(&bytes[run_start..at]);
+                }
+                at += 1;
+                run_start = at;
+                continue;
             }
             at += 1;
+        }
+        if run_start < bytes.len() {
+            cleaned.extend_from_slice(&bytes[run_start..]);
         }
     }
 
@@ -413,9 +458,8 @@ pub fn parse_stream_entries(decoded: &str) -> Vec<StreamEntry> {
     // Preserve server order: the first URL is primary, the rest are fallbacks.
     let mut entries = Vec::new();
     let mut primary_urls = std::collections::HashSet::new();
-    let chunks: Vec<&str> = decoded.split(',').collect();
 
-    for chunk in chunks {
+    for chunk in decoded.split(',') {
         let chunk = chunk.trim();
         if chunk.is_empty() {
             continue;
@@ -423,18 +467,28 @@ pub fn parse_stream_entries(decoded: &str) -> Vec<StreamEntry> {
 
         // The closing bracket has to follow the opening one; a chunk that
         // spells them the other way round would slice a reversed range.
-        let raw_q = match (chunk.find('['), chunk.find(']')) {
+        let end = chunk.find(']');
+        let raw_q = match (chunk.find('['), end) {
             (Some(start), Some(end)) if start < end => &chunk[start + 1..end],
             _ => "Unknown",
         };
-        let quality = clean_quality_label(raw_q);
-
-        let url_part = if let Some(end) = chunk.find(']') {
-            &chunk[end + 1..]
-        } else {
-            chunk
+        let url_part = match end {
+            Some(end) => &chunk[end + 1..],
+            None => chunk,
         };
 
+        let mut url_iter = url_part
+            .split(" or ")
+            .map(str::trim)
+            .filter(|url| !url.is_empty());
+        let Some(first_url) = url_iter.next() else {
+            continue;
+        };
+        if !primary_urls.insert(first_url) {
+            continue;
+        }
+
+        let quality = clean_quality_label(raw_q);
         let is_premium = chunk.contains("pjs-prem-quality")
             || raw_q.contains("Ultra")
             || raw_q.contains("4K")
@@ -444,19 +498,10 @@ pub fn parse_stream_entries(decoded: &str) -> Vec<StreamEntry> {
             || quality.contains("Ultra")
             || quality.contains("4K");
 
-        let urls: Vec<String> = url_part
-            .split(" or ")
-            .map(str::trim)
-            .filter(|url| !url.is_empty())
-            .map(ToOwned::to_owned)
-            .collect();
+        let mut urls = Vec::with_capacity(2);
+        urls.push(first_url.to_owned());
+        urls.extend(url_iter.map(ToOwned::to_owned));
         let urls = cdn::with_mirrors(urls);
-        let Some(primary) = urls.first() else {
-            continue;
-        };
-        if !primary_urls.insert(primary.clone()) {
-            continue;
-        }
 
         entries.push(StreamEntry {
             quality,
@@ -471,32 +516,54 @@ pub fn parse_stream_entries(decoded: &str) -> Vec<StreamEntry> {
     entries
 }
 
-/// Strips any markup the provider leaves in a quality label.
-static TAG_REGEX: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"<[^>]*>").expect("static regex"));
+fn strip_html_tags(raw: &str) -> Cow<'_, str> {
+    if !raw.contains('<') {
+        return Cow::Borrowed(raw.trim());
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        if let Some(close) = after_open.find('>') {
+            rest = &after_open[close + 1..];
+        } else {
+            out.push_str(&rest[open..]);
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    let trimmed_end = out.trim_end().len();
+    out.truncate(trimmed_end);
+    let trimmed_start = out.len() - out.trim_start().len();
+    if trimmed_start > 0 {
+        out.drain(..trimmed_start);
+    }
+    Cow::Owned(out)
+}
 
 fn clean_quality_label(raw: &str) -> String {
-    let cleaned = TAG_REGEX.replace_all(raw, "").trim().to_string();
-    if cleaned.is_empty() {
+    let cleaned = strip_html_tags(raw);
+    let text = cleaned.as_ref();
+    if text.is_empty() {
         raw.to_string()
-    } else if cleaned.contains("2160") || cleaned.contains("4K") {
+    } else if text.contains("2160") || text.contains("4K") {
         "4K (2160p)".to_string()
-    } else if cleaned.contains("1440") || cleaned.contains("2K") {
+    } else if text.contains("1440") || text.contains("2K") {
         "2K (1440p)".to_string()
-    } else if cleaned.contains("1080p Ultra")
-        || (cleaned.contains("1080") && cleaned.contains("Ultra"))
-    {
+    } else if text.contains("1080p Ultra") || (text.contains("1080") && text.contains("Ultra")) {
         "1080p Ultra".to_string()
-    } else if cleaned.contains("1080") {
+    } else if text.contains("1080") {
         "1080p".to_string()
-    } else if cleaned.contains("720") {
+    } else if text.contains("720") {
         "720p".to_string()
-    } else if cleaned.contains("480") {
+    } else if text.contains("480") {
         "480p".to_string()
-    } else if cleaned.contains("360") {
+    } else if text.contains("360") {
         "360p".to_string()
     } else {
-        cleaned
+        cleaned.into_owned()
     }
 }
 
@@ -511,46 +578,48 @@ pub fn parse_subtitles_with_meta(
     default_code: &str,
     lns: &HashMap<String, String>,
 ) -> Vec<SubtitleTrack> {
-    let mut raw_tracks: Vec<(String, String)> = Vec::new();
-    let chunks: Vec<&str> = raw_sub.split(',').collect();
-
-    for chunk in chunks {
+    let mut tracks = Vec::new();
+    for chunk in raw_sub.split(',') {
         let chunk = chunk.trim();
         if chunk.is_empty() {
             continue;
         }
-
         if let (Some(start), Some(end)) = (chunk.find('['), chunk.find(']')) {
             if start >= end {
                 continue;
             }
-            let code = chunk[start + 1..end].trim().to_string();
-            let url = chunk[end + 1..].trim().to_string();
-            if !code.is_empty() && !url.is_empty() {
-                raw_tracks.push((code, url));
+            let name = chunk[start + 1..end].trim();
+            let url = chunk[end + 1..].trim();
+            if name.is_empty() || url.is_empty() {
+                continue;
             }
+            // subtitle_lns carries proper language codes, so it wins over the raw
+            // names; the subtitle_def code marks the default track.
+            let language_code = lns.get(name).cloned();
+            let is_default =
+                !default_code.is_empty() && (language_code.as_deref() == Some(default_code));
+            tracks.push(SubtitleTrack {
+                title: map_subtitle_code_to_label(name),
+                code: name.to_owned(),
+                url: url.to_owned(),
+                language_code,
+                is_default,
+            });
         }
-    }
-
-    // subtitle_lns carries proper language codes, so it wins over the raw
-    // names; the subtitle_def code marks the default track.
-    let mut tracks: Vec<SubtitleTrack> = Vec::new();
-    for (name, url) in raw_tracks {
-        let language_code = lns.get(&name).cloned();
-        let is_default =
-            !default_code.is_empty() && (language_code.as_deref() == Some(default_code));
-        tracks.push(SubtitleTrack {
-            code: name.clone(),
-            title: map_subtitle_code_to_label(&name),
-            url,
-            language_code,
-            is_default,
-        });
     }
     tracks
 }
 
 fn map_subtitle_code_to_label(code: &str) -> String {
+    match code {
+        "rus" | "ru" => return "Русские".to_string(),
+        "eng" | "en" => return "English".to_string(),
+        "ukr" | "ua" => return "Українські".to_string(),
+        "ger" | "de" => return "Deutsch".to_string(),
+        "fre" | "fr" => return "Français".to_string(),
+        "spa" | "es" => return "Español".to_string(),
+        _ => {}
+    }
     match code.to_lowercase().as_str() {
         "rus" | "ru" => "Русские".to_string(),
         "eng" | "en" => "English".to_string(),
