@@ -28,6 +28,24 @@
   <url type="homepage">https://github.com/sachesi/movo</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.8.0" date="2026-12-29">
+      <description>
+        <p>
+          The Linux desktop client moves to meridian-toolkit 0.10.0, stream
+          routing avoids slow reverse proxies on Linux and Android, and the
+          built-in desktop player plays progressive MP4 streams ahead of HLS
+          playlists to avoid throttling at 720p and higher.
+        </p>
+        <ul>
+          <li>Updated the Linux desktop client to meridian-toolkit 0.10.0 with badge styling on the notifications toolbar button, automatic floating bottom-bar clearance, and async D-Bus display brightness control.</li>
+          <li>Added built-in player keyboard shortcuts to the Keyboard Shortcuts dialog in English, Russian, and Ukrainian, and dismissed Search with Escape when no page, dialog, or player is open.</li>
+          <li>Routed streams on Linux and Android to direct video origins ahead of slower reverse proxies while keeping proxy fallback on restricted networks.</li>
+          <li>Played progressive MP4 streams ahead of HLS playlists in the built-in desktop player when an origin serves both, enabling prefetching HTTP range reads and hardware decoding.</li>
+          <li>Reduced CPU and memory overhead across catalog, title, schedule, stream, and poster cache paths with shared HTTP connections and lighter HTML and stream parsing.</li>
+          <li>Scrolled desktop search results beneath the pinned search header and clear of the floating bottom bar, refreshed History and title progress after playback positions finish writing, synced saved JSON files to disk, and separated media URLs when launching external players.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.3" date="2026-12-22">
       <description>
         <p>
