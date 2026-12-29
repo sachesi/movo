@@ -204,11 +204,7 @@ pub fn build_stream_options(
     let mut mapped_initial = None;
 
     for (raw_idx, stream) in bundle.streams.iter().enumerate() {
-        let mut valid_urls = stream
-            .urls
-            .iter()
-            .filter(|url| valid_media_url(url))
-            .cloned();
+        let mut valid_urls = ordered_builtin_urls(&stream.urls).into_iter();
         let Some(primary) = valid_urls.next() else {
             continue;
         };
@@ -321,6 +317,54 @@ pub fn state_visually_changed(previous: &VideoState, next: &VideoState) -> bool 
         || previous.subtitle_tracks.len() != next.subtitle_tracks.len()
         || previous.qualities.len() != next.qualities.len()
         || previous.error != next.error
+}
+
+fn ordered_builtin_urls(urls: &[String]) -> Vec<String> {
+    let valid: Vec<String> = urls
+        .iter()
+        .filter(|url| valid_media_url(url))
+        .cloned()
+        .collect();
+    let Some(first) = valid.first() else {
+        return valid;
+    };
+    if !url_is_hls(first) {
+        return valid;
+    }
+    let primary_origin = url_origin(first);
+    let has_same_origin_progressive = valid
+        .iter()
+        .any(|url| !url_is_hls(url) && url_origin(url) == primary_origin);
+    if !has_same_origin_progressive {
+        return valid;
+    }
+    // Progressive URLs use the prefetching HTTP range reader and hardware
+    // decoding; grouping them ahead of HLS also keeps byte-range failover off
+    // text playlists.
+    let mut progressive = Vec::with_capacity(valid.len());
+    let mut hls = Vec::new();
+    for url in valid {
+        if url_is_hls(&url) {
+            hls.push(url);
+        } else {
+            progressive.push(url);
+        }
+    }
+    progressive.extend(hls);
+    progressive
+}
+
+fn url_is_hls(url: &str) -> bool {
+    let trimmed = url.split(['?', '#']).next().unwrap_or(url);
+    Path::new(trimmed)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("m3u8") || ext.eq_ignore_ascii_case("m3u"))
+}
+
+fn url_origin(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .map(|parsed| parsed.origin().ascii_serialization())
+        .unwrap_or_default()
 }
 
 fn resolution_hint(quality: &str) -> Option<(u32, u32)> {
