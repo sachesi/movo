@@ -381,7 +381,7 @@ impl RezkaClient {
     /// unless that happened recently; fetching a stream does the same. Call it
     /// from within the Tokio runtime, once the app starts.
     pub fn check_stream_hosts(&self) {
-        cdn::check_if_due(self.session.user_agent());
+        cdn::check_if_due();
     }
 
     fn add_playback_headers(&self, bundle: &mut StreamBundle) {

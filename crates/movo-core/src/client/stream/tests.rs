@@ -199,7 +199,7 @@ fn bench_stream_decrypt_and_parse() {
         total_urls += entries.iter().map(|e| e.urls.len()).sum::<usize>();
     }
     let parse_ms = start.elapsed().as_secs_f64() * 1000.0;
-    assert_eq!(total_urls, 1_000 * 6 * 22);
+    assert_eq!(total_urls, 1_000 * 6 * (2 * super::cdn::HOSTS.len()));
 
     let raw_sub = "[rus]https://cdn.example/sub/ru.vtt,[eng]https://cdn.example/sub/en.vtt,[ukr]https://cdn.example/sub/ua.vtt,[ger]https://cdn.example/sub/de.vtt,[fre]https://cdn.example/sub/fr.vtt,[spa]https://cdn.example/sub/es.vtt";
     let lns = HashMap::from([

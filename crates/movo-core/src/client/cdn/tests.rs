@@ -1,6 +1,9 @@
 use super::super::models::StreamEntry;
 use super::super::test_support::{read_request, respond};
-use super::{check, claim_check, promote_reachable, with_mirrors};
+use super::{
+    check, claim_check, filter_parallel_indices, promote_reachable, promote_reachable_with,
+    remaining_wave_indices, with_mirrors,
+};
 use super::{Health, CHECK_INTERVAL, HOSTS};
 use std::collections::{HashMap, HashSet};
 use std::net::TcpListener;
@@ -238,4 +241,189 @@ async fn trusts_a_host_again_once_it_answers() {
 
     assert_eq!(streams[0].urls[0], format!("{first}/720p.mp4"));
     assert!(health.lock().unwrap().down.is_empty());
+}
+
+#[test]
+fn expands_unknown_ukrtelcdn_proxy_and_orders_direct_mirrors_first() {
+    let urls = with_mirrors(vec!["https://prx.ukrtelcdn.net/s/a/720.mp4".to_string()]);
+
+    assert_eq!(urls[0], "https://prx.ukrtelcdn.net/s/a/720.mp4");
+    assert_eq!(urls[1], "https://stream.voidboost.cc/s/a/720.mp4");
+    assert!(urls.contains(&"https://stream.voidboost.one/s/a/720.mp4".to_string()));
+    assert!(urls.contains(&"https://prx2-ams.ukrtelcdn.net/s/a/720.mp4".to_string()));
+    let direct_pos = urls
+        .iter()
+        .position(|url| url.starts_with("https://stream.voidboost.one/"))
+        .unwrap();
+    let proxy_pos = urls
+        .iter()
+        .position(|url| url.starts_with("https://prx-ams.ukrtelcdn.net/"))
+        .unwrap();
+    assert!(direct_pos < proxy_pos);
+}
+
+#[tokio::test]
+async fn prefers_direct_host_over_working_proxy_within_grace() {
+    let proxy = live_host();
+    let direct = slow_host(Duration::from_millis(60));
+    let health = Mutex::default();
+    let mut streams = vec![
+        entry("1080p", &[&proxy, &direct]),
+        entry("720p", &[&proxy, &direct]),
+    ];
+
+    promote_reachable_with(
+        &reqwest::Client::new(),
+        "https://hdrzk.org",
+        &health,
+        &mut streams,
+        Duration::from_millis(400),
+        |origin| origin == direct,
+    )
+    .await;
+
+    for stream in &streams {
+        assert_eq!(stream.urls[0], format!("{direct}/{}.mp4", stream.quality));
+        assert_eq!(stream.urls[1], format!("{proxy}/{}.mp4", stream.quality));
+    }
+    assert_eq!(
+        health.lock().unwrap().preferred.as_deref(),
+        Some(direct.as_str())
+    );
+}
+
+#[tokio::test]
+async fn falls_back_to_proxy_when_direct_exceeds_grace_and_marks_direct_down() {
+    let proxy = live_host();
+    let stalled_direct = slow_host(Duration::from_millis(500));
+    let health = Mutex::default();
+    let mut streams = vec![entry("720p", &[&proxy, &stalled_direct])];
+
+    promote_reachable_with(
+        &reqwest::Client::new(),
+        "https://hdrzk.org",
+        &health,
+        &mut streams,
+        Duration::from_millis(120),
+        |origin| origin == stalled_direct,
+    )
+    .await;
+
+    assert_eq!(streams[0].urls[0], format!("{proxy}/720p.mp4"));
+    assert!(health.lock().unwrap().down.contains(&stalled_direct));
+}
+
+#[tokio::test]
+async fn warm_direct_failure_fails_over_to_second_direct_before_proxy() {
+    let proxy = live_host();
+    let dead_direct = dead_host();
+    let backup_direct = slow_host(Duration::from_millis(50));
+    let health = Mutex::new(Health {
+        preferred: Some(dead_direct.clone()),
+        checked: Some(Instant::now()),
+        ..Health::default()
+    });
+    let mut streams = vec![entry("720p", &[&proxy, &dead_direct, &backup_direct])];
+
+    promote_reachable_with(
+        &reqwest::Client::new(),
+        "https://hdrzk.org",
+        &health,
+        &mut streams,
+        Duration::from_millis(400),
+        |origin| origin == dead_direct || origin == backup_direct,
+    )
+    .await;
+
+    assert_eq!(streams[0].urls[0], format!("{backup_direct}/720p.mp4"));
+    let guard = health.lock().unwrap();
+    assert!(guard.down.contains(&dead_direct));
+    assert_eq!(guard.preferred.as_deref(), Some(backup_direct.as_str()));
+}
+
+#[tokio::test]
+async fn ranks_healthy_direct_fallbacks_ahead_of_lower_latency_proxies() {
+    let proxy = live_host();
+    let direct_primary = live_host();
+    let direct_backup = live_host();
+    let down_direct = dead_host();
+    let health = Mutex::new(Health {
+        down: HashSet::from([down_direct.clone()]),
+        latency: HashMap::from([
+            (proxy.clone(), Duration::from_millis(5)),
+            (direct_primary.clone(), Duration::from_millis(40)),
+            (direct_backup.clone(), Duration::from_millis(90)),
+        ]),
+        checked: Some(Instant::now()),
+        ..Health::default()
+    });
+    let mut streams = vec![entry(
+        "720p",
+        &[&proxy, &down_direct, &direct_backup, &direct_primary],
+    )];
+
+    promote_reachable_with(
+        &reqwest::Client::new(),
+        "https://hdrzk.org",
+        &health,
+        &mut streams,
+        Duration::from_millis(400),
+        |origin| origin == direct_primary || origin == direct_backup || origin == down_direct,
+    )
+    .await;
+
+    assert_eq!(
+        streams[0].urls,
+        [
+            format!("{direct_primary}/720p.mp4"),
+            format!("{direct_backup}/720p.mp4"),
+            format!("{proxy}/720p.mp4"),
+            format!("{down_direct}/720p.mp4"),
+        ]
+    );
+}
+
+#[test]
+fn parallel_filter_keeps_at_most_one_shared_ip_voidboost_alias() {
+    let candidates = vec![
+        "https://prx-ams.ukrtelcdn.net/a.mp4".to_string(),
+        "https://stream.voidboost.cc/a.mp4".to_string(),
+        "https://stream.voidboost.one/a.mp4".to_string(),
+        "https://stream.voidboost.club/a.mp4".to_string(),
+        "https://stream.voidboost.top/a.mp4".to_string(),
+        "https://stream.voidboost.link/a.mp4".to_string(),
+    ];
+
+    assert_eq!(
+        filter_parallel_indices(&candidates, vec![0, 1, 2, 3, 4, 5]),
+        vec![0, 1, 2, 3]
+    );
+    assert_eq!(
+        filter_parallel_indices(&candidates, vec![0, 1, 2, 4, 5]),
+        vec![0, 1, 2, 4]
+    );
+}
+
+#[test]
+fn remaining_wave_skips_shared_ip_aliases_when_wave_one_already_probed_that_ip() {
+    let candidates = vec![
+        "https://prx-ams.ukrtelcdn.net/a.mp4".to_string(),
+        "https://stream.voidboost.cc/a.mp4".to_string(),
+        "https://stream.voidboost.one/a.mp4".to_string(),
+        "https://stream.voidboost.club/a.mp4".to_string(),
+        "https://stream.voidboost.top/a.mp4".to_string(),
+        "https://stream.voidboost.link/a.mp4".to_string(),
+        "https://prx2-ams.ukrtelcdn.net/a.mp4".to_string(),
+    ];
+
+    assert_eq!(
+        remaining_wave_indices(&candidates, &[0, 1, 2, 3]),
+        vec![6],
+        "wave 2 must not re-probe .top/.link after .club already failed on the same IP"
+    );
+    assert_eq!(
+        remaining_wave_indices(&candidates, &[0, 1, 2]),
+        vec![3, 6],
+        "wave 2 keeps one shared-IP direct alias when wave 1 did not probe that IP"
+    );
 }
