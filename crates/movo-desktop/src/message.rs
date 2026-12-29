@@ -330,6 +330,7 @@ pub enum Message {
     PlayerRetry,
     PlayerOpenExternal,
     PlayerClose,
+    PlayerProgressSaved(crate::runtime::Account),
 
     OpenCountryPicker(CountryPickerTarget),
     CountryPickerQuery(String),

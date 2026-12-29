@@ -474,7 +474,8 @@ impl App for MovoApp {
             | Message::PlayerNextEpisode
             | Message::PlayerRetry
             | Message::PlayerOpenExternal
-            | Message::PlayerClose => return self.handle_builtin_player(message),
+            | Message::PlayerClose
+            | Message::PlayerProgressSaved(_) => return self.handle_builtin_player(message),
 
             Message::SessionRestored(_)
             | Message::OpenSettings

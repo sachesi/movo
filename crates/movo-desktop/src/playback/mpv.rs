@@ -8,12 +8,18 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
 static LAUNCH_ID: AtomicU64 = AtomicU64::new(0);
 const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bounds a single mpv IPC JSON line so a malformed peer cannot grow memory
+/// without limit; normal property-change and end-file events are under 1 KiB.
+const MAX_IPC_LINE_BYTES: usize = 64 * 1024;
+/// Caps how much of an unterminated oversized IPC stream is drained before
+/// disconnecting, preventing an endless no-newline stream from spinning.
+const MAX_IPC_DISCARD_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct HistorySeed {
@@ -83,6 +89,11 @@ pub fn spawn_mpv_untracked(command: &str, request: &LaunchRequest) -> std::io::R
 }
 
 pub fn spawn_vlc(command: &str, request: &LaunchRequest) -> std::io::Result<()> {
+    spawn_reaped(vlc_command(command, request))
+}
+
+/// Every option precedes `--`, otherwise the player reads a URL starting with `-` as a flag.
+fn vlc_command(command: &str, request: &LaunchRequest) -> Command {
     let mut process = Command::new(command);
     process.arg(format!("--meta-title={}", request.title));
     if request.start_secs > 1.0 {
@@ -93,8 +104,9 @@ pub fn spawn_vlc(command: &str, request: &LaunchRequest) -> std::io::Result<()> 
     {
         process.arg(format!("--sub-file={}", subtitle.url));
     }
+    process.arg("--");
     process.arg(&request.url);
-    spawn_reaped(process)
+    process
 }
 
 pub fn spawn_custom(command: &str, url: &str) -> std::io::Result<()> {
@@ -170,15 +182,101 @@ pub async fn monitor(
     let _ = std::fs::remove_file(&socket);
 }
 
-async fn monitor_lines(
-    reader: tokio::net::unix::OwnedReadHalf,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BoundedLine {
+    Line,
+    Oversized,
+    Eof,
+}
+
+async fn read_bounded_line<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    out: &mut String,
+    max_bytes: usize,
+) -> std::io::Result<BoundedLine> {
+    out.clear();
+    let mut bytes = Vec::new();
+    let mut exceeded = false;
+    let mut discarded = 0usize;
+    loop {
+        let chunk = reader.fill_buf().await?;
+        if chunk.is_empty() {
+            if exceeded {
+                return Ok(BoundedLine::Oversized);
+            }
+            if bytes.is_empty() {
+                return Ok(BoundedLine::Eof);
+            }
+            return finish_utf8_line(bytes, out);
+        }
+        if let Some(newline_pos) = chunk.iter().position(|&b| b == b'\n') {
+            let line_part = chunk[..newline_pos]
+                .strip_suffix(b"\r")
+                .unwrap_or(&chunk[..newline_pos]);
+            if !exceeded && bytes.len().saturating_add(line_part.len()) <= max_bytes {
+                bytes.extend_from_slice(line_part);
+            } else {
+                exceeded = true;
+            }
+            reader.consume(newline_pos + 1);
+            if exceeded {
+                return Ok(BoundedLine::Oversized);
+            }
+            return finish_utf8_line(bytes, out);
+        }
+        let chunk_len = chunk.len();
+        if !exceeded && bytes.len().saturating_add(chunk_len) <= max_bytes {
+            bytes.extend_from_slice(chunk);
+        } else {
+            if !exceeded {
+                discarded = bytes.len();
+                bytes.clear();
+                bytes.shrink_to_fit();
+                exceeded = true;
+            }
+            discarded = discarded.saturating_add(chunk_len);
+        }
+        reader.consume(chunk_len);
+        if exceeded && discarded > MAX_IPC_DISCARD_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("mpv IPC line exceeded {MAX_IPC_DISCARD_BYTES} bytes without newline"),
+            ));
+        }
+    }
+}
+
+fn finish_utf8_line(mut bytes: Vec<u8>, out: &mut String) -> std::io::Result<BoundedLine> {
+    if bytes.last() == Some(&b'\r') {
+        bytes.pop();
+    }
+    *out = String::from_utf8(bytes)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+    Ok(BoundedLine::Line)
+}
+
+async fn monitor_lines<R: AsyncRead + Unpin>(
+    reader: R,
     history: &HistorySeed,
     mut position: f64,
     mut duration: f64,
 ) -> PlaybackEvent {
-    let mut lines = BufReader::new(reader).lines();
+    let mut reader = BufReader::new(reader);
+    let mut line = String::new();
     let mut last_saved = Instant::now();
-    while let Ok(Some(line)) = lines.next_line().await {
+    loop {
+        match read_bounded_line(&mut reader, &mut line, MAX_IPC_LINE_BYTES).await {
+            Ok(BoundedLine::Eof) => break,
+            Err(error) => {
+                tracing::warn!("Stopping mpv IPC monitor: {error}");
+                break;
+            }
+            Ok(BoundedLine::Oversized) => {
+                tracing::warn!("Ignoring mpv IPC line exceeding {MAX_IPC_LINE_BYTES} bytes");
+                continue;
+            }
+            Ok(BoundedLine::Line) => {}
+        }
         match parse_event(&line) {
             Some(MpvEvent::Position(value)) => position = value.max(0.0),
             Some(MpvEvent::Duration(value)) => duration = value.max(0.0),

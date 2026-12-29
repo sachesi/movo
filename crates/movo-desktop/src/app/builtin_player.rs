@@ -7,7 +7,7 @@ use crate::playback::builtin::{
     SAVE_INTERVAL, build_stream_options, state_visually_changed, stream_headers, subtitle_label,
     subtitle_source, video_metadata,
 };
-use crate::playback::mpv::persist;
+use crate::playback::mpv::{HistorySeed, persist};
 use crate::playback::{PlayRequest, next_episode_request, on_path, prev_episode_request};
 use crate::runtime::{self, Account, accepts};
 use meridian_toolkit::video::{MprisIdentity, VideoEvent, VideoPlayer, VideoState};
@@ -88,6 +88,14 @@ impl MovoApp {
                 self.close_builtin_player();
                 true
             }
+            Message::PlayerProgressSaved(account) => {
+                if accepts(&self.client, &Some(account)) {
+                    self.refresh_history_after_playback();
+                    true
+                } else {
+                    false
+                }
+            }
             _ => false,
         }
     }
@@ -106,7 +114,7 @@ impl MovoApp {
             .unwrap_or((PlayerMode::Modal, false));
 
         let carried_brightness = previous.map(|mut prev| {
-            persist_session_progress(&prev, false);
+            persist_session_progress(&prev, prev.ended_handled, None);
             (
                 prev.detached_size,
                 prev.brightness.take(),
@@ -252,19 +260,24 @@ impl MovoApp {
         };
         let (changed, ended_now) = apply_video_state(session, next);
         let controls_changed = sync_controls_visibility(&self.sender, session);
-        let auto_next_req = (ended_now
-            && self.settings.auto_next_episode
+        if ended_now {
+            self.handle_player_ended();
+        }
+        changed || controls_changed
+    }
+
+    fn handle_player_ended(&mut self) {
+        let Some(session) = self.player.as_ref() else {
+            return;
+        };
+        let auto_next_req = (self.settings.auto_next_episode
             && accepts(&self.client, &Some(session.account.clone())))
         .then(|| next_episode_request(&session.request))
         .flatten();
-
-        if ended_now {
-            self.refresh_history_after_playback();
-        }
+        persist_session_progress(session, true, Some(self.remote.clone()));
         if let Some(next_req) = auto_next_req {
             self.begin_play(next_req);
         }
-        changed || controls_changed
     }
 
     fn on_player_event(&mut self, event: VideoEvent) {
@@ -289,7 +302,7 @@ impl MovoApp {
         session.controls_visible = true;
         schedule_controls_autohide(&self.sender, session);
         if pausing {
-            persist_session_progress(session, false);
+            persist_session_progress(session, false, None);
             session.last_saved_at = Some(Instant::now());
         }
     }
@@ -387,6 +400,7 @@ impl MovoApp {
         let Some(session) = self.take_and_close_player() else {
             return;
         };
+        persist_session_progress(&session, session.ended_handled, None);
         let command = if on_path("mpv") {
             "mpv".to_owned()
         } else {
@@ -416,13 +430,13 @@ impl MovoApp {
             player.pause();
             **state = player.state();
         }
-        persist_session_progress(session, false);
+        persist_session_progress(session, false, None);
         session.last_saved_at = Some(Instant::now());
     }
 
     pub(super) fn close_builtin_player(&mut self) {
-        if self.take_and_close_player().is_some() {
-            self.refresh_history_after_playback();
+        if let Some(session) = self.take_and_close_player() {
+            persist_session_progress(&session, session.ended_handled, Some(self.remote.clone()));
         }
     }
 
@@ -435,7 +449,6 @@ impl MovoApp {
                 PlayerMode::Mini => {}
             }
         }
-        persist_session_progress(&session, false);
         Some(session)
     }
 }
@@ -493,11 +506,10 @@ fn apply_video_state(session: &mut BuiltinPlayerSession, next: VideoState) -> (b
 
     let mut ended_now = false;
     if next.error.is_some() && !was_error {
-        persist_session_progress(session, false);
+        persist_session_progress(session, false, None);
         session.last_saved_at = Some(Instant::now());
     } else if next.ended && !session.ended_handled {
         session.ended_handled = true;
-        persist_session_progress(session, true);
         session.last_saved_at = Some(Instant::now());
         ended_now = true;
     } else if !next.ended {
@@ -506,14 +518,17 @@ fn apply_video_state(session: &mut BuiltinPlayerSession, next: VideoState) -> (b
             .last_saved_at
             .is_none_or(|saved| saved.elapsed() >= SAVE_INTERVAL);
         if next.playing && due {
-            persist_session_progress(session, false);
+            persist_session_progress(session, false, None);
             session.last_saved_at = Some(Instant::now());
         }
     }
     (changed, ended_now)
 }
 
-fn persist_session_progress(session: &BuiltinPlayerSession, ended: bool) {
+fn progress_snapshot(
+    session: &BuiltinPlayerSession,
+    ended: bool,
+) -> Option<(HistorySeed, f64, f64)> {
     let duration = session.last_duration_secs;
     let position = if ended && duration > 0.0 {
         duration
@@ -521,13 +536,44 @@ fn persist_session_progress(session: &BuiltinPlayerSession, ended: bool) {
         session.last_position_secs
     };
     if position <= 0.0 && duration <= 0.0 {
-        return;
+        return None;
     }
-    let history = session.history_seed();
-    runtime::runtime().spawn(async move {
-        if let Err(error) = persist(history, position, duration).await {
-            tracing::warn!("Could not save playback progress: {error}");
+    Some((session.history_seed(), position, duration))
+}
+
+async fn persist_then_notify<F, Fut>(persist_op: F, on_done: impl FnOnce())
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<(), crate::error::PlaybackError>>,
+{
+    if let Err(error) = persist_op().await {
+        tracing::warn!("Could not save playback progress: {error}");
+    }
+    on_done();
+}
+
+fn persist_session_progress(
+    session: &BuiltinPlayerSession,
+    ended: bool,
+    notify_refresh: Option<meridian_toolkit::RemoteSender<Message>>,
+) {
+    let Some((history, position, duration)) = progress_snapshot(session, ended) else {
+        if let Some(remote) = notify_refresh {
+            let _ = remote.send(Message::PlayerProgressSaved(session.account.clone()));
         }
+        return;
+    };
+    let account = history.account.clone();
+    runtime::runtime().spawn(async move {
+        persist_then_notify(
+            || persist(history, position, duration),
+            move || {
+                if let Some(remote) = notify_refresh {
+                    let _ = remote.send(Message::PlayerProgressSaved(account));
+                }
+            },
+        )
+        .await;
     });
 }
 
@@ -555,3 +601,6 @@ async fn load_remote_subtitles(player: &VideoPlayer, bundle: &StreamBundle) -> O
     }
     default_loaded
 }
+
+#[cfg(test)]
+mod tests;
