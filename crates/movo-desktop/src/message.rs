@@ -84,6 +84,7 @@ pub enum Message {
     Tray(Box<TrayEvent>),
 
     SelectArea(Area),
+    CloseSearch,
     RefreshActive,
     OpenMedia(Arc<MediaItem>),
     OpenPath {

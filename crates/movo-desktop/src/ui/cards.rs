@@ -251,6 +251,29 @@ pub fn poster_grid<M: Clone + 'static>(
     on_open: impl Fn(Arc<MediaItem>) -> M + 'static,
     on_scroll: impl Fn(ScrollBounds) -> M + 'static,
 ) -> View<M> {
+    poster_grid_scroll(
+        paged,
+        poster_paths,
+        narrow,
+        top_inset,
+        bottom_inset,
+        on_open,
+        on_scroll,
+    )
+    .expand()
+    .key("poster-grid-scroll")
+    .into()
+}
+
+pub fn poster_grid_scroll<M: Clone + 'static>(
+    paged: &PagedItems,
+    poster_paths: &Arc<HashMap<String, PathBuf>>,
+    narrow: bool,
+    top_inset: f32,
+    bottom_inset: f32,
+    on_open: impl Fn(Arc<MediaItem>) -> M + 'static,
+    on_scroll: impl Fn(ScrollBounds) -> M + 'static,
+) -> Scroll<M> {
     let cards = Arc::clone(&paged.cards);
     let poster_paths = Arc::clone(poster_paths);
     let count = cards.len();
@@ -291,12 +314,11 @@ pub fn poster_grid<M: Clone + 'static>(
     if top_inset > 0.0 || bottom_inset > 0.0 {
         scroller = scroller.scroll_insets(top_inset, bottom_inset);
     }
-    let scroller = if paged.can_load_more() {
+    if paged.can_load_more() {
         scroller.on_scrolled_bounds(on_scroll)
     } else {
         scroller
-    };
-    scroller.expand().key("poster-grid-scroll").into()
+    }
 }
 
 fn card_subtitle(item: &MediaItem) -> String {

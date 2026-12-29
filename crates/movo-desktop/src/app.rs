@@ -56,6 +56,7 @@ pub struct MovoApp {
     pub(super) active_playbacks: usize,
 
     pub(super) area: Area,
+    pub(super) previous_area: Area,
     pub(super) stack: Vec<PushedPage>,
     pub(super) next_page_id: u64,
 
@@ -109,6 +110,11 @@ impl MovoApp {
             play_request_id: 0,
             active_playbacks: 0,
             area: initial_area,
+            previous_area: if initial_area == Area::Search {
+                Area::Home
+            } else {
+                initial_area
+            },
             stack: Vec::new(),
             next_page_id: 1,
             home: HomeState::default(),
@@ -227,7 +233,13 @@ impl MovoApp {
                 toolbar_h,
                 bottom_clearance,
             ),
-            Area::Search => search::page(&self.search, &self.posters, narrow),
+            Area::Search => search::page(
+                &self.search,
+                &self.posters,
+                narrow,
+                toolbar_h,
+                bottom_clearance,
+            ),
             Area::Favorites => favorites::page(
                 &self.favorites,
                 signed_in,
@@ -356,6 +368,7 @@ impl App for MovoApp {
             Message::PostersLoaded => return self.posters.drain_completions(),
 
             Message::SelectArea(_)
+            | Message::CloseSearch
             | Message::RefreshActive
             | Message::OpenMedia(_)
             | Message::OpenPath { .. }
@@ -524,6 +537,14 @@ impl App for MovoApp {
                 player_view::modal_overlay(session, cx.fullscreen(), self.sender.clone())
             });
 
+        let escape_closes_search = self.area == Area::Search
+            && self.stack.is_empty()
+            && self.modal.is_none()
+            && self
+                .player
+                .as_ref()
+                .is_none_or(|session| session.mode != PlayerMode::Modal);
+
         attach_shortcuts(
             Body::pages(pages, Message::PopTo)
                 .menu([[prefs_item]])
@@ -533,6 +554,9 @@ impl App for MovoApp {
                     height: geo.height,
                 }),
         )
+        .when(escape_closes_search, |body| {
+            body.shortcut("Escape", Message::CloseSearch)
+        })
         .when_some(mini_player, |body, mini| body.over([mini]))
         .when_some(modal, |body, sheet| body.over([sheet]))
         .when_some(modal_player, |body, overlay| body.over([overlay]))
