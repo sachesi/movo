@@ -6,7 +6,7 @@ use crate::message::Message;
 use crate::runtime::{self, Guarded, accepts, account_of};
 use crate::views::LoadState;
 use movo_core::client::models::MediaItem;
-use movo_core::error::ClientError;
+use movo_core::error::{ClientError, ErrorKind};
 use movo_core::storage::search_history::SearchHistory;
 use std::sync::Arc;
 use std::time::Duration;
@@ -155,9 +155,13 @@ impl MovoApp {
                     SearchHistory::load(&user_id).map(|history| history.values)
                 },
                 move |outcome| {
-                    let result = outcome
-                        .unwrap_or_else(|| Err(tr!("search-load-stopped")))
-                        .map_err(ClientError::from);
+                    let result = match outcome {
+                        Some(res) => res.map_err(ClientError::from),
+                        None => Err(ClientError::new(
+                            ErrorKind::Other,
+                            tr!("search-load-stopped"),
+                        )),
+                    };
                     Message::SearchRecentLoaded(Arc::new(Guarded { account, result }))
                 },
             );
@@ -191,14 +195,14 @@ impl MovoApp {
             self.notify_session_ended();
             return;
         }
-        let mapped = match &loaded.result {
-            Ok(items) => {
-                self.ensure_media_posters(items);
-                Ok(items.clone())
-            }
-            Err(error) => Err(api::describe(error)),
-        };
-        if let Some(warning) = self.search.paged.apply(request_id, page, mapped) {
+        if let Ok(items) = &loaded.result {
+            self.ensure_media_posters(items);
+        }
+        if let Some(warning) = self
+            .search
+            .paged
+            .apply(request_id, page, loaded.result.clone())
+        {
             self.toast(warning);
         }
     }
@@ -214,9 +218,13 @@ impl MovoApp {
             self.remote.clone(),
             move || SearchHistory::load(&user_id).map(|history| history.values),
             move |outcome| {
-                let result = outcome
-                    .unwrap_or_else(|| Err(tr!("search-load-stopped")))
-                    .map_err(ClientError::from);
+                let result = match outcome {
+                    Some(res) => res.map_err(ClientError::from),
+                    None => Err(ClientError::new(
+                        ErrorKind::Other,
+                        tr!("search-load-stopped"),
+                    )),
+                };
                 Message::SearchRecentLoaded(Arc::new(Guarded { account, result }))
             },
         );
@@ -233,9 +241,13 @@ impl MovoApp {
             self.remote.clone(),
             move || SearchHistory::clear_for(&user_id),
             move |outcome| {
-                let result = outcome
-                    .unwrap_or_else(|| Err(tr!("search-clear-stopped")))
-                    .map_err(ClientError::from);
+                let result = match outcome {
+                    Some(res) => res.map_err(ClientError::from),
+                    None => Err(ClientError::new(
+                        ErrorKind::Other,
+                        tr!("search-clear-stopped"),
+                    )),
+                };
                 Message::SearchRecentCleared(Arc::new(Guarded { account, result }))
             },
         );

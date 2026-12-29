@@ -223,7 +223,7 @@ impl RezkaClient {
     }
 
     pub async fn search_suggestions(&self, query: &str) -> Result<Vec<String>, ClientError> {
-        Ok(search::suggestions(&self.session, query).await?)
+        search::suggestions(&self.session, query).await
     }
 
     pub async fn home(&self) -> Result<Vec<HomeSection>, ClientError> {
@@ -239,11 +239,11 @@ impl RezkaClient {
     }
 
     pub async fn search_filters(&self) -> Result<Vec<SearchFilter>, ClientError> {
-        Ok(search::filters(&self.session).await?)
+        search::filters(&self.session).await
     }
 
     pub async fn fetch_collections(&self, page: usize) -> Result<Vec<Collection>, ClientError> {
-        Ok(search::collections(&self.session, page).await?)
+        search::collections(&self.session, page).await
     }
 
     pub async fn fetch_path(&self, path: &str, page: usize) -> Result<Vec<MediaItem>, ClientError> {
@@ -299,7 +299,7 @@ impl RezkaClient {
 
     pub async fn toggle_schedule_watched(&self, id: &str) -> Result<(), ClientError> {
         self.ensure_signed_in()?;
-        Ok(auth::toggle_schedule_watched(&self.session, id).await?)
+        auth::toggle_schedule_watched(&self.session, id).await
     }
 
     /// The episodes of a voice-over, carrying the watched state the title's

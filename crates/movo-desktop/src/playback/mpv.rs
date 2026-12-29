@@ -1,4 +1,5 @@
 use super::{PlayRequest, PlaybackEvent};
+use crate::error::PlaybackError;
 use crate::i18n::tr;
 use crate::runtime::Account;
 use movo_core::client::models::{MediaDetails, SubtitleTrack};
@@ -185,7 +186,7 @@ async fn monitor_lines(
                 let end_pos = if duration > 0.0 { duration } else { position };
                 return match persist(history.clone(), end_pos, duration).await {
                     Ok(()) => PlaybackEvent::Ended(history.clone()),
-                    Err(error) => PlaybackEvent::TrackingLost(history.clone(), error),
+                    Err(error) => PlaybackEvent::TrackingLost(history.clone(), error.to_string()),
                 };
             }
             Some(MpvEvent::Failed(error)) => {
@@ -194,21 +195,23 @@ async fn monitor_lines(
                         history.clone(),
                         tr!("play-mpv-failed", error = error.as_str()),
                     ),
-                    Err(save_error) => PlaybackEvent::TrackingLost(history.clone(), save_error),
+                    Err(save_error) => {
+                        PlaybackEvent::TrackingLost(history.clone(), save_error.to_string())
+                    }
                 };
             }
             None => {}
         }
         if last_saved.elapsed() >= SAVE_INTERVAL {
             if let Err(error) = persist(history.clone(), position, duration).await {
-                return PlaybackEvent::TrackingLost(history.clone(), error);
+                return PlaybackEvent::TrackingLost(history.clone(), error.to_string());
             }
             last_saved = Instant::now();
         }
     }
     match persist(history.clone(), position, duration).await {
         Ok(()) => PlaybackEvent::Closed(history.clone()),
-        Err(error) => PlaybackEvent::TrackingLost(history.clone(), error),
+        Err(error) => PlaybackEvent::TrackingLost(history.clone(), error.to_string()),
     }
 }
 
@@ -259,13 +262,21 @@ fn parse_event(line: &str) -> Option<MpvEvent> {
     }
 }
 
-pub async fn persist(history: HistorySeed, position: f64, duration: f64) -> Result<(), String> {
+pub async fn persist(
+    history: HistorySeed,
+    position: f64,
+    duration: f64,
+) -> Result<(), PlaybackError> {
     tokio::task::spawn_blocking(move || persist_blocking(&history, position, duration))
         .await
-        .unwrap_or_else(|_| Err(tr!("play-save-stopped")))
+        .unwrap_or(Err(PlaybackError::SaveStopped))
 }
 
-pub fn persist_blocking(history: &HistorySeed, position: f64, duration: f64) -> Result<(), String> {
+pub fn persist_blocking(
+    history: &HistorySeed,
+    position: f64,
+    duration: f64,
+) -> Result<(), PlaybackError> {
     let episode_title = history
         .season
         .zip(history.episode)
@@ -303,6 +314,7 @@ pub fn persist_blocking(history: &HistorySeed, position: f64, duration: f64) -> 
             updated_at: movo_core::storage::history::now_utc(),
         },
     )
+    .map_err(PlaybackError::from)
 }
 
 #[cfg(test)]

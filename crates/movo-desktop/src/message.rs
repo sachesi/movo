@@ -1,3 +1,4 @@
+use crate::error::{AuthError, PlaybackError};
 use crate::playback::builtin::PlayerMode;
 use crate::playback::{PlayRequest, PlaybackEvent};
 use crate::runtime::Guarded;
@@ -69,7 +70,7 @@ pub enum CountryPickerTarget {
 pub struct LaunchReadyPayload {
     pub request: Arc<PlayRequest>,
     pub account: crate::runtime::Account,
-    pub result: Result<LaunchOutcome, String>,
+    pub result: Result<LaunchOutcome, PlaybackError>,
 }
 
 #[derive(Debug, Clone)]
@@ -95,17 +96,17 @@ pub enum Message {
     },
     PopTo(usize),
 
-    SessionRestored(Result<Option<String>, String>),
+    SessionRestored(Result<Option<String>, AuthError>),
     OpenSettings,
     CloseModal,
     OpenSignIn,
     SignInUsername(String),
     SignInPassword(Secret),
     SubmitSignIn,
-    SignInFinished(Result<Arc<UserProfile>, String>),
+    SignInFinished(Result<Arc<UserProfile>, AuthError>),
     RequestSignOut,
     ConfirmSignOut,
-    SignOutFinished(Result<bool, String>),
+    SignOutFinished(Result<bool, AuthError>),
 
     PostersLoaded,
 

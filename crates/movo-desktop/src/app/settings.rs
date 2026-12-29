@@ -1,6 +1,6 @@
 use super::MovoApp;
-use crate::api;
 use crate::dialogs::{Modal, SettingsModal, SignInModal};
+use crate::error::AuthError;
 use crate::i18n::tr;
 use crate::message::{Area, Message};
 use crate::playback::{PLAYERS, QUALITIES};
@@ -22,10 +22,10 @@ impl MovoApp {
                         .restore_session()
                         .await
                         .map(|user| user.map(|profile| profile.username))
-                        .map_err(|error| api::describe(&error))
+                        .map_err(AuthError::from)
                 })
                 .await;
-                joined.unwrap_or_else(|_| Err(tr!("err-restore-stopped")))
+                joined.unwrap_or(Err(AuthError::RestoreStopped))
             },
             Message::SessionRestored,
         );
@@ -193,7 +193,7 @@ impl MovoApp {
         self.modal = return_to_settings.then(|| Modal::Settings(SettingsModal::default()));
     }
 
-    fn on_session_restored(&mut self, result: Result<Option<String>, String>) {
+    fn on_session_restored(&mut self, result: Result<Option<String>, AuthError>) {
         match result {
             Ok(Some(_)) => {
                 self.signed_out_by_user = false;
@@ -203,7 +203,7 @@ impl MovoApp {
             Ok(None) => {
                 self.settings.user_id = None;
             }
-            Err(message) => self.toast(message),
+            Err(error) => self.toast(error.describe()),
         }
     }
 
@@ -232,15 +232,15 @@ impl MovoApp {
                     tokio::spawn(async move { client.login(&username, &password).await }).await;
                 match joined {
                     Ok(Ok(profile)) => Ok(Arc::new(profile)),
-                    Ok(Err(error)) => Err(api::describe(&error)),
-                    Err(_) => Err(tr!("account-sign-in-stopped")),
+                    Ok(Err(error)) => Err(AuthError::from(error)),
+                    Err(_) => Err(AuthError::SignInStopped),
                 }
             },
             Message::SignInFinished,
         );
     }
 
-    fn on_sign_in_finished(&mut self, result: Result<Arc<UserProfile>, String>) {
+    fn on_sign_in_finished(&mut self, result: Result<Arc<UserProfile>, AuthError>) {
         match result {
             Ok(profile) => {
                 self.signed_out_by_user = false;
@@ -267,7 +267,8 @@ impl MovoApp {
                 ));
                 self.reload_account_views();
             }
-            Err(message) => {
+            Err(error) => {
+                let message = error.describe();
                 if let Some(Modal::SignIn(state)) = &mut self.modal {
                     state.busy = false;
                     state.error = Some(message);
@@ -292,14 +293,14 @@ impl MovoApp {
                 match joined {
                     Ok(Ok(())) => Ok(true),
                     Ok(Err(_)) => Ok(false),
-                    Err(_) => Err(tr!("account-sign-out-stopped")),
+                    Err(_) => Err(AuthError::SignOutStopped),
                 }
             },
             Message::SignOutFinished,
         );
     }
 
-    fn on_sign_out_finished(&mut self, result: Result<bool, String>) {
+    fn on_sign_out_finished(&mut self, result: Result<bool, AuthError>) {
         match result {
             Ok(true) => {
                 self.settings.user_id = None;
@@ -310,7 +311,7 @@ impl MovoApp {
                 self.reload_account_views();
                 self.toast(tr!("account-sign-out-secret-kept"));
             }
-            Err(message) => self.toast(message),
+            Err(error) => self.toast(error.describe()),
         }
     }
 

@@ -1,5 +1,6 @@
 use super::super::models::{Episode, Season};
 use super::super::session::RezkaSession;
+use crate::error::{ClientError, ErrorKind};
 use scraper::{Html, Selector};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -22,10 +23,13 @@ pub async fn fetch_episodes(
     session: &RezkaSession,
     post_id: i64,
     translator_id: i64,
-) -> Result<Vec<Season>, String> {
+) -> Result<Vec<Season>, ClientError> {
     match request_episodes(session, post_id, translator_id).await? {
         Episodes::Listed(seasons) => Ok(seasons),
-        Episodes::Refused(reason) => Err(format!("No episodes for this voice-over: {reason}")),
+        Episodes::Refused(reason) => Err(ClientError::new(
+            ErrorKind::Other,
+            format!("No episodes for this voice-over: {reason}"),
+        )),
     }
 }
 
@@ -33,7 +37,7 @@ pub(super) async fn request_episodes(
     session: &RezkaSession,
     post_id: i64,
     translator_id: i64,
-) -> Result<Episodes, String> {
+) -> Result<Episodes, ClientError> {
     let post_id_str = post_id.to_string();
     let tr_id_str = translator_id.to_string();
     let form_data = [
@@ -48,9 +52,13 @@ pub(super) async fn request_episodes(
     read_episodes(&json_resp)
 }
 
-fn read_episodes(json_resp: &str) -> Result<Episodes, String> {
-    let parsed: Value = serde_json::from_str(json_resp)
-        .map_err(|e| format!("Failed to parse get_episodes JSON: {}", e))?;
+fn read_episodes(json_resp: &str) -> Result<Episodes, ClientError> {
+    let parsed: Value = serde_json::from_str(json_resp).map_err(|e| {
+        ClientError::new(
+            ErrorKind::Malformed,
+            format!("Failed to parse get_episodes JSON: {}", e),
+        )
+    })?;
 
     if !parsed
         .get("success")

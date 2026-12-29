@@ -1,6 +1,7 @@
 use super::{MovoApp, PushedPage};
 use crate::api;
 use crate::dialogs::{AppPickerModal, Modal, QualityPickerModal};
+use crate::error::PlaybackError;
 use crate::i18n::tr;
 use crate::message::{Area, LaunchOutcome, LaunchReadyPayload, Message};
 use crate::playback::apps::video_applications;
@@ -198,7 +199,7 @@ impl MovoApp {
         &mut self,
         request: Arc<PlayRequest>,
         account: Account,
-        result: Result<LaunchOutcome, String>,
+        result: Result<LaunchOutcome, PlaybackError>,
     ) {
         match result {
             Ok(LaunchOutcome::Tracked) => {
@@ -223,7 +224,7 @@ impl MovoApp {
                     apps,
                 }));
             }
-            Err(error) => self.toast(error),
+            Err(error) => self.toast(error.to_string()),
         }
     }
 
@@ -309,7 +310,7 @@ async fn build_launch_request(
     bundle: &StreamBundle,
     url: String,
     account: &Account,
-) -> Result<LaunchRequest, String> {
+) -> Result<LaunchRequest, PlaybackError> {
     let user_id = account.user_id.clone();
     let media_id = request.details.id;
     let season = request.season;
@@ -319,7 +320,7 @@ async fn build_launch_request(
             .map(|history| history.get_entry(media_id, season, episode).cloned())
     })
     .await
-    .map_err(|_| tr!("play-history-stopped"))??;
+    .map_err(|_| PlaybackError::HistoryStopped)??;
 
     let (start_secs, duration_secs) = match saved {
         Some(entry) if !entry.is_finished() => (entry.position_secs, entry.duration_secs),
@@ -342,13 +343,13 @@ async fn run_player(
     command: String,
     request: LaunchRequest,
     remote: meridian_toolkit::RemoteSender<Message>,
-) -> Result<LaunchOutcome, String> {
+) -> Result<LaunchOutcome, PlaybackError> {
     match player_kind(&command) {
         PlayerKind::BuiltIn | PlayerKind::Default => Ok(LaunchOutcome::OpenSystem(request.url)),
         PlayerKind::Ask => Ok(LaunchOutcome::ChooseApp(request.url)),
         PlayerKind::Mpv => run_mpv(command, request, remote).await,
         PlayerKind::Vlc => {
-            spawn_checked(&command, "play-vlc-stopped", move |cmd| {
+            spawn_checked(&command, PlaybackError::VlcStopped, move |cmd| {
                 spawn_vlc(cmd, &request)
             })
             .await?;
@@ -356,7 +357,7 @@ async fn run_player(
         }
         PlayerKind::Other => {
             let url = request.url;
-            spawn_checked(&command, "play-custom-stopped", move |cmd| {
+            spawn_checked(&command, PlaybackError::CustomStopped, move |cmd| {
                 spawn_custom(cmd, &url)
             })
             .await?;
@@ -369,11 +370,11 @@ async fn run_mpv(
     command: String,
     request: LaunchRequest,
     remote: meridian_toolkit::RemoteSender<Message>,
-) -> Result<LaunchOutcome, String> {
+) -> Result<LaunchOutcome, PlaybackError> {
     if let Some(socket) = runtime_socket_path() {
         let req = request.clone();
         let sock = socket.clone();
-        spawn_checked(&command, "play-mpv-stopped", move |cmd| {
+        spawn_checked(&command, PlaybackError::MpvStopped, move |cmd| {
             spawn_mpv(cmd, &req, &sock)
         })
         .await?;
@@ -388,7 +389,7 @@ async fn run_mpv(
         ));
         return Ok(LaunchOutcome::Tracked);
     }
-    spawn_checked(&command, "play-mpv-stopped", move |cmd| {
+    spawn_checked(&command, PlaybackError::MpvStopped, move |cmd| {
         spawn_mpv_untracked(cmd, &request)
     })
     .await?;
@@ -397,18 +398,15 @@ async fn run_mpv(
 
 async fn spawn_checked(
     command: &str,
-    stopped_key: &'static str,
+    stopped: PlaybackError,
     launch: impl FnOnce(&str) -> std::io::Result<()> + Send + 'static,
-) -> Result<(), String> {
+) -> Result<(), PlaybackError> {
     let cmd = command.to_owned();
     tokio::task::spawn_blocking(move || launch(&cmd))
         .await
-        .map_err(|_| tr!(stopped_key))?
-        .map_err(|err| {
-            tr!(
-                "play-start-failed",
-                command = command,
-                error = err.to_string()
-            )
+        .map_err(|_| stopped)?
+        .map_err(|err| PlaybackError::SpawnFailed {
+            command: command.to_owned(),
+            reason: err.to_string(),
         })
 }

@@ -11,9 +11,11 @@ pub mod notifications;
 pub mod player;
 pub mod search;
 
+use crate::api;
 use crate::ui::cards::CardEntry;
 use meridian_toolkit::ScrollBounds;
 use movo_core::client::models::MediaItem;
+use movo_core::error::ClientError;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -98,7 +100,7 @@ impl PagedItems {
         &mut self,
         request_id: u64,
         page: usize,
-        result: Result<Vec<MediaItem>, String>,
+        result: Result<Vec<MediaItem>, ClientError>,
     ) -> Option<String> {
         if request_id != self.request_id {
             return None;
@@ -126,7 +128,8 @@ impl PagedItems {
                 self.error = None;
                 None
             }
-            Err(message) => {
+            Err(error) => {
+                let message = api::describe(&error);
                 if page == 1 && self.items.is_empty() {
                     self.error = Some(message);
                     None

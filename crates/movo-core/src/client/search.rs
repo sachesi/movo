@@ -82,7 +82,7 @@ pub async fn home(session: &RezkaSession) -> Result<Vec<HomeSection>, ClientErro
     Ok(sections)
 }
 
-pub async fn suggestions(session: &RezkaSession, query: &str) -> Result<Vec<String>, String> {
+pub async fn suggestions(session: &RezkaSession, query: &str) -> Result<Vec<String>, ClientError> {
     let html = session
         .post_ajax("engine/ajax/search.php", &[("q", query)])
         .await?;
@@ -101,7 +101,7 @@ fn parse_suggestions(html: &str) -> Vec<String> {
     suggestions
 }
 
-pub async fn filters(session: &RezkaSession) -> Result<Vec<SearchFilter>, String> {
+pub async fn filters(session: &RezkaSession) -> Result<Vec<SearchFilter>, ClientError> {
     Ok(parse_filters(&session.get_html("collections/").await?))
 }
 
@@ -141,7 +141,10 @@ fn options(category: &scraper::ElementRef<'_>, selector: &Selector) -> Vec<Linke
     values
 }
 
-pub async fn collections(session: &RezkaSession, page: usize) -> Result<Vec<Collection>, String> {
+pub async fn collections(
+    session: &RezkaSession,
+    page: usize,
+) -> Result<Vec<Collection>, ClientError> {
     let path = if page > 1 {
         format!("collections/page/{page}/")
     } else {
@@ -198,7 +201,7 @@ pub async fn path(
     session: &RezkaSession,
     path: &str,
     page: usize,
-) -> Result<Vec<MediaItem>, String> {
+) -> Result<Vec<MediaItem>, ClientError> {
     let mut items = catalog::parse_catalog_html(&session.get_html(&paged_path(path, page)).await?);
     catalog::resolve_item_posters(session, &mut items);
     Ok(items)
@@ -227,7 +230,7 @@ pub async fn search_full(
     session: &RezkaSession,
     query: &str,
     page: usize,
-) -> Result<Vec<MediaItem>, String> {
+) -> Result<Vec<MediaItem>, ClientError> {
     let search_path = if page > 1 {
         format!(
             "search/?do=search&subaction=search&q={}&page={}",

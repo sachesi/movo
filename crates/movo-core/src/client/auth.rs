@@ -225,10 +225,13 @@ fn parse_verified_profile_opt(
 }
 
 #[cfg(test)]
-fn parse_verified_profile(html: &str, user_id: &str) -> Result<UserProfile, String> {
-    parse_verified_profile_opt(html, user_id)
-        .map_err(|error| error.message)?
-        .ok_or_else(|| "Authenticated profile verification failed".to_string())
+fn parse_verified_profile(html: &str, user_id: &str) -> Result<UserProfile, ClientError> {
+    parse_verified_profile_opt(html, user_id)?.ok_or_else(|| {
+        ClientError::new(
+            ErrorKind::Session,
+            "Authenticated profile verification failed",
+        )
+    })
 }
 
 pub async fn fetch_notifications(
@@ -290,8 +293,8 @@ fn parse_notifications(html: &str) -> (Vec<NotificationGroup>, Option<u32>) {
     (groups, premium_days)
 }
 
-pub fn logout(session: &RezkaSession, user_id: Option<&str>) -> Result<(), String> {
-    session.clear_session(user_id).map_err(String::from)
+pub fn logout(session: &RezkaSession, user_id: Option<&str>) -> Result<(), ClientError> {
+    session.clear_session(user_id)
 }
 
 pub async fn fetch_favorites_categories(
@@ -365,7 +368,7 @@ pub async fn add_to_favorites(
     session: &RezkaSession,
     post_id: i64,
     cat_id: i64,
-) -> Result<(), String> {
+) -> Result<(), ClientError> {
     let post_id_str = post_id.to_string();
     let cat_id_str = cat_id.to_string();
     let form_data = [
@@ -450,7 +453,7 @@ pub async fn save_watch(
     translator_id: i64,
     season: Option<i64>,
     episode: Option<i64>,
-) -> Result<(), String> {
+) -> Result<(), ClientError> {
     let post_id = post_id.to_string();
     let translator_id = translator_id.to_string();
     let season = season.unwrap_or(0).to_string();
@@ -476,33 +479,42 @@ pub async fn save_watch(
         .await?;
     serde_json::from_str::<Value>(&response)
         .map(|_| ())
-        .map_err(|_| "Account operation returned malformed JSON".to_string())
+        .map_err(|_| {
+            ClientError::new(
+                ErrorKind::Malformed,
+                "Account operation returned malformed JSON",
+            )
+        })
 }
 
-pub async fn remove_history(session: &RezkaSession, id: &str) -> Result<(), String> {
+pub async fn remove_history(session: &RezkaSession, id: &str) -> Result<(), ClientError> {
     let response = session
         .post_ajax_once("engine/ajax/cdn_saves_remove.php", &[("id", id)])
         .await?;
     require_json_success(&response, "Failed to remove history item")
 }
 
-pub async fn toggle_history_watched(session: &RezkaSession, id: &str) -> Result<(), String> {
+pub async fn toggle_history_watched(session: &RezkaSession, id: &str) -> Result<(), ClientError> {
     let response = session
         .post_ajax_once("engine/ajax/cdn_saves_view.php", &[("id", id)])
         .await?;
     require_json_success(&response, "Failed to update watched state")
 }
 
-pub async fn toggle_schedule_watched(session: &RezkaSession, id: &str) -> Result<(), String> {
+pub async fn toggle_schedule_watched(session: &RezkaSession, id: &str) -> Result<(), ClientError> {
     let response = session
         .post_ajax_once("engine/ajax/schedule_watched.php", &[("id", id)])
         .await?;
     require_json_success(&response, "Failed to update episode watched state")
 }
 
-fn require_json_success(response: &str, fallback: &str) -> Result<(), String> {
-    let parsed: Value = serde_json::from_str(response)
-        .map_err(|_| "Account operation returned malformed JSON".to_string())?;
+fn require_json_success(response: &str, fallback: &str) -> Result<(), ClientError> {
+    let parsed: Value = serde_json::from_str(response).map_err(|_| {
+        ClientError::new(
+            ErrorKind::Malformed,
+            "Account operation returned malformed JSON",
+        )
+    })?;
     if parsed.get("success").and_then(Value::as_bool) == Some(true) {
         return Ok(());
     }
@@ -512,7 +524,7 @@ fn require_json_success(response: &str, fallback: &str) -> Result<(), String> {
         .map(sanitize_message)
         .filter(|message| !message.is_empty())
         .unwrap_or_else(|| fallback.to_string());
-    Err(message)
+    Err(ClientError::new(ErrorKind::Other, message))
 }
 
 fn sanitize_message(message: &str) -> String {

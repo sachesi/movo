@@ -487,3 +487,15 @@ async fn response_with_invalid_utf8_replaces_stray_bytes() {
     assert_eq!(session.get_html("page").await.unwrap(), "hi \u{FFFD} ok");
     server.join().unwrap();
 }
+
+#[test]
+fn resolve_cookie_url_rejects_unparseable_urls_without_localhost_fallback() {
+    let err = super::anubis_flow::resolve_cookie_url("not a url", "still invalid")
+        .expect_err("invalid Anubis URLs must fail fast");
+    assert_eq!(err.kind, crate::error::ErrorKind::Provider);
+
+    let fallback =
+        super::anubis_flow::resolve_cookie_url("relative/pass", "https://hdrzk.org/films/")
+            .expect("falls back to valid full_url");
+    assert_eq!(fallback.as_str(), "https://hdrzk.org/films/");
+}

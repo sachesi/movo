@@ -1,3 +1,4 @@
+use super::StorageError;
 use crate::client::models::MediaType;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -69,16 +70,20 @@ impl WatchHistory {
         super::account_file(user_id, "watch_history.json")
     }
 
-    pub fn load(user_id: &str) -> Result<Self, String> {
+    pub fn load(user_id: &str) -> Result<Self, StorageError> {
         let path = Self::file_path(user_id);
         super::load_json_checked::<WatchHistory>(&path).map(|history| history.unwrap_or_default())
     }
 
-    fn save(&self, user_id: &str) -> Result<(), String> {
+    fn save(&self, user_id: &str) -> Result<(), StorageError> {
         super::save_json(&Self::file_path(user_id), self)
     }
 
-    fn update_entry(&mut self, user_id: &str, entry: WatchHistoryEntry) -> Result<(), String> {
+    fn update_entry(
+        &mut self,
+        user_id: &str,
+        entry: WatchHistoryEntry,
+    ) -> Result<(), StorageError> {
         // Remove existing entry for same media and season/episode if exists
         self.entries.retain(|e| {
             !(e.media_id == entry.media_id
@@ -94,17 +99,17 @@ impl WatchHistory {
         self.save(user_id)
     }
 
-    pub fn update_entry_for(user_id: &str, entry: WatchHistoryEntry) -> Result<(), String> {
+    pub fn update_entry_for(user_id: &str, entry: WatchHistoryEntry) -> Result<(), StorageError> {
         let _write = HISTORY_WRITE
             .lock()
-            .map_err(|_| "Watch history is unavailable".to_string())?;
+            .map_err(|_| StorageError::LockPoisoned("Watch history"))?;
         Self::load(user_id)?.update_entry(user_id, entry)
     }
 
-    pub fn remove_media_for(user_id: &str, media_id: i64) -> Result<(), String> {
+    pub fn remove_media_for(user_id: &str, media_id: i64) -> Result<(), StorageError> {
         let _write = HISTORY_WRITE
             .lock()
-            .map_err(|_| "Watch history is unavailable".to_string())?;
+            .map_err(|_| StorageError::LockPoisoned("Watch history"))?;
         Self::load(user_id)?.remove_media(user_id, media_id)
     }
 
@@ -112,10 +117,10 @@ impl WatchHistory {
         user_id: &str,
         media_ids: &std::collections::HashSet<i64>,
         protect_since: OffsetDateTime,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, StorageError> {
         let _write = HISTORY_WRITE
             .lock()
-            .map_err(|_| "Watch history is unavailable".to_string())?;
+            .map_err(|_| StorageError::LockPoisoned("Watch history"))?;
         let mut history = Self::load(user_id)?;
         history.retain_media_since(user_id, media_ids, protect_since)?;
         Ok(history)
@@ -140,7 +145,7 @@ impl WatchHistory {
             .max_by_key(|entry| entry.updated_at)
     }
 
-    fn remove_media(&mut self, user_id: &str, media_id: i64) -> Result<(), String> {
+    fn remove_media(&mut self, user_id: &str, media_id: i64) -> Result<(), StorageError> {
         let previous_len = self.entries.len();
         self.entries.retain(|entry| entry.media_id != media_id);
         if self.entries.len() == previous_len {
@@ -155,7 +160,7 @@ impl WatchHistory {
         user_id: &str,
         media_ids: &std::collections::HashSet<i64>,
         protect_since: OffsetDateTime,
-    ) -> Result<(), String> {
+    ) -> Result<(), StorageError> {
         let previous_len = self.entries.len();
         self.entries.retain(|entry| {
             media_ids.contains(&entry.media_id) || entry.updated_at >= protect_since

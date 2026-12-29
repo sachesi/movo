@@ -16,7 +16,10 @@ async fn a_challenge_harder_than_the_client_attempts_is_refused() {
         .await
         .unwrap_err();
 
-    assert!(error.contains("99"), "{error}");
+    assert!(
+        matches!(error, AnubisError::DifficultyTooHigh { difficulty: 99, .. }),
+        "{error}"
+    );
 }
 
 #[tokio::test]
@@ -26,7 +29,10 @@ async fn a_base_prefix_that_would_move_the_host_is_refused() {
         .await
         .unwrap_err();
 
-    assert!(error.contains("prefix"), "{error}");
+    assert!(
+        matches!(error, AnubisError::InvalidBasePrefix(_)),
+        "{error}"
+    );
 }
 
 #[tokio::test]

@@ -1,3 +1,4 @@
+use super::StorageError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -29,10 +30,14 @@ impl SeenNotifications {
 
     /// Mark one notification target as seen, keeping only targets that are
     /// still listed so the file cannot grow without bound.
-    pub fn mark_seen_for(user_id: &str, url: &str, listed: &[String]) -> Result<Self, String> {
+    pub fn mark_seen_for(
+        user_id: &str,
+        url: &str,
+        listed: &[String],
+    ) -> Result<Self, StorageError> {
         let _write = SEEN_WRITE
             .lock()
-            .map_err(|_| "Notification state is unavailable".to_string())?;
+            .map_err(|_| StorageError::LockPoisoned("Notification state"))?;
         let mut seen = Self::load(user_id);
         seen.urls.insert(url.to_string());
         seen.urls.retain(|url| listed.contains(url));

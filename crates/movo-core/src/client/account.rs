@@ -150,7 +150,7 @@ impl RezkaClient {
             auth::logout(&session, logout_id.as_deref())
         })
         .await
-        .and_then(|inner| inner.map_err(ClientError::from));
+        .and_then(|inner| inner);
         self.set_account(None);
         let mut settings = blocking(
             "Loading settings",

@@ -1,3 +1,4 @@
+use super::StorageError;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -86,16 +87,16 @@ impl AppSettings {
         }
     }
 
-    pub fn save(&self) -> Result<(), String> {
+    pub fn save(&self) -> Result<(), StorageError> {
         super::save_json(&Self::config_path(), self)
     }
 
     /// Saves UI preferences while keeping `user_id` as managed by account login/logout.
-    pub fn save_preferences(&self) -> Result<(), String> {
+    pub fn save_preferences(&self) -> Result<(), StorageError> {
         self.save_preferences_to(&Self::config_path())
     }
 
-    fn save_preferences_to(&self, path: &Path) -> Result<(), String> {
+    fn save_preferences_to(&self, path: &Path) -> Result<(), StorageError> {
         let mut merged = self.clone();
         merged.user_id = super::load_json_checked::<AppSettings>(path)
             .ok()
