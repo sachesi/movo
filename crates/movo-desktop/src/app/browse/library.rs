@@ -150,14 +150,14 @@ impl MovoApp {
             self.notify_session_ended();
             return;
         }
-        let mapped = match &loaded.result {
-            Ok(items) => {
-                self.ensure_media_posters(items);
-                Ok(items.clone())
-            }
-            Err(error) => Err(api::describe(error)),
-        };
-        if let Some(warning) = self.favorites.paged.apply(request_id, page, mapped) {
+        if let Ok(items) = &loaded.result {
+            self.ensure_media_posters(items);
+        }
+        if let Some(warning) = self
+            .favorites
+            .paged
+            .apply(request_id, page, loaded.result.clone())
+        {
             self.toast(warning);
         }
     }

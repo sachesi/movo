@@ -1,5 +1,6 @@
 use super::super::models::{ActorDetails, ActorRole};
 use super::super::session::RezkaSession;
+use crate::error::ClientError;
 use scraper::{Html, Selector};
 use std::sync::LazyLock;
 
@@ -21,7 +22,7 @@ static TD_SEL: LazyLock<Selector> =
     LazyLock::new(|| Selector::parse("td").expect("static selector"));
 static A_SEL: LazyLock<Selector> = LazyLock::new(|| Selector::parse("a").expect("static selector"));
 
-pub async fn fetch_actor(session: &RezkaSession, url: &str) -> Result<ActorDetails, String> {
+pub async fn fetch_actor(session: &RezkaSession, url: &str) -> Result<ActorDetails, ClientError> {
     let html = session.get_html(url).await?;
     let mut actor = parse_actor_html(&html);
     actor.photo_url = actor

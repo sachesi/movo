@@ -4,12 +4,49 @@ pub mod search_history;
 pub mod seen_notifications;
 pub mod settings;
 
+use crate::error::{ClientError, ErrorKind};
 use directories::ProjectDirs;
 use serde::{de::DeserializeOwned, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Debug, thiserror::Error)]
+pub enum StorageError {
+    #[error("Failed to read {path:?}: {source}")]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("Failed to parse {path:?}: {source}")]
+    Parse {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("Failed to serialize data: {0}")]
+    Serialize(#[source] serde_json::Error),
+    #[error("Failed to write to {path:?}: {source}")]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{0} is unavailable")]
+    LockPoisoned(&'static str),
+}
+
+impl From<StorageError> for ClientError {
+    fn from(error: StorageError) -> Self {
+        let kind = match &error {
+            StorageError::Parse { .. } => ErrorKind::Malformed,
+            _ => ErrorKind::Other,
+        };
+        Self::new(kind, error.to_string())
+    }
+}
 
 /// The application's directories, or `None` where the platform has no home to
 /// resolve them against. Callers fall back to a relative path.
@@ -70,23 +107,27 @@ pub fn load_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
     load_json_checked(path).ok().flatten()
 }
 
-pub fn load_json_checked<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
+pub fn load_json_checked<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, StorageError> {
     if !path.exists() {
         return Ok(None);
     }
-    let content = fs::read_to_string(path)
-        .map_err(|error| format!("Failed to read {:?}: {}", path, error))?;
+    let content = fs::read_to_string(path).map_err(|source| StorageError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
     serde_json::from_str(&content)
         .map(Some)
-        .map_err(|error| format!("Failed to parse {:?}: {}", path, error))
+        .map_err(|source| StorageError::Parse {
+            path: path.to_path_buf(),
+            source,
+        })
 }
 
-pub fn save_json<T: Serialize>(path: &Path, data: &T) -> Result<(), String> {
+pub fn save_json<T: Serialize>(path: &Path, data: &T) -> Result<(), StorageError> {
     if let Some(parent) = path.parent() {
         let _ = create_private_dir(parent);
     }
-    let content = serde_json::to_string_pretty(data)
-        .map_err(|e| format!("Failed to serialize data: {}", e))?;
+    let content = serde_json::to_string_pretty(data).map_err(StorageError::Serialize)?;
     let temporary = path.with_extension(format!(
         "tmp-{}-{}",
         std::process::id(),
@@ -95,10 +136,13 @@ pub fn save_json<T: Serialize>(path: &Path, data: &T) -> Result<(), String> {
     create_private_file(&temporary)
         .and_then(|mut file| file.write_all(content.as_bytes()))
         .and_then(|()| fs::rename(&temporary, path))
-        .map_err(|e| {
+        .map_err(|source| {
             // The rename never happened, so the partial file is nobody's.
             let _ = fs::remove_file(&temporary);
-            format!("Failed to write to {:?}: {}", path, e)
+            StorageError::Write {
+                path: path.to_path_buf(),
+                source,
+            }
         })
 }
 

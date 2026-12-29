@@ -81,9 +81,7 @@ impl RezkaSession {
         // Drop any rejected clearance cookie before solving so pass_anubis verifies a fresh one.
         self.cookie_jar.remove_anubis_cookies();
         log::info!("Anubis challenge encountered for {}, solving...", full_url);
-        let solution = anubis::extract_and_solve(&self.base_url, body, full_url)
-            .await
-            .map_err(|err| ClientError::new(ErrorKind::Provider, err))?;
+        let solution = anubis::extract_and_solve(&self.base_url, body, full_url).await?;
         self.pass_anubis(&solution, full_url).await
     }
 
@@ -113,14 +111,15 @@ impl RezkaSession {
         }
         // Echo ONLY the bare verification cookie and no others; Domain/Path
         // attributes do not belong in the Cookie header value.
-        if let Ok(url) = Url::parse(full_url) {
-            if let Some(host) = url.host_str() {
-                let _ = host;
-                pass_req = pass_req.header(
-                    reqwest::header::COOKIE,
-                    format!("{}={}", anubis::VERIFICATION_COOKIE, solution.challenge_id),
-                );
-            }
+        if Url::parse(full_url)
+            .ok()
+            .and_then(|url| url.host_str().map(|_| ()))
+            .is_some()
+        {
+            pass_req = pass_req.header(
+                reqwest::header::COOKIE,
+                format!("{}={}", anubis::VERIFICATION_COOKIE, solution.challenge_id),
+            );
         }
 
         let resp = pass_req
@@ -129,9 +128,7 @@ impl RezkaSession {
             .map_err(|e| Self::transport_error("Failed to send Anubis pass challenge", e))?;
 
         // Store any clearance cookies set on the (non-redirected) response.
-        let cookie_url = Url::parse(&solution.pass_url)
-            .or_else(|_| Url::parse(full_url))
-            .unwrap_or_else(|_| Url::parse("https://localhost").expect("static url"));
+        let cookie_url = resolve_cookie_url(&solution.pass_url, full_url)?;
         for header in resp.headers().get_all(reqwest::header::SET_COOKIE) {
             if let Ok(val) = header.to_str() {
                 self.cookie_jar.add_cookie_str(val, &cookie_url);
@@ -148,4 +145,15 @@ impl RezkaSession {
         }
         Ok(())
     }
+}
+
+pub(super) fn resolve_cookie_url(pass_url: &str, full_url: &str) -> Result<Url, ClientError> {
+    Url::parse(pass_url)
+        .or_else(|_| Url::parse(full_url))
+        .map_err(|error| {
+            ClientError::new(
+                ErrorKind::Provider,
+                format!("Invalid Anubis cookie URL ({pass_url}): {error}"),
+            )
+        })
 }

@@ -1,7 +1,32 @@
+use crate::error::{ClientError, ErrorKind};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
 use std::time::{Duration, Instant};
+
+#[derive(Debug, thiserror::Error)]
+pub enum AnubisError {
+    #[error("Missing anubis_challenge tag in HTML")]
+    MissingChallengeTag,
+    #[error("Failed to parse anubis challenge JSON: {0}")]
+    ParseChallenge(#[source] serde_json::Error),
+    #[error("Anubis base prefix is invalid: {0}")]
+    InvalidBasePrefix(String),
+    #[error("anubis challenge missing 'challenge' object")]
+    MissingChallengeObject,
+    #[error("Anubis challenge difficulty {difficulty} is above the {max} this client attempts")]
+    DifficultyTooHigh { difficulty: usize, max: usize },
+    #[error("Anubis proof of work stopped unexpectedly")]
+    WorkerStopped,
+    #[error("Anubis challenge of difficulty {difficulty} took too long to solve")]
+    TimedOut { difficulty: usize },
+}
+
+impl From<AnubisError> for ClientError {
+    fn from(error: AnubisError) -> Self {
+        Self::new(ErrorKind::Provider, error.to_string())
+    }
+}
 
 /// Anubis proof-of-work algorithm as advertised in the challenge `rules`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
@@ -75,27 +100,27 @@ pub async fn extract_and_solve(
     base_origin: &str,
     html: &str,
     redir_url: &str,
-) -> Result<AnubisSolution, String> {
-    let challenge_json = extract_script_tag(html, "anubis_challenge")
-        .ok_or_else(|| "Missing anubis_challenge tag in HTML".to_string())?;
+) -> Result<AnubisSolution, AnubisError> {
+    let challenge_json =
+        extract_script_tag(html, "anubis_challenge").ok_or(AnubisError::MissingChallengeTag)?;
 
     let prefix_json =
         extract_script_tag(html, "anubis_base_prefix").unwrap_or_else(|| "\"\"".to_string());
 
-    let challenge_data: AnubisChallengeData = serde_json::from_str(&challenge_json)
-        .map_err(|e| format!("Failed to parse anubis challenge JSON: {}", e))?;
+    let challenge_data: AnubisChallengeData =
+        serde_json::from_str(&challenge_json).map_err(AnubisError::ParseChallenge)?;
 
     // The prefix is pasted in front of the pass-challenge path. Left
     // unchecked, a value like `@elsewhere.example` would move the whole
     // request to a host of the page's choosing.
     let prefix: String = serde_json::from_str(&prefix_json).unwrap_or_default();
     if !prefix.is_empty() && (!prefix.starts_with('/') || prefix.contains("..")) {
-        return Err(format!("Anubis base prefix is invalid: {prefix}"));
+        return Err(AnubisError::InvalidBasePrefix(prefix));
     }
 
     let inner = challenge_data
         .challenge
-        .ok_or_else(|| "anubis challenge missing 'challenge' object".to_string())?;
+        .ok_or(AnubisError::MissingChallengeObject)?;
     let rules = challenge_data.rules.unwrap_or_default();
 
     let random_data = &inner.random_data;
@@ -103,9 +128,10 @@ pub async fn extract_and_solve(
     let difficulty = rules.difficulty.or(inner.difficulty).unwrap_or(0);
     let algorithm = rules.algorithm.unwrap_or_default();
     if difficulty > MAX_DIFFICULTY {
-        return Err(format!(
-            "Anubis challenge difficulty {difficulty} is above the {MAX_DIFFICULTY} this client attempts"
-        ));
+        return Err(AnubisError::DifficultyTooHigh {
+            difficulty,
+            max: MAX_DIFFICULTY,
+        });
     }
 
     let start = Instant::now();
@@ -116,10 +142,8 @@ pub async fn extract_and_solve(
             let random_data = random_data.clone();
             tokio::task::spawn_blocking(move || solve_pow(&random_data, difficulty, POW_TIME_LIMIT))
                 .await
-                .map_err(|_| "Anubis proof of work stopped unexpectedly".to_string())?
-                .ok_or_else(|| {
-                    format!("Anubis challenge of difficulty {difficulty} took too long to solve")
-                })?
+                .map_err(|_| AnubisError::WorkerStopped)?
+                .ok_or(AnubisError::TimedOut { difficulty })?
         }
         AnubisAlgorithm::Metarefresh => {
             let wait_ms = (difficulty as u64 + 1) * 1000;

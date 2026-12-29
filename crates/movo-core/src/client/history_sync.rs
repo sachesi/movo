@@ -1,6 +1,6 @@
 use super::models::ServerHistoryEntry;
 use super::{auth, blocking, RezkaClient, SyncedHistory};
-use crate::error::ClientError;
+use crate::error::{ClientError, ErrorKind};
 use crate::storage::history::WatchHistory;
 use std::collections::HashSet;
 use std::time::Duration;
@@ -58,7 +58,6 @@ impl RezkaClient {
         self.wait_for_history_entry(post_id, season, episode)
             .await
             .map(|_| ())
-            .map_err(ClientError::from)
     }
 
     pub async fn remove_history(&self, id: &str) -> Result<(), ClientError> {
@@ -123,10 +122,11 @@ impl RezkaClient {
         if confirmed.is_watched == watched {
             Ok(())
         } else if let Some(error) = toggle_error {
-            Err(ClientError::from(error))
+            Err(error)
         } else {
-            Err(ClientError::from(
-                "The account did not confirm the watched state".to_string(),
+            Err(ClientError::new(
+                ErrorKind::Other,
+                "The account did not confirm the watched state",
             ))
         }
     }
@@ -136,7 +136,7 @@ impl RezkaClient {
         post_id: i64,
         season: Option<i64>,
         episode: Option<i64>,
-    ) -> Result<ServerHistoryEntry, String> {
+    ) -> Result<ServerHistoryEntry, ClientError> {
         for attempt in 0..10 {
             let entries = auth::fetch_history(&self.session).await?;
             log::debug!(
@@ -158,10 +158,13 @@ impl RezkaClient {
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         }
-        Err("Saved history item was not found".to_string())
+        Err(ClientError::new(
+            ErrorKind::Other,
+            "Saved history item was not found",
+        ))
     }
 
-    async fn wait_for_history_absence(&self, id: &str) -> Result<(), String> {
+    async fn wait_for_history_absence(&self, id: &str) -> Result<(), ClientError> {
         for attempt in 0..10 {
             if !auth::fetch_history(&self.session)
                 .await?
@@ -174,7 +177,10 @@ impl RezkaClient {
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         }
-        Err("The account did not confirm history removal".to_string())
+        Err(ClientError::new(
+            ErrorKind::Other,
+            "The account did not confirm history removal",
+        ))
     }
 }
 

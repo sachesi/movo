@@ -692,7 +692,12 @@ async fn fetch_details_payload(
         WatchHistory::load(&user_id).map(|history| history.latest_for(media_id).cloned())
     })
     .await
-    .map_err(|_| tr!("play-history-stopped"))?
+    .map_err(|_| {
+        movo_core::error::ClientError::new(
+            movo_core::error::ErrorKind::Other,
+            tr!("play-history-stopped"),
+        )
+    })?
     .map_err(movo_core::error::ClientError::from)?;
     let is_series = details.media_type == MediaType::TVSeries || !details.seasons.is_empty();
     let account_point = if resume.is_none() && is_series {

@@ -370,14 +370,14 @@ impl MovoApp {
             self.notify_session_ended();
             return;
         }
-        let mapped = match &loaded.result {
-            Ok(items) => {
-                self.ensure_media_posters(items);
-                Ok(items.clone())
-            }
-            Err(error) => Err(api::describe(error)),
-        };
-        if let Some(warning) = self.catalog.paged.apply(request_id, page, mapped) {
+        if let Ok(items) = &loaded.result {
+            self.ensure_media_posters(items);
+        }
+        if let Some(warning) = self
+            .catalog
+            .paged
+            .apply(request_id, page, loaded.result.clone())
+        {
             self.toast(warning);
         }
     }
@@ -419,7 +419,7 @@ impl MovoApp {
                 self.ensure_media_posters(&media);
                 Ok(media)
             }
-            Err(error) => Err(api::describe(error)),
+            Err(error) => Err(error.clone()),
         };
         if let Some(warning) = self.collections.paged.apply(request_id, page, mapped) {
             self.toast(warning);
@@ -501,16 +501,12 @@ impl MovoApp {
             self.notify_session_ended();
             return;
         }
-        let mapped = match &loaded.result {
-            Ok(items) => {
-                self.ensure_media_posters(items);
-                Ok(items.clone())
-            }
-            Err(error) => Err(api::describe(error)),
-        };
+        if let Ok(items) = &loaded.result {
+            self.ensure_media_posters(items);
+        }
         let warning = self.stack.iter_mut().find_map(|entry| match entry {
             PushedPage::Listing(state) if state.id == page_id => {
-                state.paged.apply(request_id, page, mapped.clone())
+                state.paged.apply(request_id, page, loaded.result.clone())
             }
             _ => None,
         });

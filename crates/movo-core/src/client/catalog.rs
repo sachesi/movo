@@ -1,5 +1,6 @@
 use super::models::{CatalogCategory, MediaItem};
 use super::session::RezkaSession;
+use crate::error::ClientError;
 use scraper::{ElementRef, Html, Selector};
 use std::sync::LazyLock;
 
@@ -44,7 +45,7 @@ pub async fn fetch_catalog(
     category: CatalogCategory,
     filter: Option<&str>, // "popular", "watching", "new", "last"
     page: usize,
-) -> Result<Vec<MediaItem>, String> {
+) -> Result<Vec<MediaItem>, ClientError> {
     fetch_catalog_for_country(session, None, category, filter, page).await
 }
 
@@ -54,7 +55,7 @@ pub async fn fetch_catalog_for_country(
     category: CatalogCategory,
     filter: Option<&str>,
     page: usize,
-) -> Result<Vec<MediaItem>, String> {
+) -> Result<Vec<MediaItem>, ClientError> {
     let mut url_path = match country.and_then(super::countries::provider_path) {
         Some(country_path) => country_path,
         None => category.path().to_string(),
