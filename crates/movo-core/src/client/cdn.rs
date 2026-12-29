@@ -71,9 +71,123 @@ fn url_origin(url: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Splits a normalized HTTP(S) URL on a known CDN host into `(prefix, host, suffix)`
+/// without allocating a parsed `url::Url`.
+fn split_known_host(url: &str) -> Option<(&str, &str, &str)> {
+    let scheme_end = if url.starts_with("https://") {
+        8
+    } else if url.starts_with("http://") {
+        7
+    } else {
+        return None;
+    };
+    let rest = &url[scheme_end..];
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let host = &rest[..host_end];
+    if !HOSTS.contains(&host) {
+        return None;
+    }
+    let suffix = &rest[host_end..];
+    if suffix.contains("..") || suffix.bytes().any(|b| b <= b' ' || b == b'\\') {
+        return None;
+    }
+    Some((&url[..scheme_end], host, suffix))
+}
+
+fn push_mirrors_for(url: &str, all: &mut Vec<String>, mut seen: Option<&mut HashSet<String>>) {
+    if let Some((prefix, own_host, suffix)) = split_known_host(url) {
+        for host in HOSTS {
+            if host == own_host {
+                continue;
+            }
+            let mut mirror = String::with_capacity(prefix.len() + host.len() + suffix.len());
+            mirror.push_str(prefix);
+            mirror.push_str(host);
+            mirror.push_str(suffix);
+            match seen.as_deref_mut() {
+                Some(set) => {
+                    if set.insert(mirror.clone()) {
+                        all.push(mirror);
+                    }
+                }
+                None => all.push(mirror),
+            }
+        }
+        return;
+    }
+    let Ok(parsed) = url::Url::parse(url) else {
+        return;
+    };
+    let Some(own_host) = parsed.host_str().filter(|host| HOSTS.contains(host)) else {
+        return;
+    };
+    for host in HOSTS.into_iter().filter(|host| *host != own_host) {
+        let mut mirror = parsed.clone();
+        if mirror.set_host(Some(host)).is_err() {
+            continue;
+        }
+        let mirror = String::from(mirror);
+        match seen.as_deref_mut() {
+            Some(set) => {
+                if set.insert(mirror.clone()) {
+                    all.push(mirror);
+                }
+            }
+            None => all.push(mirror),
+        }
+    }
+}
+
 /// Follows `urls` with the same files on every other known host, so a player
 /// that cannot reach the provider's choice has somewhere to go next.
 pub(super) fn with_mirrors(urls: Vec<String>) -> Vec<String> {
+    if urls.len() <= 1 {
+        let mut all = Vec::with_capacity(urls.len().saturating_mul(HOSTS.len()));
+        if let Some(first) = urls.into_iter().next() {
+            all.push(first);
+            let primary = all[0].clone();
+            push_mirrors_for(&primary, &mut all, None);
+        }
+        return all;
+    }
+
+    // Check whether all input URLs have distinct (prefix, suffix) pairs so
+    // mirror expansion cannot collide and needs no HashSet.
+    let mut split_inputs: Vec<Option<(&str, &str, &str)>> = Vec::with_capacity(urls.len());
+    let mut distinct_templates = true;
+    for url in &urls {
+        let split = split_known_host(url);
+        if let Some((prefix, _, suffix)) = split {
+            if split_inputs
+                .iter()
+                .any(|prev| matches!(prev, Some((p, _, s)) if *p == prefix && *s == suffix))
+            {
+                distinct_templates = false;
+            }
+        } else {
+            distinct_templates = false;
+        }
+        split_inputs.push(split);
+    }
+
+    if distinct_templates {
+        let mut all = Vec::with_capacity(urls.len().saturating_mul(HOSTS.len()));
+        all.extend(urls.iter().cloned());
+        for (prefix, own_host, suffix) in split_inputs.into_iter().flatten() {
+            for host in HOSTS {
+                if host == own_host {
+                    continue;
+                }
+                let mut mirror = String::with_capacity(prefix.len() + host.len() + suffix.len());
+                mirror.push_str(prefix);
+                mirror.push_str(host);
+                mirror.push_str(suffix);
+                all.push(mirror);
+            }
+        }
+        return all;
+    }
+
     let mut all = Vec::with_capacity(urls.len().saturating_mul(HOSTS.len()));
     let mut seen = HashSet::with_capacity(urls.len().saturating_mul(HOSTS.len()));
     for url in &urls {
@@ -82,22 +196,7 @@ pub(super) fn with_mirrors(urls: Vec<String>) -> Vec<String> {
         }
     }
     for url in &urls {
-        let Ok(parsed) = url::Url::parse(url) else {
-            continue;
-        };
-        let Some(own_host) = parsed.host_str().filter(|host| HOSTS.contains(host)) else {
-            continue;
-        };
-        for host in HOSTS.into_iter().filter(|host| *host != own_host) {
-            let mut mirror = parsed.clone();
-            if mirror.set_host(Some(host)).is_err() {
-                continue;
-            }
-            let mirror = String::from(mirror);
-            if seen.insert(mirror.clone()) {
-                all.push(mirror);
-            }
-        }
+        push_mirrors_for(url, &mut all, Some(&mut seen));
     }
     all
 }

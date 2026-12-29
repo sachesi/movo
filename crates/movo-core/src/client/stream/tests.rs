@@ -168,3 +168,94 @@ fn parse_storyboard_large_vtt_throughput() {
         "parsing {cue_count}-cue storyboard {iterations} times took {elapsed:?}"
     );
 }
+
+#[test]
+fn bench_stream_decrypt_and_parse() {
+    use super::{parse_stream_entries, parse_subtitles_with_meta};
+    use std::collections::HashMap;
+    use std::time::Instant;
+
+    let plain = "\
+[360p]https://prx-ams.ukrtelcdn.net/s/abc/360.mp4:hls:manifest.m3u8 or https://prx-ams.ukrtelcdn.net/s/abc/360.mp4,\
+[480p]https://prx-ams.ukrtelcdn.net/s/abc/480.mp4:hls:manifest.m3u8 or https://prx-ams.ukrtelcdn.net/s/abc/480.mp4,\
+[720p]https://prx-ams.ukrtelcdn.net/s/abc/720.mp4:hls:manifest.m3u8 or https://prx-ams.ukrtelcdn.net/s/abc/720.mp4,\
+[1080p]https://prx-ams.ukrtelcdn.net/s/abc/1080.mp4:hls:manifest.m3u8 or https://prx-ams.ukrtelcdn.net/s/abc/1080.mp4,\
+[1080p Ultra]https://prx-ams.ukrtelcdn.net/s/abc/1080u.mp4:hls:manifest.m3u8 or https://prx-ams.ukrtelcdn.net/s/abc/1080u.mp4,\
+[2160p <b>4K</b>]https://prx-ams.ukrtelcdn.net/s/abc/2160.mp4:hls:manifest.m3u8 or https://prx-ams.ukrtelcdn.net/s/abc/2160.mp4";
+    let obfuscated = obfuscate(plain, 8);
+
+    let start = Instant::now();
+    let mut decoded_len = 0usize;
+    for _ in 0..2_000 {
+        decoded_len += decrypt_streams(&obfuscated).len();
+    }
+    let decrypt_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(decoded_len, 2_000 * plain.len());
+
+    let start = Instant::now();
+    let mut total_urls = 0usize;
+    for _ in 0..1_000 {
+        let entries = parse_stream_entries(plain);
+        total_urls += entries.iter().map(|e| e.urls.len()).sum::<usize>();
+    }
+    let parse_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(total_urls, 1_000 * 6 * 22);
+
+    let raw_sub = "[rus]https://cdn.example/sub/ru.vtt,[eng]https://cdn.example/sub/en.vtt,[ukr]https://cdn.example/sub/ua.vtt,[ger]https://cdn.example/sub/de.vtt,[fre]https://cdn.example/sub/fr.vtt,[spa]https://cdn.example/sub/es.vtt";
+    let lns = HashMap::from([
+        ("rus".to_string(), "ru".to_string()),
+        ("eng".to_string(), "en".to_string()),
+        ("ukr".to_string(), "uk".to_string()),
+        ("ger".to_string(), "de".to_string()),
+        ("fre".to_string(), "fr".to_string()),
+        ("spa".to_string(), "es".to_string()),
+    ]);
+    let start = Instant::now();
+    let mut total_tracks = 0usize;
+    for _ in 0..2_000 {
+        total_tracks += parse_subtitles_with_meta(raw_sub, "ru", &lns).len();
+    }
+    let sub_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(total_tracks, 2_000 * 6);
+
+    eprintln!("BENCH decrypt_streams_2k: {decrypt_ms:.3} ms");
+    eprintln!("BENCH parse_stream_entries_1k: {parse_ms:.3} ms");
+    eprintln!("BENCH parse_subtitles_2k: {sub_ms:.3} ms");
+}
+
+#[test]
+fn bench_parse_storyboard_large() {
+    use std::fmt::Write as _;
+    use std::time::Instant;
+
+    let cue_count = 3_600usize;
+    let mut vtt = String::with_capacity(cue_count * 84);
+    vtt.push_str("WEBVTT\n\n");
+    for idx in 0..cue_count {
+        let start_s = idx * 2;
+        let end_s = start_s + 2;
+        let sheet = idx / 100;
+        let tile = idx % 100;
+        let x = (tile % 10) * 150;
+        let y = (tile / 10) * 75;
+        let _ = writeln!(
+            vtt,
+            "{:02}:{:02}:{:02}.000 --> {:02}:{:02}:{:02}.000\nsprites/{sheet}.jpg#xywh={x},{y},150,75\n",
+            start_s / 3600,
+            (start_s % 3600) / 60,
+            start_s % 60,
+            end_s / 3600,
+            (end_s % 3600) / 60,
+            end_s % 60,
+        );
+    }
+
+    let start = Instant::now();
+    let mut total_cues = 0usize;
+    for _ in 0..40 {
+        total_cues += parse_storyboard(&vtt, "https://hdrzk.org/storyboards/movie/index.vtt").len();
+    }
+    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(total_cues, 40 * cue_count);
+    eprintln!("BENCH parse_storyboard_3600x40: {elapsed_ms:.3} ms");
+}

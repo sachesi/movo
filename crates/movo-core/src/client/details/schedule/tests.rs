@@ -55,3 +55,29 @@ fn schedule_rows_mark_the_episodes_they_name() {
     assert!(seasons[1].episodes[0].is_watched);
     assert_eq!(seasons[1].episodes[0].watch_id.as_deref(), Some("w21"));
 }
+
+#[test]
+fn parse_schedules_finds_nested_title_bold_and_original_span() {
+    let html = r#"
+        <div class="b-post__schedule_block">
+          <div class="b-post__schedule_block_title"><span class="title">Season 1</span></div>
+          <table>
+            <tr>
+              <td>1 серия</td>
+              <td><div><b>Pilot</b></div><p><span>Original Pilot</span></p></td>
+              <td><i data-id="w1"></i></td>
+              <td>1 Jan</td>
+              <td><span class="exists-episode">✓</span></td>
+            </tr>
+          </table>
+        </div>
+    "#;
+    let document = scraper::Html::parse_document(html);
+    let groups = super::parse_schedules(&document);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].items[0].title, "Pilot");
+    assert_eq!(
+        groups[0].items[0].original_title.as_deref(),
+        Some("Original Pilot")
+    );
+}
