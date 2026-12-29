@@ -151,7 +151,9 @@ impl MovoApp {
             runtime::spawn_blocking(
                 self.remote.clone(),
                 move || {
-                    let _ = SearchHistory::add_for(&user_id, &term);
+                    if let Err(error) = SearchHistory::add_for(&user_id, &term) {
+                        tracing::warn!("Could not save search history: {error}");
+                    }
                     SearchHistory::load(&user_id).map(|history| history.values)
                 },
                 move |outcome| {

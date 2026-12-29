@@ -521,3 +521,82 @@ fn sign_out_closes_player_and_stale_home_or_rating_replies_are_ignored() {
     let history_file = movo_core::storage::history::WatchHistory::file_path("42");
     let _ = std::fs::remove_file(&history_file);
 }
+
+#[test]
+fn escape_closes_search_back_to_previous_or_home() {
+    let provider = FakeProvider::start().expect("fake provider");
+    let mut app = driver_against(&provider);
+    app.run_until("Home rails", |d| d.shows("Hot Now"));
+
+    // Ctrl+F from Home opens Search; Escape returns to Home.
+    app.shortcut("<Control>f");
+    assert!(app.shows("Search for Something"));
+    app.shortcut("Escape");
+    assert!(app.shows("Hot Now"));
+
+    // Ctrl+F from Catalog opens Search; Escape returns to Catalog.
+    app.press("Catalog");
+    app.run_until("Catalog grid", |d| d.shows("Забытый сад 4"));
+    app.shortcut("<Control>f");
+    assert!(app.shows("Search for Something"));
+
+    // Open a modal from Search: first Escape closes the modal, second closes Search.
+    app.press("Country");
+    assert!(app.shows("Japan"));
+    app.shortcut("Escape");
+    assert!(!app.shows("Japan"));
+    assert!(app.shows("Search for Something"));
+
+    // Run a search, open Details, then pop Details with Escape before closing Search.
+    app.send(Message::SearchPickQuery("тихий".to_owned()));
+    app.run_until("Search results", |d| d.shows("Тихий поезд 1"));
+    let card_name = app
+        .texts()
+        .into_iter()
+        .find(|text| text.starts_with("Тихий поезд 1"))
+        .expect("search result visible");
+    app.press_nth(&card_name, 0);
+    app.run_until("Details loaded", |d| {
+        d.texts()
+            .iter()
+            .any(|text| text.contains("Описание тайтла номер 1"))
+    });
+    app.shortcut("Escape");
+    assert!(app.shows("Тихий поезд 1"));
+
+    // Verify narrow and wide Search views render cleanly and Escape returns to Catalog.
+    app.resize(360.0, 640.0);
+    assert!(app.shows("Тихий поезд 1"));
+    app.resize(1280.0, 800.0);
+    assert!(app.shows("Тихий поезд 1"));
+    app.shortcut("Escape");
+    assert!(app.shows("Забытый сад 4"));
+
+    // Starting directly in Search (no prior area) renders recent searches at narrow/wide
+    // widths and returns to Home on Escape.
+    let url = provider.base_url();
+    let mut search_first = AppDriver::with_size(1160.0, 760.0, move |sender| {
+        let client = Arc::new(RezkaClient::against(&url));
+        let settings = AppSettings {
+            initial_view: "search".to_owned(),
+            ..AppSettings::default()
+        };
+        MovoApp::with_client(sender, client, settings, false)
+    });
+    assert!(search_first.shows("Search for Something"));
+    search_first.send(Message::SearchRecentLoaded(Arc::new(
+        movo::runtime::Guarded {
+            account: None,
+            result: Ok(vec!["тихий".to_owned(), "сад".to_owned()]),
+        },
+    )));
+    assert!(search_first.shows("Recent Searches"));
+    assert!(search_first.shows("тихий"));
+    search_first.resize(360.0, 640.0);
+    assert!(search_first.shows("Recent Searches"));
+    search_first.resize(1280.0, 800.0);
+    search_first.shortcut("Escape");
+    search_first.run_until("Home rails after Escape from initial Search", |d| {
+        d.shows("Hot Now")
+    });
+}

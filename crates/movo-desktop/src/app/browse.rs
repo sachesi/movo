@@ -20,6 +20,7 @@ impl MovoApp {
     pub(super) fn handle_browse(&mut self, message: Message) -> bool {
         match message {
             Message::SelectArea(area) => self.select_area(area),
+            Message::CloseSearch => self.close_search(),
             Message::RefreshActive => self.refresh_active(),
             Message::OpenMedia(item) => self.push_details(item.title.clone(), item.url.clone()),
             Message::OpenPath { title, path } => self.push_listing(title, path),
@@ -154,12 +155,28 @@ impl MovoApp {
     }
 
     fn select_area(&mut self, area: Area) {
+        if area == Area::Search && self.area != Area::Search {
+            self.previous_area = self.area;
+        }
         self.area = area;
         self.stack.clear();
         self.ensure_area_loaded(area);
         if area == Area::Search {
             self.sender.focus("search-input");
         }
+    }
+
+    fn close_search(&mut self) {
+        if self.area != Area::Search || !self.stack.is_empty() {
+            return;
+        }
+        self.search_debounce = None;
+        let target = if self.previous_area == Area::Search {
+            Area::Home
+        } else {
+            self.previous_area
+        };
+        self.select_area(target);
     }
 
     pub(super) fn ensure_area_loaded(&mut self, area: Area) {
