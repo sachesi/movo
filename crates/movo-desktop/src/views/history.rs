@@ -3,7 +3,7 @@ use crate::message::Message;
 use crate::posters::PosterStore;
 use crate::ui::cards::{CardEntry, poster_box};
 use crate::ui::states::{error_view, loading_view, signed_out_view};
-use crate::views::LoadState;
+use crate::views::{LoadState, restore_scroll};
 use meridian_toolkit::{paint, prelude::*, style::DIM};
 use movo_core::client::SyncedHistory;
 use movo_core::client::models::{MediaItem, ServerHistoryEntry};
@@ -122,6 +122,10 @@ impl HistoryState {
         matches!(self.entries, LoadState::Idle)
     }
 
+    pub fn scroll_offset(&self) -> f32 {
+        self.scroll_offset
+    }
+
     pub fn update_scroll(&mut self, bounds: ScrollBounds) -> bool {
         self.update_scroll_metrics(bounds.offset, bounds.viewport)
     }
@@ -173,6 +177,7 @@ pub fn page(
     narrow: bool,
     toolbar_h: f32,
     bottom_clearance: f32,
+    scroll_restore_gen: u64,
 ) -> Page<Message> {
     let title = tr!("nav-history");
     let refresh =
@@ -216,11 +221,15 @@ pub fn page(
                 bottom: 24.0,
                 left: side_margin,
             });
-            let scrolled = scroll(Axis::Down, list)
-                .scroll_insets(toolbar_h, bottom_clearance)
-                .on_scrolled_bounds(Message::HistoryScroll)
-                .expand()
-                .key("history-scroll");
+            let scrolled = restore_scroll(
+                scroll(Axis::Down, list)
+                    .scroll_insets(toolbar_h, bottom_clearance)
+                    .on_scrolled_bounds(Message::HistoryScroll),
+                state.scroll_offset,
+                scroll_restore_gen,
+            )
+            .expand()
+            .key("history-scroll");
             Page::new(scrolled)
                 .under_toolbar()
                 .title(title)

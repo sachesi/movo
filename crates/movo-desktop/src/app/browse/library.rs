@@ -21,7 +21,7 @@ impl MovoApp {
                 }
             }
             Message::FavoritesScroll(bounds) => {
-                if self.favorites.paged.should_load_more(bounds)
+                if self.favorites.paged.record_scroll(bounds)
                     && let Some((request_id, page)) = self.favorites.paged.begin_next_page()
                 {
                     self.request_favorites_page(request_id, page);

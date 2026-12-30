@@ -193,6 +193,7 @@ impl MovoApp {
             .cloned()
             .map(CardEntry::new)
             .collect();
+        let mut should_restore_scroll = false;
         if let Some(state) = self.details_mut(page_id) {
             state.selected_translator = selected_translator;
             state.data = LoadState::Ready(DetailsLoaded {
@@ -203,6 +204,10 @@ impl MovoApp {
                 account_point: payload.account_point,
             });
             state.align_season_to_resume();
+            should_restore_scroll = state.scroll_offset > 0.0;
+        }
+        if should_restore_scroll {
+            self.bump_scroll_restore();
         }
         if let Some(Modal::FavoritesPicker(picker)) = &mut self.modal
             && picker.page_id == page_id

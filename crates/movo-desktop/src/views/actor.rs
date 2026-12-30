@@ -4,7 +4,7 @@ use crate::posters::PosterStore;
 use crate::ui::PAGE_MARGIN;
 use crate::ui::cards::poster_box;
 use crate::ui::states::{error_view, loading_view};
-use crate::views::LoadState;
+use crate::views::{LoadState, restore_scroll};
 use meridian_toolkit::{prelude::*, style::DIM};
 use movo_core::client::models::ActorDetails;
 use std::path::Path;
@@ -16,6 +16,7 @@ pub struct ActorState {
     pub name_hint: String,
     pub url: String,
     pub data: LoadState<ActorDetails>,
+    pub scroll_offset: f32,
 }
 
 impl ActorState {
@@ -25,11 +26,17 @@ impl ActorState {
             name_hint,
             url,
             data: LoadState::Loading,
+            scroll_offset: 0.0,
         }
     }
 }
 
-pub fn page(state: &ActorState, posters: &PosterStore) -> Page<Message> {
+pub fn page(
+    state: &ActorState,
+    posters: &PosterStore,
+    toolbar_h: f32,
+    scroll_restore_gen: u64,
+) -> Page<Message> {
     let title = match &state.data {
         LoadState::Ready(actor) if !actor.name.is_empty() => actor.name.clone(),
         _ if !state.name_hint.is_empty() => state.name_hint.clone(),
@@ -48,8 +55,21 @@ pub fn page(state: &ActorState, posters: &PosterStore) -> Page<Message> {
         .title(title)
         .key(("actor", state.id)),
         LoadState::Ready(actor) => {
+            let page_id = state.id;
             let body = actor_body(actor, posters);
-            Page::scrolled(body).title(title).key(("actor", state.id))
+            let scrolled = restore_scroll(
+                scroll(Axis::Down, body)
+                    .scroll_insets(toolbar_h, 0.0)
+                    .on_scrolled(move |offset| Message::ActorScroll { page_id, offset }),
+                state.scroll_offset,
+                scroll_restore_gen,
+            )
+            .expand()
+            .key(("actor-scroll", page_id));
+            Page::new(scrolled)
+                .under_toolbar()
+                .title(title)
+                .key(("actor", state.id))
         }
     }
 }

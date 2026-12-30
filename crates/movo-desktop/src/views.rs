@@ -14,6 +14,7 @@ pub mod search;
 use crate::api;
 use crate::ui::cards::CardEntry;
 use meridian_toolkit::ScrollBounds;
+use meridian_toolkit::prelude::Scroll;
 use movo_core::client::models::MediaItem;
 use movo_core::error::ClientError;
 use std::collections::HashSet;
@@ -42,6 +43,7 @@ pub struct PagedItems {
     pub has_more: bool,
     pub error: Option<String>,
     pub loaded_once: bool,
+    pub scroll_offset: f32,
 }
 
 impl Default for PagedItems {
@@ -57,6 +59,7 @@ impl Default for PagedItems {
             has_more: false,
             error: None,
             loaded_once: false,
+            scroll_offset: 0.0,
         }
     }
 }
@@ -76,6 +79,7 @@ impl PagedItems {
         self.loading_more = false;
         self.has_more = true;
         self.error = None;
+        self.scroll_offset = 0.0;
         (self.request_id, 1)
     }
 
@@ -85,6 +89,11 @@ impl PagedItems {
         }
         self.loading_more = true;
         Some((self.request_id, self.next_page))
+    }
+
+    pub fn record_scroll(&mut self, bounds: ScrollBounds) -> bool {
+        self.scroll_offset = bounds.offset.max(0.0);
+        self.should_load_more(bounds)
     }
 
     pub fn should_load_more(&self, bounds: ScrollBounds) -> bool {
@@ -152,5 +161,14 @@ impl PagedItems {
         self.has_more = false;
         self.error = None;
         self.loaded_once = false;
+        self.scroll_offset = 0.0;
+    }
+}
+
+pub fn restore_scroll<M>(scroller: Scroll<M>, offset: f32, restore_gen: u64) -> Scroll<M> {
+    if restore_gen > 0 && offset > 0.0 {
+        scroller.jump_to(offset, restore_gen)
+    } else {
+        scroller
     }
 }

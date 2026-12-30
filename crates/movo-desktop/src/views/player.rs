@@ -1,5 +1,5 @@
 use crate::i18n::tr;
-use crate::message::Message;
+use crate::message::{Message, PlayerShortcut};
 use crate::playback::builtin::{
     BuiltinPlayerSession, GestureHud, PLAYER_WINDOW_KEY, PlayerMode, PlayerStage, StageGestureKind,
 };
@@ -9,8 +9,6 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-const KEYBOARD_SEEK_STEP: Duration = Duration::from_secs(5);
-const KEYBOARD_VOLUME_STEP: f32 = 0.05;
 const POINTER_WAKE_THROTTLE: Duration = Duration::from_millis(500);
 const STAGE_BG: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 const MINI_BG: [f32; 4] = [0.05, 0.05, 0.06, 0.96];
@@ -53,44 +51,48 @@ impl StageSnapshot {
     }
 }
 
-pub fn modal_overlay(
+pub fn modal_page(
     session: &BuiltinPlayerSession,
     fullscreen: bool,
     sender: Sender<Message>,
-) -> View<Message> {
+) -> Page<Message> {
     let snapshot = StageSnapshot::from_session(session);
     let show_chrome = session.controls_visible || snapshot.active_error().is_some();
     let stage = stage_content(&snapshot, session.gesture_hud);
-
-    let mut box_view = lightbox(stage, Message::PlayerEscape).scrim_opacity(0.94);
-
-    if show_chrome {
-        box_view = box_view.top(modal_top_bar(
+    let top = show_chrome.then(|| {
+        modal_top_bar(
             session.title(),
             session.has_previous_episode(),
             session.has_next_episode(),
             fullscreen,
-        ));
-    }
-
-    if show_chrome
-        && let StageSnapshot::Ready { player, state } = &snapshot
-        && state.error.is_none()
-    {
-        box_view = box_view.bottom(
+        )
+        .align(Align::Fill, Align::Start)
+    });
+    let bottom = match &snapshot {
+        StageSnapshot::Ready { player, state } if show_chrome && state.error.is_none() => Some(
             player
                 .controls(Message::PlayerEvent)
+                .absorbs_presses()
+                .align(Align::Fill, Align::End)
                 .margin(Insets::all(12.0)),
-        );
-    }
+        ),
+        _ => None,
+    };
 
     let view: View<Message> = attach_pointer_wake(
-        box_view.into(),
+        overlay![stage, ..top, ..bottom].expand().into(),
         sender,
         Rc::clone(&session.last_pointer_wake),
         session.controls_visible,
     );
-    attach_player_shortcuts(view, &snapshot, fullscreen).key("modal-player")
+    let content = attach_player_shortcuts(view, &snapshot, fullscreen)
+        .shortcut("Escape", Message::PlayerEscape)
+        .key("modal-player");
+
+    Page::new(content)
+        .under_toolbar()
+        .background(STAGE_BG)
+        .toolbar_hidden(true)
 }
 
 pub fn mini_overlay(
@@ -210,6 +212,7 @@ fn detached_page(spec: DetachedView, fullscreen: bool) -> Page<Message> {
         StageSnapshot::Ready { player, state } if show_chrome && state.error.is_none() => Some(
             player
                 .controls(Message::PlayerEvent)
+                .absorbs_presses()
                 .align(Align::Fill, Align::End)
                 .margin(Insets::all(12.0)),
         ),
@@ -424,7 +427,8 @@ fn modal_top_bar(title: String, has_prev: bool, has_next: bool, fullscreen: bool
             .align(Align::Center, Align::Center),
         Insets::xy(16.0, 0.0),
     )
-    .input_region();
+    .input_region()
+    .absorbs_presses();
 
     let mut action_buttons: Vec<Button<Message>> = Vec::with_capacity(5);
     if has_prev {
@@ -452,12 +456,13 @@ fn modal_top_bar(title: String, has_prev: bool, has_next: bool, fullscreen: bool
     );
     action_buttons.push(fullscreen_button(fullscreen));
 
-    let actions_capsule = capsule(action_buttons).input_region();
+    let actions_capsule = capsule(action_buttons).input_region().absorbs_presses();
     let close_pill =
         capsule(
             [icon_button("window-close-symbolic", tr!("close")).on_press(Message::PlayerClose)],
         )
-        .input_region();
+        .input_region()
+        .absorbs_presses();
 
     let trailing = row![actions_capsule, close_pill]
         .spacing(8.0)
@@ -544,20 +549,19 @@ fn attach_player_shortcuts(
         return view;
     }
 
-    let back = state.position.saturating_sub(KEYBOARD_SEEK_STEP);
-    let forward = (state.position + KEYBOARD_SEEK_STEP).min(state.duration);
     view = view
         .shortcut("Space", Message::PlayerEvent(VideoEvent::TogglePlay))
         .shortcut("m", Message::PlayerEvent(VideoEvent::ToggleMute))
-        .shortcut("Left", Message::PlayerEvent(VideoEvent::Seek(back)))
-        .shortcut("Right", Message::PlayerEvent(VideoEvent::Seek(forward)));
+        .shortcut("Left", Message::PlayerShortcut(PlayerShortcut::SeekBack))
+        .shortcut(
+            "Right",
+            Message::PlayerShortcut(PlayerShortcut::SeekForward),
+        );
 
     if state.has_audio {
-        let louder = (state.volume + KEYBOARD_VOLUME_STEP).clamp(0.0, 1.0);
-        let quieter = (state.volume - KEYBOARD_VOLUME_STEP).clamp(0.0, 1.0);
         view = view
-            .shortcut("Up", Message::PlayerEvent(VideoEvent::SetVolume(louder)))
-            .shortcut("Down", Message::PlayerEvent(VideoEvent::SetVolume(quieter)));
+            .shortcut("Up", Message::PlayerShortcut(PlayerShortcut::VolumeUp))
+            .shortcut("Down", Message::PlayerShortcut(PlayerShortcut::VolumeDown));
     }
     view
 }

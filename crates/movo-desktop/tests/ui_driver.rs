@@ -1,8 +1,9 @@
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::testing::AppDriver;
 use meridian_toolkit::tray::TrayEvent;
+use meridian_toolkit::video::VideoEvent;
 use movo::app::MovoApp;
-use movo::message::Message;
+use movo::message::{Message, PlayerShortcut};
 use movo::playback::builtin::PlayerMode;
 use movo_core::client::RezkaClient;
 use movo_core::storage::settings::AppSettings;
@@ -599,4 +600,105 @@ fn escape_closes_search_back_to_previous_or_home() {
     search_first.run_until("Home rails after Escape from initial Search", |d| {
         d.shows("Hot Now")
     });
+}
+
+fn open_scrolled_details(provider: &FakeProvider) -> (AppDriver<MovoApp>, f32) {
+    let client = Arc::new(RezkaClient::against(&provider.base_url()));
+    let _ = movo::runtime::runtime()
+        .block_on(client.login_session("tester", "secret"))
+        .expect("sign in against fake provider");
+    let mut app = AppDriver::with_size(1160.0, 760.0, move |sender| {
+        MovoApp::with_client(sender, client, AppSettings::default(), false)
+    });
+    app.run_until("Home rails", |d| d.shows("Hot Now"));
+    let card_name = app
+        .texts()
+        .into_iter()
+        .find(|text| text.starts_with("Тихий поезд 1"))
+        .expect("first poster visible");
+    app.press_nth(&card_name, 0);
+    app.run_until("Details loaded", |d| {
+        d.texts()
+            .iter()
+            .any(|text| text.contains("Описание тайтла номер 1"))
+    });
+    app.scroll_in("Comments", 220.0);
+    let offset = app.with(MovoApp::active_scroll_offset);
+    assert!(
+        offset > 50.0,
+        "details scroll offset should advance before opening player, got {offset}"
+    );
+    (app, offset)
+}
+
+fn open_modal_player(app: &mut AppDriver<MovoApp>) {
+    if app.shows("Continue") {
+        app.press("Continue");
+    } else {
+        app.press("Watch");
+    }
+    app.run_until("Player ready", |d| {
+        d.shows("Minimize Player") && d.shows("Seek")
+    });
+}
+
+#[test]
+fn modal_player_unmounts_pages_preserves_scroll_and_stays_quiet_when_hidden() {
+    let provider = FakeProvider::start().expect("fake provider");
+    let (mut app, saved_offset) = open_scrolled_details(&provider);
+    open_modal_player(&mut app);
+
+    assert!(!app.shows("Comments"));
+    assert!(!app.shows("Hot Now"));
+    assert!(!app.shows("Catalog"));
+    assert!(
+        !app.texts()
+            .iter()
+            .any(|text| text.contains("Описание тайтла номер 1")),
+        "details page text stayed mounted behind modal player"
+    );
+
+    app.press("Fullscreen");
+    assert_eq!(app.fullscreen_asked(), Some(true));
+    app.run_until("Fullscreen controls hidden", |d| {
+        !d.shows("Minimize Player") && !d.shows("Seek")
+    });
+    assert!(
+        app.texts()
+            .iter()
+            .all(|text| text == "Субтитр тестовой записи"),
+        "expected only active subtitle text while fullscreen controls are hidden, got {:?}",
+        app.texts()
+    );
+
+    app.send(Message::PlayerShortcut(PlayerShortcut::SeekForward));
+    assert!(app.shows("Minimize Player"));
+    app.send(Message::PlayerEvent(VideoEvent::TogglePlay));
+    assert!(app.shows("Minimize Player"));
+    assert!(!app.shows("Loading video…"));
+
+    app.shortcut("Escape");
+    assert_eq!(app.fullscreen_asked(), Some(false));
+    app.press("Minimize Player");
+    app.run_until("Details restored beside mini-player", |d| {
+        d.shows("Expand Player") && d.shows("Comments")
+    });
+    let mini_offset = app.with(MovoApp::active_scroll_offset);
+    assert!(
+        (mini_offset - saved_offset).abs() < 2.0,
+        "mini scroll mismatch: saved={saved_offset}, restored={mini_offset}"
+    );
+
+    app.press("Expand Player");
+    assert!(!app.shows("Comments"));
+    app.shortcut("Escape");
+    app.run_until("Details restored after closing player", |d| {
+        d.shows("Comments")
+    });
+    let closed_offset = app.with(MovoApp::active_scroll_offset);
+    assert!(
+        (closed_offset - saved_offset).abs() < 2.0,
+        "close scroll mismatch: saved={saved_offset}, restored={closed_offset}"
+    );
+    let _ = std::fs::remove_file(movo_core::storage::history::WatchHistory::file_path("42"));
 }

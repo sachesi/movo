@@ -1,7 +1,7 @@
 use crate::i18n::tr;
 use crate::message::Message;
 use crate::ui::states::{error_view, loading_view, signed_out_view};
-use crate::views::LoadState;
+use crate::views::{LoadState, restore_scroll};
 use meridian_toolkit::{paint, prelude::*};
 use movo_core::client::models::NotificationGroup;
 use movo_core::storage::seen_notifications::SeenNotifications;
@@ -11,6 +11,7 @@ pub struct NotificationsState {
     pub groups: LoadState<Vec<NotificationGroup>>,
     pub seen: SeenNotifications,
     pub listed_urls: Vec<String>,
+    pub scroll_offset: f32,
 }
 
 impl NotificationsState {
@@ -18,6 +19,7 @@ impl NotificationsState {
         self.groups = LoadState::Idle;
         self.seen = SeenNotifications::default();
         self.listed_urls.clear();
+        self.scroll_offset = 0.0;
     }
 
     pub fn is_unloaded(&self) -> bool {
@@ -40,7 +42,13 @@ impl NotificationsState {
     }
 }
 
-pub fn page(state: &NotificationsState, signed_in: bool) -> Page<Message> {
+pub fn page(
+    state: &NotificationsState,
+    signed_in: bool,
+    toolbar_h: f32,
+    bottom_clearance: f32,
+    scroll_restore_gen: u64,
+) -> Page<Message> {
     let title = tr!("nav-notifications");
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
@@ -76,7 +84,17 @@ pub fn page(state: &NotificationsState, signed_in: bool) -> Page<Message> {
                 .title(title)
                 .action(refresh)
             } else {
-                Page::scrolled(sections(group_sections))
+                let scrolled = restore_scroll(
+                    scroll(Axis::Down, sections(group_sections))
+                        .scroll_insets(toolbar_h, bottom_clearance)
+                        .on_scrolled(Message::NotificationsScroll),
+                    state.scroll_offset,
+                    scroll_restore_gen,
+                )
+                .expand()
+                .key("notifications-scroll");
+                Page::new(scrolled)
+                    .under_toolbar()
                     .title(title)
                     .action(refresh)
             }

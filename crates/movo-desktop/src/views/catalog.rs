@@ -37,7 +37,12 @@ impl Default for CatalogState {
     }
 }
 
-pub fn page(state: &CatalogState, posters: &PosterStore, narrow: bool) -> Page<Message> {
+pub fn page(
+    state: &CatalogState,
+    posters: &PosterStore,
+    narrow: bool,
+    scroll_restore_gen: u64,
+) -> Page<Message> {
     let title = tr!("nav-catalog");
     let refresh =
         icon_button("view-refresh-symbolic", tr!("refresh")).on_press(Message::RefreshActive);
@@ -56,6 +61,7 @@ pub fn page(state: &CatalogState, posters: &PosterStore, narrow: bool) -> Page<M
             narrow,
             0.0,
             0.0,
+            scroll_restore_gen,
             Message::OpenMedia,
             Message::CatalogScroll,
         )

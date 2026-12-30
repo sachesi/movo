@@ -23,6 +23,7 @@ pub fn page(
     narrow: bool,
     toolbar_h: f32,
     bottom_clearance: f32,
+    scroll_restore_gen: u64,
 ) -> Page<Message> {
     let title = tr!("nav-search");
     let pinned = search_header(state, narrow);
@@ -59,6 +60,7 @@ pub fn page(
         narrow,
         toolbar_h,
         bottom_clearance,
+        scroll_restore_gen,
         Message::OpenMedia,
         Message::SearchScroll,
     )

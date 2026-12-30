@@ -3,17 +3,21 @@ use crate::app::MovoApp;
 use crate::error::PlaybackError;
 use crate::message::{Area, Message};
 use crate::playback::PlayRequest;
-use crate::playback::builtin::{BuiltinPlayerSession, PlayerMode};
+use crate::playback::builtin::{
+    BuiltinPlayerSession, PlayerMode, PlayerStage, state_visually_changed,
+};
 use crate::runtime::{self, Account};
 use crate::views::LoadState;
 use meridian_toolkit::prelude::App;
 use meridian_toolkit::testing::AppDriver;
+use meridian_toolkit::video::VideoEvent;
 use movo_core::client::RezkaClient;
 use movo_core::client::models::{MediaDetails, MediaType, StreamBundle};
 use movo_core::storage::history::WatchHistory;
 use movo_core::storage::settings::AppSettings;
 use movo_fake_provider::FakeProvider;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 fn sample_session(
     media_id: i64,
@@ -235,4 +239,74 @@ fn ended_playback_defers_refresh_until_progress_is_persisted() {
     );
     assert!(app.update_changed(Message::PlayerProgressSaved(account)));
     assert!(matches!(app.history.entries, LoadState::Idle));
+}
+
+fn open_live_player(provider: &FakeProvider) -> AppDriver<MovoApp> {
+    let client = Arc::new(RezkaClient::against(&provider.base_url()));
+    let _ = runtime::runtime()
+        .block_on(client.login_session("tester", "secret"))
+        .expect("sign in against fake provider");
+    let mut app = AppDriver::with_size(1160.0, 760.0, move |sender| {
+        MovoApp::with_client(sender, client, AppSettings::default(), false)
+    });
+    app.run_until("Home rails", |d| d.shows("Hot Now"));
+    let card_name = app
+        .texts()
+        .into_iter()
+        .find(|text| text.starts_with("Тихий поезд 1"))
+        .expect("first poster visible");
+    app.press_nth(&card_name, 0);
+    app.run_until("Details loaded", |d| {
+        d.texts()
+            .iter()
+            .any(|text| text.contains("Описание тайтла номер 1"))
+    });
+    if app.shows("Continue") {
+        app.press("Continue");
+    } else {
+        app.press("Watch");
+    }
+    app.run_until("Player ready", |d| {
+        d.shows("Minimize Player") && d.shows("Seek")
+    });
+    app
+}
+
+#[test]
+fn hidden_controls_and_mini_mode_skip_position_rebuild_ticks() {
+    let provider = FakeProvider::start().expect("fake provider");
+    let mut app = open_live_player(&provider);
+
+    let base = app
+        .with(|state| match &state.player.as_ref()?.stage {
+            PlayerStage::Ready { state, .. } => Some((**state).clone()),
+            _ => None,
+        })
+        .expect("ready video state");
+
+    let mut ticked = base.clone();
+    ticked.position += Duration::from_secs(3);
+    ticked.volume = (base.volume * 0.5).max(0.1);
+    ticked.muted = !base.muted;
+    assert!(!state_visually_changed(&base, &ticked, false));
+    assert!(state_visually_changed(&base, &ticked, true));
+
+    let mut subtitled = base.clone();
+    subtitled.subtitle_lines = vec!["Subtitle line".to_owned()];
+    assert!(state_visually_changed(&base, &subtitled, false));
+
+    let mut paused = base.clone();
+    paused.playing = !base.playing;
+    assert!(state_visually_changed(&base, &paused, false));
+
+    app.send(Message::PlayerEvent(VideoEvent::TogglePlay));
+    assert!(
+        app.with(|state| state
+            .player
+            .as_ref()
+            .is_some_and(|s| s.hide_timer.is_none())),
+        "paused player must not hold an active controls auto-hide timer"
+    );
+    app.send(Message::PlayerClose);
+    let _ = std::fs::remove_file(WatchHistory::file_path("42"));
 }

@@ -96,6 +96,7 @@ impl App for HistoryHost {
             cx.narrow(),
             toolbar_h,
             cx.bottom_clearance(),
+            0,
         ))
     }
 }
