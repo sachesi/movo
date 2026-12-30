@@ -17,17 +17,17 @@ test-provider = ["movo-core/test-provider"]
 movo-core = { path = "../movo-core" }
 
 # UI & desktop integration
-meridian-desktop = "0.10.0"
-meridian-i18n = "0.10.0"
-meridian-picture = "0.10.0"
-meridian-toolkit = { version = "0.10.0", features = ["streaming", "symphonia"] }
+meridian-desktop = "0.12.0"
+meridian-i18n = "0.12.0"
+meridian-picture = "0.12.0"
+meridian-toolkit = { version = "0.12.0", features = ["streaming", "symphonia"] }
 
 # Async runtime & networking
 tokio = { version = "1.43", features = ["rt-multi-thread", "sync", "time", "net", "io-util"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde_json = "1.0"
 thiserror = "2"
-zbus = "6.9"
+zbus = "6.11"
 
 # Logging
 log = "0.4"
@@ -35,7 +35,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
-meridian-toolkit = { version = "0.10.0", features = ["testing"] }
+meridian-toolkit = { version = "0.12.0", features = ["testing"] }
 movo-core = { path = "../movo-core", features = ["test-provider"] }
 movo-fake-provider = { path = "../movo-fake-provider" }
 tempfile = "3"
