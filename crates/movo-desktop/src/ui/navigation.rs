@@ -67,10 +67,7 @@ pub fn narrow_bottom_bar(active: Area) -> View<Message> {
             .selected(chosen)
             .key(area)
     });
-    capsule(tabs)
-        .role(Role::TabList)
-        .slide_fade_transition(Spring::QUICK, 0.0, 16.0)
-        .key("narrow-bottom-bar")
+    capsule(tabs).role(Role::TabList).key("narrow-bottom-bar")
 }
 
 #[cfg(test)]

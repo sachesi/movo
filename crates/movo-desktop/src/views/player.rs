@@ -314,15 +314,12 @@ fn gesture_hud_pill(hud: GestureHud) -> View<Message> {
     };
     let percent = format!("{}%", (hud.level * 100.0).round().clamp(0.0, 100.0) as u8);
     let content = row![
-        icon(icon_name, 18.0)
-            .color(WHITE_TEXT)
-            .align(Align::Center, Align::Center),
+        icon(icon_name, 18.0).align(Align::Center, Align::Center),
         progress(paint::ACCENT, hud.level)
             .fixed_width(112.0)
             .align(Align::Center, Align::Center),
         label(percent)
             .font(Font::SMALL.bold().tabular())
-            .color(WHITE_TEXT)
             .fixed_width(36.0)
             .align(Align::End, Align::Center),
     ]
