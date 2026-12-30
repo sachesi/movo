@@ -17,6 +17,12 @@ pub const NARROW_CARD_HEIGHT: f32 = 304.0;
 pub const GRID_GAP_X: f32 = 16.0;
 pub const GRID_GAP_Y: f32 = 20.0;
 
+const CARD_PADDING: f32 = 6.0;
+const GRID_MAX_COLUMNS: usize = 8;
+const GRID_MAX_WIDTH: f32 = GRID_MAX_COLUMNS as f32 * (CARD_WIDTH + 2.0 * CARD_PADDING)
+    + (GRID_MAX_COLUMNS - 1) as f32 * GRID_GAP_X;
+pub const GRID_HEADER_MAX_WIDTH: f32 = GRID_MAX_WIDTH - 2.0 * CARD_PADDING;
+
 const NARROW_CARD_WIDTH: f32 = 150.0;
 const NARROW_POSTER_HEIGHT: f32 = 220.0;
 const NARROW_GRID_GAP_X: f32 = 8.0;
@@ -51,13 +57,13 @@ impl CardMetrics {
                 card_height: CARD_HEIGHT,
                 gap_x: GRID_GAP_X,
                 gap_y: GRID_GAP_Y,
-                margin_x: crate::ui::PAGE_MARGIN - 6.0,
+                margin_x: crate::ui::PAGE_MARGIN - CARD_PADDING,
             }
         }
     }
 
     const fn card_outer_width(self) -> f32 {
-        self.poster_width + 12.0
+        self.poster_width + 2.0 * CARD_PADDING
     }
 }
 
@@ -124,7 +130,7 @@ fn poster_card_sized<M: Clone + 'static>(
     let card_outer_width = metrics.card_outer_width();
     col![poster, title, ..subtitle]
         .spacing(6.0)
-        .padding(Insets::all(6.0))
+        .padding(Insets::all(CARD_PADDING))
         .min_size(card_outer_width, metrics.card_height)
         .max_width(card_outer_width)
         .radius(14.0)
@@ -291,12 +297,13 @@ pub fn poster_grid_scroll<M: Clone + 'static>(
                 .and_then(|url| poster_paths.get(url))
                 .map(Path::new);
             poster_card_sized(entry, path, on_open(Arc::clone(&entry.item)), metrics)
+                .align(Align::Center, Align::Start)
                 .key((index, entry.item.url.clone()))
         },
     )
-    .fit_columns(2, 8)
-    .keep_cell_width()
+    .fit_columns(2, GRID_MAX_COLUMNS)
     .grid_spacing(metrics.gap_x, metrics.gap_y)
+    .clamp(GRID_MAX_WIDTH, GRID_MAX_WIDTH)
     .margin(Insets {
         top: 12.0,
         right: metrics.margin_x,

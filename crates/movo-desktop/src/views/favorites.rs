@@ -2,7 +2,7 @@ use crate::i18n::tr;
 use crate::message::Message;
 use crate::posters::PosterStore;
 use crate::ui::PAGE_MARGIN;
-use crate::ui::cards::poster_grid;
+use crate::ui::cards::{GRID_HEADER_MAX_WIDTH, poster_grid};
 use crate::ui::states::{error_view, loading_view, signed_out_view};
 use crate::views::PagedItems;
 use meridian_toolkit::prelude::*;
@@ -59,6 +59,7 @@ pub fn page(
             dropdown(labels, chosen, Message::FavoritesCategory)
                 .accessible_name(tr!("favorites-collection"))
         ]
+        .clamp(GRID_HEADER_MAX_WIDTH, GRID_HEADER_MAX_WIDTH)
         .margin(Insets::xy(margin_x, 8.0))
     });
 
