@@ -1,4 +1,9 @@
 use super::{HISTORY_ROW_STRIDE_Y, HistoryState};
+use crate::message::Message;
+use crate::posters::PosterStore;
+use meridian_toolkit::prelude::*;
+use meridian_toolkit::style::{Choices, Scheme};
+use meridian_toolkit::testing::AppDriver;
 use movo_core::client::SyncedHistory;
 use movo_core::client::models::ServerHistoryEntry;
 use movo_core::storage::history::WatchHistory;
@@ -62,4 +67,94 @@ fn watched_and_remove_updates_keep_continue_cards_in_sync() {
             .iter()
             .any(|c| c.item.title == "Title 2")
     );
+}
+
+struct HistoryHost {
+    state: HistoryState,
+    posters: PosterStore,
+    scheme: Scheme,
+}
+
+impl App for HistoryHost {
+    type Message = Message;
+
+    fn choices(&self, session: Choices) -> Choices {
+        Choices {
+            scheme: self.scheme,
+            ..session
+        }
+    }
+
+    fn update(&mut self, _message: Message) {}
+
+    fn body(&self, cx: &Context) -> Body<Message> {
+        let toolbar_h = meridian_toolkit::toolbar_height(cx.style().corner_scale);
+        Body::page(super::page(
+            &self.state,
+            true,
+            &self.posters,
+            cx.narrow(),
+            toolbar_h,
+            cx.bottom_clearance(),
+        ))
+    }
+}
+
+fn luma(color: [f32; 4]) -> f32 {
+    0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]
+}
+
+fn assert_opaque(color: [f32; 4], state: &str, scheme: Scheme) {
+    assert!(
+        (color[3] - 1.0).abs() < 1e-4,
+        "{state} fill must stay opaque in {scheme:?}: {color:?}"
+    );
+}
+
+fn assert_row_hover_and_press(scheme: Scheme) {
+    let mut state = HistoryState::default();
+    state.set_synced(&sample_synced(8));
+    let mut app = AppDriver::with_size(1160.0, 760.0, move |_| HistoryHost {
+        state,
+        posters: PosterStore::default(),
+        scheme,
+    });
+
+    let rest = app.drawn_background_of_key("h-0").expect("h-0 drawn");
+    assert_opaque(rest.color, "rest", scheme);
+
+    let cx = rest.rect.x + rest.rect.width / 2.0;
+    let cy = rest.rect.y + rest.rect.height / 2.0;
+    app.pointer_move(cx, cy);
+    let hovered = app.drawn_background_of_key("h-0").expect("h-0 hovered");
+    assert_opaque(hovered.color, "hovered", scheme);
+
+    app.pointer_down(cx, cy);
+    let pressed = app.drawn_background_of_key("h-0").expect("h-0 pressed");
+    assert_opaque(pressed.color, "pressed", scheme);
+
+    let (rest_l, hover_l, press_l) = (luma(rest.color), luma(hovered.color), luma(pressed.color));
+    let dir = match scheme {
+        Scheme::Dark => 1.0,
+        Scheme::Light => -1.0,
+    };
+    assert!(
+        (hover_l - rest_l) * dir > 0.0,
+        "{scheme:?} hover should shift toward ink: {rest_l} -> {hover_l}"
+    );
+    assert!(
+        (press_l - hover_l) * dir > 0.0,
+        "{scheme:?} press should shift further toward ink: {hover_l} -> {press_l}"
+    );
+
+    app.pointer_up();
+    app.pointer_leave();
+    let after = app.drawn_background_of_key("h-0").expect("h-0 after leave");
+    assert_eq!(after.color, rest.color);
+}
+
+#[test]
+fn history_row_hover_and_press_stay_opaque_and_shift_toward_ink() {
+    assert_row_hover_and_press(Scheme::Dark);
+    assert_row_hover_and_press(Scheme::Light);
 }

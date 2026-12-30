@@ -18,6 +18,34 @@ const HISTORY_ROW_STRIDE_Y: f32 = HISTORY_ROW_HEIGHT + HISTORY_ROW_SPACING;
 const HISTORY_POSTER_OVERSCAN: usize = 6;
 const HISTORY_MAX_WIDTH: f32 = 700.0;
 
+// `hover_background` replaces `background` on the same node, so putting a
+// translucent `LIST_ROW_HOVER` on a `CARD` row drops alpha and flashes
+// mid-transition under `color_transition`.
+const CARD_HOVER: Paint = Paint::styled(|style| {
+    Paint::Color(blend_color(
+        style.card.background,
+        style.card.foreground,
+        style.list_row().hover,
+    ))
+});
+const CARD_PRESSED: Paint = Paint::styled(|style| {
+    Paint::Color(blend_color(
+        style.card.background,
+        style.card.foreground,
+        style.list_row().pressed,
+    ))
+});
+
+fn blend_color(base: [f32; 4], tint: [f32; 4], share: f32) -> [f32; 4] {
+    let mix = |from: f32, to: f32| from + (to - from) * share;
+    [
+        mix(base[0], tint[0]),
+        mix(base[1], tint[1]),
+        mix(base[2], tint[2]),
+        base[3],
+    ]
+}
+
 #[derive(Debug, Clone)]
 pub struct HistoryRowEntry {
     pub id: String,
@@ -272,8 +300,8 @@ fn history_row(entry: &HistoryRowEntry, poster_paths: &HashMap<String, PathBuf>)
     .background(paint::CARD)
     .border(1.0, paint::CARD_RIM)
     .radius(12.0)
-    .hover_background(paint::LIST_ROW_HOVER)
-    .pressed_background(paint::LIST_ROW_PRESSED)
+    .hover_background(CARD_HOVER)
+    .pressed_background(CARD_PRESSED)
     .color_transition(Spring::QUICK)
     .on_press(open)
     .role(Role::Button)
