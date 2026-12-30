@@ -1,7 +1,7 @@
 use crate::i18n::tr;
 use crate::message::{CountryPickerTarget, Message};
 use crate::posters::PosterStore;
-use crate::ui::cards::poster_grid;
+use crate::ui::cards::{GRID_HEADER_MAX_WIDTH, poster_grid};
 use crate::ui::states::{error_view, loading_view};
 use crate::ui::{PAGE_MARGIN, catalog_category_label, catalog_sort_label, country_label_for_code};
 use crate::views::PagedItems;
@@ -110,6 +110,7 @@ fn filter_bar(state: &CatalogState, narrow: bool) -> View<Message> {
     let margin_x = if narrow { 16.0 } else { PAGE_MARGIN };
     wrap_box![category_drop, sort_drop, country_btn, ..clear_country]
         .spacing(8.0)
+        .clamp(GRID_HEADER_MAX_WIDTH, GRID_HEADER_MAX_WIDTH)
         .margin(Insets::xy(margin_x, 8.0))
         .into()
 }

@@ -1,7 +1,7 @@
 use crate::i18n::tr;
 use crate::message::{CountryPickerTarget, Message};
 use crate::posters::PosterStore;
-use crate::ui::cards::poster_grid_scroll;
+use crate::ui::cards::{GRID_HEADER_MAX_WIDTH, poster_grid_scroll};
 use crate::ui::states::{error_view, loading_view};
 use crate::ui::{CONTENT_MAX_WIDTH, PAGE_MARGIN};
 use crate::views::PagedItems;
@@ -109,6 +109,7 @@ fn search_header(state: &SearchState, narrow: bool) -> View<Message> {
     let margin_x = if narrow { 16.0 } else { PAGE_MARGIN };
 
     col![controls, ..suggestions]
+        .clamp(GRID_HEADER_MAX_WIDTH, GRID_HEADER_MAX_WIDTH)
         .margin(Insets::xy(margin_x, 8.0))
         .into()
 }
