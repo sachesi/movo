@@ -4,11 +4,11 @@ use crate::posters::PosterStore;
 use crate::ui::cards::{CardEntry, poster_box, poster_rail};
 use crate::ui::states::{error_view, loading_view};
 use crate::ui::{CONTENT_MAX_WIDTH, PAGE_MARGIN};
-use crate::views::LoadState;
 use crate::views::details_logic::{
     continue_point, episode_chip_label, episode_tooltip, link_media, metadata_line, season_summary,
     season_title, translator_label,
 };
+use crate::views::{LoadState, restore_scroll};
 use meridian_toolkit::{paint, prelude::*, style::DIM};
 use movo_core::client::details::schedule_item_for;
 use movo_core::client::models::{
@@ -29,6 +29,7 @@ pub struct DetailsState {
     pub selected_translator: usize,
     pub expanded_season: Option<usize>,
     pub loading_episodes: bool,
+    pub scroll_offset: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +52,7 @@ impl DetailsState {
             selected_translator: 0,
             expanded_season: Some(0),
             loading_episodes: false,
+            scroll_offset: 0.0,
         }
     }
 
@@ -130,7 +132,13 @@ impl DetailsState {
     }
 }
 
-pub fn page(state: &DetailsState, posters: &PosterStore, narrow: bool) -> Page<Message> {
+pub fn page(
+    state: &DetailsState,
+    posters: &PosterStore,
+    narrow: bool,
+    toolbar_h: f32,
+    scroll_restore_gen: u64,
+) -> Page<Message> {
     let title = state
         .loaded()
         .map(|loaded| loaded.details.title.clone())
@@ -154,7 +162,17 @@ pub fn page(state: &DetailsState, posters: &PosterStore, narrow: bool) -> Page<M
         .key(("details", page_id)),
         LoadState::Ready(loaded) => {
             let body = details_body(state, loaded, posters, narrow);
-            Page::scrolled(body)
+            let scrolled = restore_scroll(
+                scroll(Axis::Down, body)
+                    .scroll_insets(toolbar_h, 0.0)
+                    .on_scrolled(move |offset| Message::DetailsScroll { page_id, offset }),
+                state.scroll_offset,
+                scroll_restore_gen,
+            )
+            .expand()
+            .key(("details-scroll", page_id));
+            Page::new(scrolled)
+                .under_toolbar()
                 .title(title)
                 .action(refresh)
                 .key(("details", page_id))

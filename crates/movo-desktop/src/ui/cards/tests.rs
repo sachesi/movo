@@ -46,6 +46,7 @@ impl App for GridHost {
             cx.narrow(),
             0.0,
             0.0,
+            0,
             Message::OpenMedia,
             Message::CollectionsScroll,
         );
@@ -64,7 +65,7 @@ impl App for CatalogHost {
     fn update(&mut self, _message: Message) {}
 
     fn body(&self, cx: &Context) -> Body<Message> {
-        Body::page(catalog::page(&self.state, &self.posters, cx.narrow()))
+        Body::page(catalog::page(&self.state, &self.posters, cx.narrow(), 0))
     }
 }
 

@@ -66,6 +66,14 @@ pub enum CountryPickerTarget {
     Search,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayerShortcut {
+    SeekBack,
+    SeekForward,
+    VolumeUp,
+    VolumeDown,
+}
+
 #[derive(Debug, Clone)]
 pub struct LaunchReadyPayload {
     pub request: Arc<PlayRequest>,
@@ -201,6 +209,7 @@ pub enum Message {
         title: String,
         url: String,
     },
+    NotificationsScroll(f32),
 
     ListingScroll {
         page_id: u64,
@@ -261,10 +270,18 @@ pub enum Message {
     },
     DetailsOpenComments(u64),
     DetailsOpenRating(u64),
+    DetailsScroll {
+        page_id: u64,
+        offset: f32,
+    },
 
     ActorLoaded {
         page_id: u64,
         loaded: Arc<Guarded<ActorDetails>>,
+    },
+    ActorScroll {
+        page_id: u64,
+        offset: f32,
     },
 
     CommentsPage(usize),
@@ -311,6 +328,7 @@ pub enum Message {
     },
     PlayerStateUpdated(Box<VideoState>),
     PlayerEvent(VideoEvent),
+    PlayerShortcut(PlayerShortcut),
     PlayerRevealControls,
     PlayerToggleControls,
     PlayerHideControls(u64),

@@ -30,6 +30,7 @@ pub fn page(
     posters: &PosterStore,
     narrow: bool,
     toolbar_h: f32,
+    scroll_restore_gen: u64,
 ) -> Page<Message> {
     let page_id = state.id;
     let refresh =
@@ -64,6 +65,7 @@ pub fn page(
         narrow,
         toolbar_h,
         0.0,
+        scroll_restore_gen,
         Message::OpenMedia,
         move |bounds| Message::ListingScroll { page_id, bounds },
     );

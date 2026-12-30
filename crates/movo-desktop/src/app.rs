@@ -61,6 +61,7 @@ pub struct MovoApp {
     pub(super) previous_area: Area,
     pub(super) stack: Vec<PushedPage>,
     pub(super) next_page_id: u64,
+    pub(super) scroll_restore_gen: u64,
 
     pub(super) home: HomeState,
     pub(super) catalog: CatalogState,
@@ -119,6 +120,7 @@ impl MovoApp {
             },
             stack: Vec::new(),
             next_page_id: 1,
+            scroll_restore_gen: 0,
             home: HomeState::default(),
             catalog: CatalogState::default(),
             collections: CollectionsState::default(),
@@ -144,6 +146,33 @@ impl MovoApp {
 
     pub fn bottom_clearance(&self) -> f32 {
         self.last_bottom_clearance.get()
+    }
+
+    pub fn active_scroll_offset(&self) -> f32 {
+        match self.stack.last() {
+            Some(PushedPage::Details(state)) => state.scroll_offset,
+            Some(PushedPage::Listing(state)) => state.paged.scroll_offset,
+            Some(PushedPage::Actor(state)) => state.scroll_offset,
+            None => match self.area {
+                Area::Home => self.home.scroll_offset,
+                Area::Catalog => self.catalog.paged.scroll_offset,
+                Area::Collections => self.collections.paged.scroll_offset,
+                Area::Search => self.search.paged.scroll_offset,
+                Area::Favorites => self.favorites.paged.scroll_offset,
+                Area::History => self.history.scroll_offset(),
+                Area::Notifications => self.notifications.scroll_offset,
+            },
+        }
+    }
+
+    pub(super) fn is_modal_player_active(&self) -> bool {
+        self.player
+            .as_ref()
+            .is_some_and(|session| session.mode == PlayerMode::Modal)
+    }
+
+    pub(super) fn bump_scroll_restore(&mut self) {
+        self.scroll_restore_gen = self.scroll_restore_gen.wrapping_add(1).max(1);
     }
 
     pub(super) fn alloc_page_id(&mut self) -> u64 {
@@ -219,6 +248,7 @@ impl MovoApp {
         bottom_clearance: f32,
     ) -> Vec<Page<Message>> {
         let signed_in = self.client.user().is_some();
+        let restore_gen = self.scroll_restore_gen;
         let root_base = match self.area {
             Area::Home => home::page(
                 &self.home,
@@ -226,14 +256,16 @@ impl MovoApp {
                 narrow,
                 toolbar_h,
                 bottom_clearance,
+                restore_gen,
             ),
-            Area::Catalog => catalog::page(&self.catalog, &self.posters, narrow),
+            Area::Catalog => catalog::page(&self.catalog, &self.posters, narrow, restore_gen),
             Area::Collections => collections::page(
                 &self.collections,
                 &self.posters,
                 narrow,
                 toolbar_h,
                 bottom_clearance,
+                restore_gen,
             ),
             Area::Search => search::page(
                 &self.search,
@@ -241,6 +273,7 @@ impl MovoApp {
                 narrow,
                 toolbar_h,
                 bottom_clearance,
+                restore_gen,
             ),
             Area::Favorites => favorites::page(
                 &self.favorites,
@@ -249,6 +282,7 @@ impl MovoApp {
                 narrow,
                 toolbar_h,
                 bottom_clearance,
+                restore_gen,
             ),
             Area::History => history::page(
                 &self.history,
@@ -257,8 +291,15 @@ impl MovoApp {
                 narrow,
                 toolbar_h,
                 bottom_clearance,
+                restore_gen,
             ),
-            Area::Notifications => notifications::page(&self.notifications, signed_in),
+            Area::Notifications => notifications::page(
+                &self.notifications,
+                signed_in,
+                toolbar_h,
+                bottom_clearance,
+                restore_gen,
+            ),
         };
         let root = apply_root_chrome(
             root_base,
@@ -271,11 +312,15 @@ impl MovoApp {
         pages.push(root);
         for pushed in &self.stack {
             let page = match pushed {
-                PushedPage::Details(state) => details_view::page(state, &self.posters, narrow),
-                PushedPage::Listing(state) => {
-                    listing::page(state, &self.posters, narrow, toolbar_h)
+                PushedPage::Details(state) => {
+                    details_view::page(state, &self.posters, narrow, toolbar_h, restore_gen)
                 }
-                PushedPage::Actor(state) => actor::page(state, &self.posters),
+                PushedPage::Listing(state) => {
+                    listing::page(state, &self.posters, narrow, toolbar_h, restore_gen)
+                }
+                PushedPage::Actor(state) => {
+                    actor::page(state, &self.posters, toolbar_h, restore_gen)
+                }
             };
             pages.push(page);
         }
@@ -367,7 +412,29 @@ impl App for MovoApp {
                 return false;
             }
             Message::Tray(event) => self.handle_tray_event(*event),
-            Message::PostersLoaded => return self.posters.drain_completions(),
+            Message::PostersLoaded => {
+                return self.posters.drain_completions() && !self.is_modal_player_active();
+            }
+            Message::DetailsScroll { page_id, offset } => {
+                if let Some(state) = self.details_mut(page_id) {
+                    state.scroll_offset = offset.max(0.0);
+                }
+                return false;
+            }
+            Message::ActorScroll { page_id, offset } => {
+                if let Some(PushedPage::Actor(state)) = self
+                    .stack
+                    .iter_mut()
+                    .find(|page| matches!(page, PushedPage::Actor(actor) if actor.id == page_id))
+                {
+                    state.scroll_offset = offset.max(0.0);
+                }
+                return false;
+            }
+            Message::NotificationsScroll(offset) => {
+                self.notifications.scroll_offset = offset.max(0.0);
+                return false;
+            }
 
             Message::SelectArea(_)
             | Message::CloseSearch
@@ -419,7 +486,9 @@ impl App for MovoApp {
             | Message::ListingPageLoaded { .. }
             | Message::OpenCountryPicker(_)
             | Message::CountryPickerQuery(_)
-            | Message::CountryPickerPick(_) => return self.handle_browse(message),
+            | Message::CountryPickerPick(_) => {
+                return self.handle_browse(message) && !self.is_modal_player_active();
+            }
 
             Message::DetailsLoaded { .. }
             | Message::DetailsSelectTranslator { .. }
@@ -444,14 +513,20 @@ impl App for MovoApp {
             | Message::CommentsLiked { .. }
             | Message::RatingValue(_)
             | Message::RatingSubmit
-            | Message::RatingSubmitted { .. } => self.handle_details(message),
+            | Message::RatingSubmitted { .. } => {
+                self.handle_details(message);
+                return !self.is_modal_player_active();
+            }
 
+            Message::WatchSynced(_) => {
+                self.handle_playback(message);
+                return !self.is_modal_player_active();
+            }
             Message::StreamLoaded { .. }
             | Message::QualityPickerSelect(_)
             | Message::QualityPickerConfirm
             | Message::AppPickerSelect(_)
             | Message::PlaybackLaunchReady(_)
-            | Message::WatchSynced(_)
             | Message::Playback(_) => self.handle_playback(message),
 
             Message::PlayerResumeReady { .. }
@@ -459,6 +534,7 @@ impl App for MovoApp {
             | Message::PlayerSubtitlesLoaded { .. }
             | Message::PlayerStateUpdated(_)
             | Message::PlayerEvent(_)
+            | Message::PlayerShortcut(_)
             | Message::PlayerRevealControls
             | Message::PlayerToggleControls
             | Message::PlayerHideControls(_)
@@ -509,6 +585,25 @@ impl App for MovoApp {
     }
 
     fn body(&self, cx: &Context) -> Body<Message> {
+        if let Some(session) = self
+            .player
+            .as_ref()
+            .filter(|session| session.mode == PlayerMode::Modal)
+        {
+            return Body::page(player_view::modal_page(
+                session,
+                cx.fullscreen(),
+                self.sender.clone(),
+            ))
+            .window_menu(false)
+            .on_close(Message::WindowCloseRequested)
+            .on_window_change(|geo| Message::WindowGeometryChanged {
+                width: geo.width,
+                height: geo.height,
+            })
+            .shortcuts([player_shortcut_section()]);
+        }
+
         let user = self.client.user();
         let narrow = cx.narrow();
         let toolbar_h = meridian_toolkit::toolbar_height(cx.style().corner_scale);
@@ -532,21 +627,9 @@ impl App for MovoApp {
             .as_ref()
             .filter(|session| session.mode == PlayerMode::Mini)
             .map(|session| player_view::mini_overlay(session, narrow, mini_bottom_clearance));
-        let modal_player = self
-            .player
-            .as_ref()
-            .filter(|session| session.mode == PlayerMode::Modal)
-            .map(|session| {
-                player_view::modal_overlay(session, cx.fullscreen(), self.sender.clone())
-            });
 
-        let escape_closes_search = self.area == Area::Search
-            && self.stack.is_empty()
-            && self.modal.is_none()
-            && self
-                .player
-                .as_ref()
-                .is_none_or(|session| session.mode != PlayerMode::Modal);
+        let escape_closes_search =
+            self.area == Area::Search && self.stack.is_empty() && self.modal.is_none();
 
         attach_shortcuts(
             Body::pages(pages, Message::PopTo)
@@ -562,7 +645,6 @@ impl App for MovoApp {
         })
         .when_some(mini_player, |body, mini| body.over([mini]))
         .when_some(modal, |body, sheet| body.over([sheet]))
-        .when_some(modal_player, |body, overlay| body.over([overlay]))
     }
 }
 

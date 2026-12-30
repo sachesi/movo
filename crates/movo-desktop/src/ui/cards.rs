@@ -1,5 +1,5 @@
 use crate::ui::localized_category_tag;
-use crate::views::PagedItems;
+use crate::views::{PagedItems, restore_scroll};
 use meridian_toolkit::{
     paint,
     prelude::*,
@@ -248,12 +248,17 @@ pub fn poster_rail<M: Clone + 'static>(
     .into()
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "poster grid accepts layout insets, restore generation, and open/scroll callbacks"
+)]
 pub fn poster_grid<M: Clone + 'static>(
     paged: &PagedItems,
     poster_paths: &Arc<HashMap<String, PathBuf>>,
     narrow: bool,
     top_inset: f32,
     bottom_inset: f32,
+    scroll_restore_gen: u64,
     on_open: impl Fn(Arc<MediaItem>) -> M + 'static,
     on_scroll: impl Fn(ScrollBounds) -> M + 'static,
 ) -> View<M> {
@@ -263,6 +268,7 @@ pub fn poster_grid<M: Clone + 'static>(
         narrow,
         top_inset,
         bottom_inset,
+        scroll_restore_gen,
         on_open,
         on_scroll,
     )
@@ -271,12 +277,17 @@ pub fn poster_grid<M: Clone + 'static>(
     .into()
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "poster grid accepts layout insets, restore generation, and open/scroll callbacks"
+)]
 pub fn poster_grid_scroll<M: Clone + 'static>(
     paged: &PagedItems,
     poster_paths: &Arc<HashMap<String, PathBuf>>,
     narrow: bool,
     top_inset: f32,
     bottom_inset: f32,
+    scroll_restore_gen: u64,
     on_open: impl Fn(Arc<MediaItem>) -> M + 'static,
     on_scroll: impl Fn(ScrollBounds) -> M + 'static,
 ) -> Scroll<M> {
@@ -321,11 +332,11 @@ pub fn poster_grid_scroll<M: Clone + 'static>(
     if top_inset > 0.0 || bottom_inset > 0.0 {
         scroller = scroller.scroll_insets(top_inset, bottom_inset);
     }
-    if paged.can_load_more() {
-        scroller.on_scrolled_bounds(on_scroll)
-    } else {
-        scroller
-    }
+    restore_scroll(
+        scroller.on_scrolled_bounds(on_scroll),
+        paged.scroll_offset,
+        scroll_restore_gen,
+    )
 }
 
 fn card_subtitle(item: &MediaItem) -> String {

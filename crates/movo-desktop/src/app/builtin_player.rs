@@ -1,6 +1,6 @@
 use super::MovoApp;
 use crate::i18n::tr;
-use crate::message::Message;
+use crate::message::{Message, PlayerShortcut};
 use crate::playback::brightness::BrightnessController;
 use crate::playback::builtin::{
     BuiltinPlayerSession, PLAYER_WINDOW_KEY, PlayerMode, PlayerOpenedPayload, PlayerStage,
@@ -16,7 +16,10 @@ use movo_core::storage::history::WatchHistory;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+const KEYBOARD_SEEK_STEP: Duration = Duration::from_secs(5);
+const KEYBOARD_VOLUME_STEP: f32 = 0.05;
 
 mod gestures;
 
@@ -49,6 +52,7 @@ impl MovoApp {
                 self.on_player_event(event);
                 true
             }
+            Message::PlayerShortcut(shortcut) => self.on_player_shortcut(shortcut),
             Message::PlayerRevealControls => self.reveal_player_controls(),
             Message::PlayerToggleControls => self.toggle_player_controls(),
             Message::PlayerHideControls(generation) => self.hide_player_controls(generation),
@@ -307,6 +311,46 @@ impl MovoApp {
         }
     }
 
+    fn on_player_shortcut(&mut self, shortcut: PlayerShortcut) -> bool {
+        let Some(PlayerStage::Ready { player, state }) =
+            self.player.as_ref().map(|session| &session.stage)
+        else {
+            return false;
+        };
+        if state.error.is_some() {
+            return false;
+        }
+        let live = player.state();
+        let event = match shortcut {
+            PlayerShortcut::SeekBack => {
+                VideoEvent::Seek(live.position.saturating_sub(KEYBOARD_SEEK_STEP))
+            }
+            PlayerShortcut::SeekForward => {
+                let target = live.position + KEYBOARD_SEEK_STEP;
+                let clamped = if live.duration.is_zero() {
+                    target
+                } else {
+                    target.min(live.duration)
+                };
+                VideoEvent::Seek(clamped)
+            }
+            PlayerShortcut::VolumeUp => {
+                if !live.has_audio {
+                    return false;
+                }
+                VideoEvent::SetVolume((live.volume + KEYBOARD_VOLUME_STEP).clamp(0.0, 1.0))
+            }
+            PlayerShortcut::VolumeDown => {
+                if !live.has_audio {
+                    return false;
+                }
+                VideoEvent::SetVolume((live.volume - KEYBOARD_VOLUME_STEP).clamp(0.0, 1.0))
+            }
+        };
+        self.on_player_event(event);
+        true
+    }
+
     fn set_player_mode(&mut self, next_mode: PlayerMode) -> bool {
         let Some(session) = self.player.as_mut() else {
             return false;
@@ -334,6 +378,8 @@ impl MovoApp {
         }
         if next_mode == PlayerMode::Modal {
             self.modal = None;
+        } else if prev_mode == PlayerMode::Modal {
+            self.bump_scroll_restore();
         }
         true
     }
@@ -442,6 +488,9 @@ impl MovoApp {
 
     fn take_and_close_player(&mut self) -> Option<BuiltinPlayerSession> {
         let session = self.player.take()?;
+        if session.mode == PlayerMode::Modal {
+            self.bump_scroll_restore();
+        }
         if session.fullscreen {
             match session.mode {
                 PlayerMode::Modal => self.sender.fullscreen(false),
@@ -498,9 +547,11 @@ fn apply_video_state(session: &mut BuiltinPlayerSession, next: VideoState) -> (b
 
     let was_error =
         matches!(&session.stage, PlayerStage::Ready { state, .. } if state.error.is_some());
+    let chrome_visible = session.controls_visible
+        && matches!(session.mode, PlayerMode::Modal | PlayerMode::Detached);
     let mut changed = false;
     if let PlayerStage::Ready { state, .. } = &mut session.stage {
-        changed = state_visually_changed(state, &next);
+        changed = state_visually_changed(state, &next, chrome_visible);
         **state = next.clone();
     }
 

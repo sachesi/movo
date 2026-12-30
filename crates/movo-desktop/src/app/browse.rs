@@ -96,7 +96,7 @@ impl MovoApp {
                 self.reload_catalog();
             }
             Message::CatalogScroll(bounds) => {
-                if self.catalog.paged.should_load_more(bounds)
+                if self.catalog.paged.record_scroll(bounds)
                     && let Some((request_id, page)) = self.catalog.paged.begin_next_page()
                 {
                     self.request_catalog_page(request_id, page);
@@ -110,7 +110,7 @@ impl MovoApp {
                 loaded,
             } => self.on_catalog_page(request_id, page, loaded),
             Message::CollectionsScroll(bounds) => {
-                if self.collections.paged.should_load_more(bounds)
+                if self.collections.paged.record_scroll(bounds)
                     && let Some((request_id, page)) = self.collections.paged.begin_next_page()
                 {
                     self.request_collections_page(request_id, page);
@@ -490,14 +490,12 @@ impl MovoApp {
 
     fn on_listing_scroll(&mut self, page_id: u64, bounds: meridian_toolkit::ScrollBounds) -> bool {
         let next = self.stack.iter_mut().find_map(|page| match page {
-            PushedPage::Listing(state)
-                if state.id == page_id && state.paged.should_load_more(bounds) =>
-            {
-                state
-                    .paged
-                    .begin_next_page()
-                    .map(|(req, num)| (req, state.path.clone(), num))
-            }
+            PushedPage::Listing(state) if state.id == page_id => state
+                .paged
+                .record_scroll(bounds)
+                .then(|| state.paged.begin_next_page())
+                .flatten()
+                .map(|(req, num)| (req, state.path.clone(), num)),
             _ => None,
         });
         if let Some((request_id, path, page)) = next {

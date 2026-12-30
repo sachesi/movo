@@ -4,7 +4,7 @@ use crate::posters::PosterStore;
 use crate::ui::cards::{CARD_HEIGHT, CardEntry, NARROW_CARD_HEIGHT, poster_rail};
 use crate::ui::states::{error_view, loading_view};
 use crate::ui::{PAGE_MARGIN, home_section_path, home_section_title};
-use crate::views::LoadState;
+use crate::views::{LoadState, restore_scroll};
 use meridian_toolkit::prelude::*;
 use movo_core::client::models::{HomeSection, MediaItem, ServerHistoryEntry};
 use std::collections::HashMap;
@@ -197,6 +197,7 @@ pub fn page(
     narrow: bool,
     toolbar_h: f32,
     bottom_clearance: f32,
+    scroll_restore_gen: u64,
 ) -> Page<Message> {
     let title = tr!("nav-home");
     let refresh =
@@ -235,11 +236,15 @@ pub fn page(
                     bottom: 16.0,
                     ..Insets::default()
                 });
-                let scrolled = scroll(Axis::Down, list)
-                    .scroll_insets(toolbar_h, bottom_clearance)
-                    .on_scrolled_bounds(Message::HomePageScroll)
-                    .expand()
-                    .key("home-scroll");
+                let scrolled = restore_scroll(
+                    scroll(Axis::Down, list)
+                        .scroll_insets(toolbar_h, bottom_clearance)
+                        .on_scrolled_bounds(Message::HomePageScroll),
+                    state.scroll_offset,
+                    scroll_restore_gen,
+                )
+                .expand()
+                .key("home-scroll");
                 Page::new(scrolled)
                     .under_toolbar()
                     .title(title)

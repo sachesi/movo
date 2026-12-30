@@ -299,24 +299,31 @@ pub fn video_metadata(request: &PlayRequest, poster_path: Option<&Path>) -> Vide
     metadata
 }
 
-pub fn state_visually_changed(previous: &VideoState, next: &VideoState) -> bool {
-    previous.playing != next.playing
+pub fn state_visually_changed(
+    previous: &VideoState,
+    next: &VideoState,
+    chrome_visible: bool,
+) -> bool {
+    let stage_changed = previous.playing != next.playing
         || previous.ended != next.ended
         || previous.buffering != next.buffering
-        || previous.muted != next.muted
+        || previous.subtitle_lines != next.subtitle_lines
+        || previous.error != next.error
+        || previous.has_audio != next.has_audio;
+    if stage_changed || !chrome_visible {
+        return stage_changed;
+    }
+    previous.muted != next.muted
         || (previous.volume - next.volume).abs() > 0.005
         || (previous.rate - next.rate).abs() > 0.005
-        || previous.has_audio != next.has_audio
         || previous.position.as_secs() != next.position.as_secs()
         || previous.duration.as_secs() != next.duration.as_secs()
         || previous.active_audio_track != next.active_audio_track
         || previous.active_subtitle_track != next.active_subtitle_track
-        || previous.subtitle_lines != next.subtitle_lines
         || previous.active_quality != next.active_quality
         || previous.audio_tracks.len() != next.audio_tracks.len()
         || previous.subtitle_tracks.len() != next.subtitle_tracks.len()
         || previous.qualities.len() != next.qualities.len()
-        || previous.error != next.error
 }
 
 fn ordered_builtin_urls(urls: &[String]) -> Vec<String> {

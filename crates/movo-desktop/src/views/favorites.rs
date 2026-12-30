@@ -34,6 +34,7 @@ pub fn page(
     narrow: bool,
     toolbar_h: f32,
     bottom_clearance: f32,
+    scroll_restore_gen: u64,
 ) -> Page<Message> {
     let title = tr!("nav-favorites");
     let refresh =
@@ -96,6 +97,7 @@ pub fn page(
             narrow,
             0.0,
             0.0,
+            scroll_restore_gen,
             Message::OpenMedia,
             Message::FavoritesScroll,
         );
@@ -108,6 +110,7 @@ pub fn page(
         narrow,
         toolbar_h,
         bottom_clearance,
+        scroll_restore_gen,
         Message::OpenMedia,
         Message::FavoritesScroll,
     );
