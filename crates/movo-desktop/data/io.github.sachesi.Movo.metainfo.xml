@@ -28,6 +28,23 @@
   <url type="homepage">https://github.com/sachesi/movo</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.8.1" date="2026-12-31">
+      <description>
+        <p>
+          The Linux desktop client moves to meridian-toolkit 0.12.0 with
+          hardware-first HLS decoding, lowers compositor CPU usage during
+          fullscreen playback, centers wide poster grids, and corrects history
+          card hover transitions and idle picture loader reaping.
+        </p>
+        <ul>
+          <li>Updated the Linux desktop client to meridian-toolkit 0.12.0, adding hardware-first HLS video decoding with runtime VA-API and zero-copy shared-memory video slots, OpenH264 2.7 support on Arch Linux, opaque window regions, touch hit-testing for player controls, and smooth scrolled header transitions.</li>
+          <li>Unmounted occluded catalog and detail pages behind the modal and fullscreen desktop player while preserving navigation history and scroll position on return, and stopped hidden-control and mini-player playback ticks from rebuilding the UI.</li>
+          <li>Centered the 8-column poster grid band on wide windows across Catalog, Collections, Favorites, Search, and opened listings, balanced intermediate column gutters, and aligned pinned filter and search bars with the first poster column.</li>
+          <li>Fixed History cards flashing gray or darkening on mouse hover and press in light and dark themes by blending opaque surface fills.</li>
+          <li>Reaped idle and timed-out picture loader worker processes cleanly so poster loading no longer leaves defunct child processes during playback.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.8.0" date="2026-12-29">
       <description>
         <p>
