@@ -155,6 +155,9 @@ impl ParsedDetails {
         let mut skip_children = false;
         for class in class_tokens(el) {
             if class == "b-translator__item" {
+                if is_translator_item {
+                    continue;
+                }
                 is_translator_item = true;
             }
             if self.visit_class(class, el, url) {
@@ -365,7 +368,7 @@ impl ParsedDetails {
         else {
             return;
         };
-        self.translators.push(Translator {
+        let translator = Translator {
             id: tr_id,
             name: trimmed_text(tr),
             is_premium: tr
@@ -375,7 +378,10 @@ impl ParsedDetails {
             is_camrip: flag(tr.value().attr("data-camrip")),
             has_ads: flag(tr.value().attr("data-ad")),
             is_director_cut: flag(tr.value().attr("data-director")),
-        });
+        };
+        if !self.translators.contains(&translator) {
+            self.translators.push(translator);
+        }
     }
 
     fn push_franchise_part(&mut self, part: ElementRef<'_>, url: &str) {
