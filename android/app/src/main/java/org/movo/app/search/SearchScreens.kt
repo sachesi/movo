@@ -235,23 +235,25 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) search(query) }),
         )
-        if (state.suggestions.isNotEmpty()) {
+        val distinctSuggestions = remember(state.suggestions) { state.suggestions.distinct() }
+        if (distinctSuggestions.isNotEmpty()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(state.suggestions, key = { it }) { suggestion ->
+                items(distinctSuggestions, key = { it }) { suggestion ->
                     SuggestionChip(onClick = { search(suggestion) }, label = { Text(suggestion) })
                 }
             }
         }
-        if (query.isBlank() && state.searchHistory.isNotEmpty()) {
+        val distinctHistory = remember(state.searchHistory) { state.searchHistory.distinct() }
+        if (query.isBlank() && distinctHistory.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.recent_searches), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).sectionHeading())
                 TextButton(model::clearSearchHistory) { Text(stringResource(R.string.clear)) }
             }
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(state.searchHistory, key = { it }) { value ->
+                items(distinctHistory, key = { it }) { value ->
                     AssistChip(onClick = { search(value) }, label = { Text(value) }, leadingIcon = { Icon(Icons.Default.History, null) })
                 }
             }
@@ -367,13 +369,14 @@ internal fun TvSearchContent(
                 enabled = query.isNotBlank(),
             ) { TvIcon(Icons.Default.Search, stringResource(R.string.search)) }
         }
-        if (state.suggestions.isNotEmpty()) {
+        val distinctSuggestions = remember(state.suggestions) { state.suggestions.distinct() }
+        if (distinctSuggestions.isNotEmpty()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = TV_OVERSCAN_HORIZONTAL),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.focusRestorer().focusGroup(),
             ) {
-                items(state.suggestions, key = { it }) { suggestion ->
+                items(distinctSuggestions, key = { it }) { suggestion ->
                     TvAssistChip(
                         onClick = { chooseHistory(suggestion) },
                         modifier = Modifier.tvFocusMemory("search:suggestion:$suggestion"),
@@ -381,7 +384,8 @@ internal fun TvSearchContent(
                 }
             }
         }
-        if (query.isBlank() && state.searchHistory.isNotEmpty()) {
+        val distinctHistory = remember(state.searchHistory) { state.searchHistory.distinct() }
+        if (query.isBlank() && distinctHistory.isNotEmpty()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = TV_OVERSCAN_HORIZONTAL),
                 verticalAlignment = Alignment.CenterVertically,
@@ -401,7 +405,7 @@ internal fun TvSearchContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.focusRestorer().focusGroup(),
             ) {
-                items(state.searchHistory, key = { it }) { value ->
+                items(distinctHistory, key = { it }) { value ->
                     TvAssistChip(
                         onClick = { chooseHistory(value) },
                         modifier = Modifier.tvFocusMemory("search:history:$value"),
@@ -466,15 +470,16 @@ private fun SearchFiltersModal(
     apply: (String, String) -> Unit,
 ) {
     val recentLabel = stringResource(R.string.recent)
+    val distinctFilters = remember(filters) { filters.distinctBy { "${it.name}:${it.path}" } }
     AdaptiveModal(isTv, dismiss) {
-        if (filters.isEmpty()) {
+        if (distinctFilters.isEmpty()) {
             Box(Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {
                 if (loading) CircularProgressIndicator()
                 else Text(stringResource(R.string.operation_failed))
             }
             return@AdaptiveModal
         }
-        var filter by remember(filters) { mutableStateOf(filters.first()) }
+        var filter by remember(distinctFilters) { mutableStateOf(distinctFilters.first()) }
         var genre by remember(filter) { mutableStateOf(filter.genres.firstOrNull()) }
         var year by remember(filter) { mutableStateOf(filter.years.firstOrNull()) }
         Column(
@@ -484,10 +489,10 @@ private fun SearchFiltersModal(
             Text(stringResource(R.string.advanced_search), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.sectionHeading())
             ChoiceRow(
                 title = stringResource(R.string.category),
-                values = filters,
+                values = distinctFilters,
                 selected = filter,
                 label = { it.name },
-                itemKey = { it.name },
+                itemKey = { "${it.name}:${it.path}" },
                 choose = { filter = it; genre = it.genres.firstOrNull(); year = it.years.firstOrNull() },
                 isTv = isTv,
             )

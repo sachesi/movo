@@ -977,7 +977,9 @@ internal fun EpisodeSelector(
         onDispose { if (open) onMenuOpenChange(false) }
     }
     val episodes = remember(seasons) {
-        seasons.flatMap { season -> season.episodes.map { episode -> season to episode } }
+        seasons
+            .distinctBy { it.id }
+            .flatMap { season -> season.episodes.distinctBy { it.id }.map { episode -> season to episode } }
     }
     val currentIndex = remember(episodes, currentSeason, currentEpisode) {
         episodes.indexOfFirst { (season, episode) ->
