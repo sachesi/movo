@@ -28,6 +28,22 @@
   <url type="homepage">https://github.com/sachesi/movo</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.8.2" date="2026-12-31">
+      <description>
+        <p>
+          Resolves an Android and Android TV crash when opening titles with
+          multiple voice-over variants sharing one ID, deduplicates repeated
+          translator, season, episode, and listing entries, and guards player,
+          Picture-in-Picture, trailer WebView, and TV focus edge cases.
+        </p>
+        <ul>
+          <li>Fixed an Android crash when opening a film or series with multiple voice-over variants sharing the same ID (such as theatrical and Director's cut), and allowed switching between those variants and preparing their streams separately.</li>
+          <li>Deduplicated repeated translator, season, episode, playback quality, history, favorite folder, search filter, and country entries across the core parser and Android screens.</li>
+          <li>Corrected Up Next episode labels when the current episode is absent, validated audio track indices and storyboard sprite bounds in the Android player, and synced cached series episode lists with the active voice-over across back navigation and favorite updates.</li>
+          <li>Guarded Picture-in-Picture parameter updates, trailer WebView creation on devices without WebView, share and voice search intents, Android 11 network capability checks, and TV down-focus from empty favorite folders against crashes.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.8.1" date="2026-12-31">
       <description>
         <p>
