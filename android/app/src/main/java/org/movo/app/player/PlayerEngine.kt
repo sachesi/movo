@@ -231,9 +231,14 @@ internal fun extractAudioTracks(tracks: Tracks): List<AudioTrackOption> {
     return result
 }
 
+internal fun findAudioTrackOverride(tracks: Tracks, option: AudioTrackOption): TrackSelectionOverride? {
+    val group = tracks.groups.getOrNull(option.groupIndex) ?: return null
+    if (group.type != C.TRACK_TYPE_AUDIO || option.trackIndex !in 0 until group.length) return null
+    return TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex)
+}
+
 internal fun applyAudioTrackSelection(player: ExoPlayer, option: AudioTrackOption) {
-    val group = player.currentTracks.groups.getOrNull(option.groupIndex) ?: return
-    val override = TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex)
+    val override = findAudioTrackOverride(player.currentTracks, option) ?: return
     player.trackSelectionParameters = player.trackSelectionParameters
         .buildUpon()
         .setOverrideForType(override)

@@ -470,4 +470,207 @@ class MovoViewModelTest {
         assertEquals(group1.mediaTrackGroup, org.movo.app.player.findSubtitleOverride(tracks, forced)?.mediaTrackGroup)
         assertEquals(group2.mediaTrackGroup, org.movo.app.player.findSubtitleOverride(tracks, full)?.mediaTrackGroup)
     }
+
+    private fun kotlinx.coroutines.test.TestScope.awaitUntil(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (!condition() && System.nanoTime() < deadline) {
+            advanceUntilIdle()
+            Thread.sleep(5)
+        }
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun cachedSeriesPreservesLoadedEpisodesTranslatorAcrossBackNavigation() = runTest {
+        val seriesReply = """{"data":{"id":10,"title":"Show","url":"/series/show","description":"","media_type":"TVSeries","genres":[],"countries":[],"directors":[],"actors":[],"translators":[{"id":1,"name":"Voice A","is_premium":false},{"id":2,"name":"Voice B","is_premium":false}],"seasons":[{"id":1,"title":"Season 1","episodes":[{"id":1,"season_id":1,"title":"Ep 1"}]}],"franchises":[]}}"""
+        val altSeasonsReply = """{"data":[{"id":1,"title":"Season 1","episodes":[{"id":1,"season_id":1,"title":"Ep 1"},{"id":2,"season_id":1,"title":"Ep 2"}]}]}"""
+        val bridge = CoreTransport { raw ->
+            val payload = NativeBridge.json.parseToJsonElement(raw) as kotlinx.serialization.json.JsonObject
+            val type = (payload["type"] as kotlinx.serialization.json.JsonPrimitive).content
+            when (type) {
+                "details" -> {
+                    val url = (payload["url"] as kotlinx.serialization.json.JsonPrimitive).content
+                    if (url == "/series/show") seriesReply else DETAILS_REPLY
+                }
+                "episodes" -> altSeasonsReply
+                "favorite_categories" -> FAVORITE_GROUPS_REPLY
+                else -> """{"data":null}"""
+            }
+        }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        NativeBridge.transport = bridge
+        NativeBridge.dispatcher = dispatcher
+        val model = track(MovoViewModel(ApplicationProvider.getApplicationContext()))
+        advanceUntilIdle()
+        val field = MovoViewModel::class.java.getDeclaredField("_state").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val stateFlow = field.get(model) as kotlinx.coroutines.flow.MutableStateFlow<org.movo.app.core.AppState>
+        stateFlow.value = stateFlow.value.copy(
+            restoring = false,
+            user = org.movo.app.core.UserProfile(userId = "42", username = "Tester", loggedIn = true, vip = false),
+        )
+
+        model.openDetails("/series/show")
+        awaitUntil { model.state.value.details?.url == "/series/show" }
+        assertEquals(1L, model.state.value.episodesTranslatorId)
+
+        model.loadEpisodes(org.movo.app.core.Translator(id = 2, name = "Voice B", premium = false))
+        awaitUntil { model.state.value.episodesTranslatorId == 2L }
+        assertEquals(2L, model.state.value.episodesTranslatorId)
+
+        model.openDetails("/films/dune")
+        awaitUntil { model.state.value.details?.url == "/films/dune" }
+        model.closeDetails()
+        awaitUntil { model.state.value.details?.url == "/series/show" }
+
+        assertEquals("/series/show", model.state.value.details?.url)
+        assertEquals(2L, model.state.value.episodesTranslatorId)
+        assertEquals(2, model.state.value.details?.seasons?.firstOrNull()?.episodes?.size)
+    }
+
+    @Test
+    fun toggleFavoriteSyncsEpisodesTranslatorIdWithConfirmedDetails() = runTest {
+        val seriesReply = """{"data":{"id":10,"title":"Show","url":"/series/show","description":"","media_type":"TVSeries","genres":[],"countries":[],"directors":[],"actors":[],"translators":[{"id":1,"name":"Voice A","is_premium":false},{"id":2,"name":"Voice B","is_premium":false}],"seasons":[{"id":1,"title":"Season 1","episodes":[{"id":1,"season_id":1,"title":"Ep 1"}]}],"franchises":[]}}"""
+        val altSeasonsReply = """{"data":[{"id":1,"title":"Season 1","episodes":[{"id":1,"season_id":1,"title":"Ep 1"},{"id":2,"season_id":1,"title":"Ep 2"}]}]}"""
+        val bridge = FakeCore(
+            mapOf(
+                "details" to seriesReply,
+                "episodes" to altSeasonsReply,
+                "favorite_categories" to FAVORITE_GROUPS_REPLY,
+                "set_favorite" to seriesReply,
+            ),
+        )
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        NativeBridge.transport = bridge
+        NativeBridge.dispatcher = dispatcher
+        val model = track(MovoViewModel(ApplicationProvider.getApplicationContext()))
+        advanceUntilIdle()
+        val field = MovoViewModel::class.java.getDeclaredField("_state").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val stateFlow = field.get(model) as kotlinx.coroutines.flow.MutableStateFlow<org.movo.app.core.AppState>
+        stateFlow.value = stateFlow.value.copy(
+            restoring = false,
+            user = org.movo.app.core.UserProfile(userId = "42", username = "Tester", loggedIn = true, vip = false),
+        )
+
+        model.openDetails("/series/show")
+        awaitUntil { model.state.value.details?.url == "/series/show" }
+        model.loadEpisodes(org.movo.app.core.Translator(id = 2, name = "Voice B", premium = false))
+        awaitUntil { model.state.value.episodesTranslatorId == 2L }
+        assertEquals(2L, model.state.value.episodesTranslatorId)
+
+        model.toggleFavorite(1L, favorite = true)
+        awaitUntil { bridge.requested.any { it == "set_favorite" } && !model.state.value.loading }
+
+        assertEquals(1L, model.state.value.episodesTranslatorId)
+    }
+
+    @Test
+    fun switchEpisodeWorksWhenTranslatorIdWasDefaultedTo238() = runTest {
+        val bridge = FakeCore(
+            mapOf(
+                "episode_stream" to """{"data":{"id":10,"translator_id":238,"season":1,"episode":2,"streams":[{"quality":"1080p","is_premium":false,"urls":["https://cdn.example/s1e2.mp4"]}],"subtitles":[]}}""",
+            ),
+        )
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        NativeBridge.transport = bridge
+        NativeBridge.dispatcher = dispatcher
+        val model = track(MovoViewModel(ApplicationProvider.getApplicationContext()))
+        advanceUntilIdle()
+        val field = MovoViewModel::class.java.getDeclaredField("_state").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val stateFlow = field.get(model) as kotlinx.coroutines.flow.MutableStateFlow<org.movo.app.core.AppState>
+        stateFlow.value = stateFlow.value.copy(
+            restoring = false,
+            user = org.movo.app.core.UserProfile(userId = "42", username = "Tester", loggedIn = true, vip = false),
+            details = org.movo.app.core.MediaDetails(
+                id = 10,
+                title = "Show",
+                url = "/series/show",
+                description = "",
+                mediaType = "TVSeries",
+                genres = emptyList(),
+                countries = emptyList(),
+                directors = emptyList(),
+                actors = emptyList(),
+                translators = listOf(org.movo.app.core.Translator(id = 0, name = "Default", premium = false)),
+                seasons = listOf(
+                    org.movo.app.core.Season(
+                        id = 1,
+                        title = "Season 1",
+                        episodes = listOf(
+                            org.movo.app.core.Episode(id = 1, seasonId = 1, title = "Ep 1"),
+                            org.movo.app.core.Episode(id = 2, seasonId = 1, title = "Ep 2"),
+                        ),
+                    ),
+                ),
+                franchises = emptyList(),
+            ),
+            stream = org.movo.app.core.StreamBundle(
+                id = 10,
+                translatorId = 238,
+                season = 1,
+                episode = 1,
+                streams = listOf(org.movo.app.core.StreamEntry("1080p", false, listOf("https://cdn.example/s1e1.mp4"))),
+                subtitles = emptyList(),
+            ),
+        )
+
+        model.nextEpisode(completed = false)
+        awaitUntil { model.state.value.stream?.episode == 2L }
+
+        assertEquals(2L, model.state.value.stream?.episode)
+        assertEquals(1, bridge.requested.count { it == "episode_stream" })
+    }
+
+    @Test
+    @org.robolectric.annotation.Config(sdk = [34])
+    fun pictureInPictureUpdateAndDisarmIgnorePlatformPolicyExceptions() {
+        val blockedActivity = object : android.app.Activity() {
+            override fun setPictureInPictureParams(params: android.app.PictureInPictureParams) {
+                throw IllegalStateException("Picture-in-picture disabled by policy")
+            }
+
+            override fun getMaxNumPictureInPictureActions(): Int = 3
+        }
+        val pip = org.movo.app.player.PictureInPicture(blockedActivity)
+        pip.update(autoEnter = true, aspect = 16 to 9, sourceRect = null, title = "Movie", controls = emptyList())
+        pip.disarm()
+    }
+
+    @Test
+    fun audioTrackOverrideRejectsStaleIndicesAndNonAudioGroups() {
+        val audioFormat = androidx.media3.common.Format.Builder()
+            .setSampleMimeType("audio/mp4a-latm")
+            .setLanguage("en")
+            .build()
+        val textFormat = androidx.media3.common.Format.Builder()
+            .setSampleMimeType("text/vtt")
+            .setLanguage("en")
+            .build()
+        val audioGroup = androidx.media3.common.Tracks.Group(
+            androidx.media3.common.TrackGroup("audio-0", audioFormat),
+            false,
+            intArrayOf(androidx.media3.common.C.FORMAT_HANDLED),
+            booleanArrayOf(true),
+        )
+        val textGroup = androidx.media3.common.Tracks.Group(
+            androidx.media3.common.TrackGroup("text-1", textFormat),
+            false,
+            intArrayOf(androidx.media3.common.C.FORMAT_HANDLED),
+            booleanArrayOf(false),
+        )
+        val tracks = androidx.media3.common.Tracks(listOf(audioGroup, textGroup))
+
+        val valid = org.movo.app.player.AudioTrackOption("0:0", "English", groupIndex = 0, trackIndex = 0, selected = true)
+        val outOfBounds = org.movo.app.player.AudioTrackOption("0:3", "Stale", groupIndex = 0, trackIndex = 3, selected = false)
+        val wrongType = org.movo.app.player.AudioTrackOption("1:0", "Subs", groupIndex = 1, trackIndex = 0, selected = false)
+
+        assertEquals(audioGroup.mediaTrackGroup, org.movo.app.player.findAudioTrackOverride(tracks, valid)?.mediaTrackGroup)
+        assertEquals(null, org.movo.app.player.findAudioTrackOverride(tracks, outOfBounds))
+        assertEquals(null, org.movo.app.player.findAudioTrackOverride(tracks, wrongType))
+    }
 }

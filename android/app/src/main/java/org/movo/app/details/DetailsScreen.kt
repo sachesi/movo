@@ -442,15 +442,17 @@ internal fun DetailsScreen(
                                     onRate = { showRating = true },
                                     onComments = { model.loadComments() },
                                     onShare = {
-                                        context.startActivity(
-                                            Intent.createChooser(
-                                                Intent(Intent.ACTION_SEND).apply {
-                                                    type = "text/plain"
-                                                    putExtra(Intent.EXTRA_TEXT, details.url)
-                                                },
-                                                shareLabel,
-                                            ),
-                                        )
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent.createChooser(
+                                                    Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(Intent.EXTRA_TEXT, details.url)
+                                                    },
+                                                    shareLabel,
+                                                ),
+                                            )
+                                        }
                                     },
                                 )
                             }

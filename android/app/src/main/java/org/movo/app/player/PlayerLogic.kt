@@ -225,6 +225,7 @@ internal fun shouldShowUpNext(
 internal fun nextEpisodeLabel(seasons: List<Season>, currentSeason: Long?, currentEpisode: Long?): String? {
     val flat = seasons.flatMap { season -> season.episodes.map { episode -> season to episode } }
     val index = flat.indexOfFirst { (season, episode) -> season.id == currentSeason && episode.id == currentEpisode }
+    if (index < 0) return null
     val (nextSeason, nextEpisode) = flat.getOrNull(index + 1) ?: return null
     return "${nextSeason.title} • ${nextEpisode.title}"
 }

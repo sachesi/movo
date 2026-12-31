@@ -1012,7 +1012,7 @@ class MovoViewModel(
         if (cached != null) {
             if (previousUrl != null && previousUrl != url) detailsBackStack.addLast(previousUrl)
             detailsJob = viewModelScope.launch {
-                applyLoadedDetails(cached, fetchedGroups = null)
+                applyLoadedDetails(cached.details, cached.episodesTranslatorId, fetchedGroups = null)
             }
             return
         }
@@ -1035,13 +1035,18 @@ class MovoViewModel(
             attempt { NativeBridge.decode<List<FavoriteGroup>>("favorite_categories") }
         }
         val details = NativeBridge.decode<MediaDetails>("details", buildJsonObject { put("url", url) })
-        detailsCache[url] = details
+        val episodesTranslatorId = details.translators.firstOrNull()?.id
+        detailsCache[url] = CachedDetails(details, episodesTranslatorId)
         val fetchedGroups = groups?.await()?.distinctBy { it.id ?: it.name }
         if (fetchedGroups != null) favoriteGroupsCurrent = true
-        applyLoadedDetails(details, fetchedGroups)
+        applyLoadedDetails(details, episodesTranslatorId, fetchedGroups)
     }
 
-    private suspend fun applyLoadedDetails(details: MediaDetails, fetchedGroups: List<FavoriteGroup>?) {
+    private suspend fun applyLoadedDetails(
+        details: MediaDetails,
+        episodesTranslatorId: Long?,
+        fetchedGroups: List<FavoriteGroup>?,
+    ) {
         val userId = state.value.user?.userId
         val resume = userId?.let { store.lastWatchedEpisode(it, details.id) }
         val progress = userId?.let { store.mediaProgress(it, details.id) }.orEmpty()
@@ -1053,7 +1058,7 @@ class MovoViewModel(
                 resumeSeasonId = resume?.first,
                 resumeEpisodeId = resume?.second,
                 resumeTranslatorId = resume?.third,
-                episodesTranslatorId = details.translators.firstOrNull()?.id,
+                episodesTranslatorId = episodesTranslatorId,
             )
         }
         persistNavigation()
@@ -1091,7 +1096,9 @@ class MovoViewModel(
             }
             val cached = detailsCache[previousUrl]
             if (cached != null) {
-                detailsJob = viewModelScope.launch { applyLoadedDetails(cached, fetchedGroups = null) }
+                detailsJob = viewModelScope.launch {
+                    applyLoadedDetails(cached.details, cached.episodesTranslatorId, fetchedGroups = null)
+                }
                 return
             }
             detailsBackLoading = true
@@ -1283,7 +1290,7 @@ class MovoViewModel(
             )
             if (state.value.user?.userId == userId && state.value.details?.url == details.url) {
                 val updated = state.value.details?.copy(seasons = seasons)
-                if (updated != null) detailsCache[details.url] = updated
+                if (updated != null) detailsCache[details.url] = CachedDetails(updated, translator.id)
                 _state.update { it.copy(details = updated, episodesTranslatorId = translator.id) }
             }
         }
@@ -1315,7 +1322,8 @@ class MovoViewModel(
                 listings.remove(Tab.Favorites)
                 if (state.value.tab == Tab.Favorites) loadFavorites()
                 if (confirmed != null) {
-                    detailsCache[details.url] = confirmed
+                    val confirmedEpisodesTranslatorId = confirmed.translators.firstOrNull()?.id
+                    detailsCache[details.url] = CachedDetails(confirmed, confirmedEpisodesTranslatorId)
                     val groups = attempt { NativeBridge.decode<List<FavoriteGroup>>("favorite_categories") }
                         ?.distinctBy { it.id ?: it.name }
                     if (groups != null) favoriteGroupsCurrent = true
@@ -1323,6 +1331,7 @@ class MovoViewModel(
                         _state.update {
                             it.copy(
                                 details = confirmed,
+                                episodesTranslatorId = confirmedEpisodesTranslatorId,
                                 favoriteGroups = groups ?: it.favoriteGroups,
                             )
                         }
@@ -1560,7 +1569,9 @@ class MovoViewModel(
         val userId = state.value.user?.userId ?: return
         val details = state.value.details ?: return
         val current = state.value.stream ?: return
-        val translator = details.translators.firstOrNull { it.id == current.translatorId } ?: return
+        val translator = details.translators.firstOrNull { it.id == current.translatorId }
+            ?: Translator(id = current.translatorId, name = "", premium = false).takeIf { current.translatorId > 0L }
+            ?: return
         playbackJob?.cancel()
         playbackJob = run(isPlayback = true) {
             if (completed) store.clearProgress(progressKey(userId, details.id, current))

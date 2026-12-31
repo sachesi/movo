@@ -516,7 +516,7 @@ internal fun SeekRow(
         val previewing = dragging || hold.direction != null
         val cue = if (previewing) storyboard.firstOrNull { activeMs in it.startMs until it.endMs } else null
         val spriteSize = cue?.let { spriteSizes[it.imageUrl] }
-        if (cue != null && spriteSize != null && cue.width > 0 && cue.height > 0) {
+        if (cue != null && spriteSize != null && cue.width > 0 && cue.height > 0 && spriteSize.first > 0 && spriteSize.second > 0) {
             val scale = 192f / cue.width
             val previewHeight = (cue.height * scale).dp
             val spriteRequest = remember(cue.imageUrl, spriteSize) {

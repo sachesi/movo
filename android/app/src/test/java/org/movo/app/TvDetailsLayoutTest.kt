@@ -3,6 +3,7 @@ package org.movo.app
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ApplicationProvider
 import androidx.tv.material3.MaterialTheme as TvMaterialTheme
@@ -17,9 +19,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.movo.app.account.FavoritesScreen
 import org.movo.app.core.AppState
 import org.movo.app.core.CoreTransport
 import org.movo.app.core.Episode
+import org.movo.app.core.FavoriteGroup
 import org.movo.app.core.MediaDetails
 import org.movo.app.core.MediaItem
 import org.movo.app.core.MovoViewModel
@@ -125,5 +129,31 @@ class TvDetailsLayoutTest {
         compose.waitForIdle()
         val focused = compose.onAllNodes(isFocused()).fetchSemanticsNodes().first()
         assertTrue(focused.boundsInRoot.bottom < screenBottom - 1f)
+    }
+
+    @Test
+    fun pressingDownFromEmptyTvFavoriteFiltersDoesNotCrash() {
+        val m = model()
+        val emptyFavorites = AppState(
+            restoring = false,
+            user = UserProfile(userId = "1", username = "u", loggedIn = true, vip = false),
+            favoriteGroups = listOf(FavoriteGroup(id = 1L, name = "Watch later", url = "/favorites/1/", count = 0)),
+            favoriteGroup = 1L,
+            items = emptyList(),
+        )
+        compose.setContent {
+            MaterialTheme {
+                TvMaterialTheme {
+                    FavoritesScreen(emptyFavorites, isTv = true, model = m)
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Watch later (0)")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        compose.onNodeWithText("Watch later (0)")
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        compose.waitForIdle()
     }
 }

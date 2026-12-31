@@ -166,7 +166,7 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
             query = query,
             updateQuery = { value -> query = value; model.suggest(value) },
             voiceAvailable = voiceAvailable,
-            launchVoice = { voice.launch(voiceIntent) },
+            launchVoice = { runCatching { voice.launch(voiceIntent) } },
             search = { search(query) },
             chooseHistory = ::search,
             clearHistory = model::clearSearchHistory,
@@ -222,7 +222,7 @@ internal fun SearchScreen(state: AppState, isTv: Boolean, model: MovoViewModel) 
                         }
                     }
                     if (voiceAvailable) {
-                        IconButton({ voice.launch(voiceIntent) }) {
+                        IconButton({ runCatching { voice.launch(voiceIntent) } }) {
                             Icon(Icons.Default.Mic, stringResource(R.string.voice_search))
                         }
                     }
