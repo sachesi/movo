@@ -380,6 +380,20 @@ class ModelsTest {
         assertEquals(listOf("my"), searched.filtered?.map { it.country.code })
     }
 
+    @Test fun countryPickerDeduplicatesDuplicateCountryCodes() {
+        val duplicated = listOf(
+            Country("us", CountryName("USA", "США", "США"), listOf("usa")),
+            Country("us", CountryName("USA Dup", "США", "США"), listOf("usa")),
+            Country("my", CountryName("Malaysia", "Малайзия", "Малайзія"), listOf("malaysia")),
+            Country("my", CountryName("Malaysia Dup", "Малайзия", "Малайзія"), listOf("malaysia")),
+        )
+        val grouped = partitionCountries(duplicated, "en", "")
+        assertEquals(listOf("us"), grouped.popular.map { it.country.code })
+        assertEquals(listOf("my"), grouped.other.map { it.country.code })
+
+        val searched = partitionCountries(duplicated, "en", "malay")
+        assertEquals(listOf("my"), searched.filtered?.map { it.country.code })
+    }
 }
 
 private object FakeSaverScope : SaverScope {

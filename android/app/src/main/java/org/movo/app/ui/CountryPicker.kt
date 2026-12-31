@@ -123,7 +123,7 @@ internal fun partitionCountries(
     language: String?,
     query: String,
 ): CountryGroups {
-    val named = countries.map { NamedCountry(it, it.localizedName(language)) }
+    val named = countries.distinctBy { it.code }.map { NamedCountry(it, it.localizedName(language)) }
     val trimmed = query.trim()
     if (trimmed.isNotEmpty()) {
         val matches = named

@@ -41,4 +41,23 @@ class EpisodeMenuTest {
         compose.onNodeWithText("Season 3 • Episode 6").performClick()
         compose.runOnIdle { assertEquals(3L to 6L, played) }
     }
+
+    @Test
+    fun theEpisodeMenuDeduplicatesRepeatedSeasonAndEpisodeIds() {
+        val seasons = listOf(
+            Season(
+                1,
+                "Season 1",
+                listOf(Episode(1, 1, "Episode 1"), Episode(1, 1, "Episode 1 duplicate")),
+            ),
+            Season(1, "Season 1 duplicate", listOf(Episode(1, 1, "Episode 1 again"))),
+        )
+        compose.setContent {
+            MaterialTheme {
+                EpisodeSelector(seasons, 1, 1, { _, _ -> }, isTv = false, onMenuOpenChange = {})
+            }
+        }
+        compose.onNodeWithContentDescription("Episode").performClick()
+        compose.onNodeWithText("Season 1 • Episode 1").assertIsDisplayed()
+    }
 }

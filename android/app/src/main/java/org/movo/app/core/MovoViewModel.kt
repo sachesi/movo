@@ -89,6 +89,7 @@ data class AppState(
     val resumeTranslatorId: Long? = null,
     val episodesTranslatorId: Long? = null,
     val preparedStream: StreamBundle? = null,
+    val preparedTranslator: Translator? = null,
     val stream: StreamBundle? = null,
     val playbackQuality: String? = null,
     val playbackPositionMs: Long = 0,
@@ -467,7 +468,7 @@ class MovoViewModel(
         val result = NativeBridge.decode<HistoryResult>("history")
         if (state.value.user?.userId != userId) return
         val progress = store.latestProgressByMedia(userId)
-        _state.update { it.copy(history = result.entries, historyProgress = progress) }
+        _state.update { it.copy(history = result.entries.distinctBy { entry -> entry.id }, historyProgress = progress) }
     }
 
     private suspend fun finishRestore(restoring: Deferred<UserProfile>) {
@@ -804,6 +805,7 @@ class MovoViewModel(
         filtersJob?.cancel()
         filtersJob = run {
             val filters = NativeBridge.decode<List<SearchFilter>>("search_filters")
+                .distinctBy { "${it.name}:${it.path}" }
             _state.update { it.copy(searchFilters = filters) }
         }
     }
@@ -954,6 +956,7 @@ class MovoViewModel(
         contentJob = run {
             val groups = if (append) state.value.favoriteGroups
             else NativeBridge.decode<List<FavoriteGroup>>("favorite_categories")
+                .distinctBy { it.id ?: it.name }
             val selected = group ?: groups.firstOrNull()?.id
             val page = if (append) state.value.page + 1 else 1
             val items = NativeBridge.decode<List<MediaItem>>(
@@ -990,11 +993,11 @@ class MovoViewModel(
     }
 
     private suspend fun fetchAndReconcileHistory(userId: String?): Pair<List<HistoryEntry>, Map<Long, ProgressSnapshot>> {
-        val history = NativeBridge.decode<HistoryResult>("history")
-        if (userId == null || state.value.user?.userId != userId) return history.entries to emptyMap()
-        val activeIds = history.entries.mapNotNull { extractMediaId(it.url) }.toSet()
+        val entries = NativeBridge.decode<HistoryResult>("history").entries.distinctBy { it.id }
+        if (userId == null || state.value.user?.userId != userId) return entries to emptyMap()
+        val activeIds = entries.mapNotNull { extractMediaId(it.url) }.toSet()
         store.reconcileMedia(userId, activeIds, System.currentTimeMillis() - HISTORY_RECONCILE_PROTECT_MS)
-        return history.entries to store.latestProgressByMedia(userId)
+        return entries to store.latestProgressByMedia(userId)
     }
 
     fun openDetails(url: String, returnFocus: String? = null, forceRefresh: Boolean = false) {
@@ -1033,7 +1036,7 @@ class MovoViewModel(
         }
         val details = NativeBridge.decode<MediaDetails>("details", buildJsonObject { put("url", url) })
         detailsCache[url] = details
-        val fetchedGroups = groups?.await()
+        val fetchedGroups = groups?.await()?.distinctBy { it.id ?: it.name }
         if (fetchedGroups != null) favoriteGroupsCurrent = true
         applyLoadedDetails(details, fetchedGroups)
     }
@@ -1081,6 +1084,7 @@ class MovoViewModel(
                     trailerUrl = null,
                     detailAction = null,
                     preparedStream = null,
+                    preparedTranslator = null,
                     stream = null,
                     playbackQuality = null,
                 )
@@ -1135,6 +1139,7 @@ class MovoViewModel(
                 resumeTranslatorId = null,
                 episodesTranslatorId = null,
                 preparedStream = null,
+                preparedTranslator = null,
                 stream = null,
                 playbackQuality = null,
             )
@@ -1312,6 +1317,7 @@ class MovoViewModel(
                 if (confirmed != null) {
                     detailsCache[details.url] = confirmed
                     val groups = attempt { NativeBridge.decode<List<FavoriteGroup>>("favorite_categories") }
+                        ?.distinctBy { it.id ?: it.name }
                     if (groups != null) favoriteGroupsCurrent = true
                     if (state.value.details?.url == details.url) {
                         _state.update {
@@ -1389,12 +1395,12 @@ class MovoViewModel(
     fun preparePlayback(translator: Translator, season: Long? = null, episode: Long? = null) {
         val userId = state.value.user?.userId ?: return
         playbackJob?.cancel()
-        _state.update { it.copy(preparedStream = null, playbackQuality = null) }
+        _state.update { it.copy(preparedStream = null, preparedTranslator = null, playbackQuality = null) }
         playbackJob = run(isPlayback = true) {
             val details = state.value.details ?: return@run
             val stream = fetchStream(details, translator, season, episode, includeStoryboard = false)
             if (state.value.user?.userId == userId && state.value.details?.url == details.url) {
-                _state.update { it.copy(preparedStream = stream) }
+                _state.update { it.copy(preparedStream = stream, preparedTranslator = translator) }
             }
         }
     }
@@ -1411,7 +1417,10 @@ class MovoViewModel(
         playbackJob = run(isPlayback = true) {
             val details = state.value.details ?: return@run
             val prepared = state.value.preparedStream?.takeIf {
-                it.translatorId == translator.id && it.season == season && it.episode == episode
+                (state.value.preparedTranslator == null || state.value.preparedTranslator == translator) &&
+                    it.translatorId == translator.id &&
+                    it.season == season &&
+                    it.episode == episode
             }
             val stream = prepared ?: fetchStream(details, translator, season, episode, includeStoryboard = false)
             val selected = selectStream(stream, qualityMode, preferredQuality)
@@ -1425,6 +1434,7 @@ class MovoViewModel(
                 _state.update {
                     it.copy(
                         preparedStream = null,
+                        preparedTranslator = null,
                         stream = stream,
                         playbackQuality = selected.quality,
                         playbackPositionMs = positionMs,
@@ -1437,7 +1447,7 @@ class MovoViewModel(
 
     fun cancelPlaybackPreparation() {
         playbackJob?.cancel()
-        _state.update { it.copy(preparedStream = null, playbackQuality = null) }
+        _state.update { it.copy(preparedStream = null, preparedTranslator = null, playbackQuality = null) }
     }
 
     fun playbackStarted(onResult: (Boolean) -> Unit) {

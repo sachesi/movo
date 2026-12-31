@@ -585,4 +585,105 @@ class DetailsPlaybackSelectionTest {
         assertEquals(movieStream, matchingPreparedStream(movieStream, voice, series = false, targetEpisode = null))
         assertEquals(movieStream, matchingPreparedStream(movieStream, fallbackVoice, series = false, targetEpisode = null))
     }
+
+    @Test
+    fun filmWithSameIdTranslatorVariantsRendersAndPreparesDirectorCutSeparately() {
+        val theatrical = Translator(id = 111, name = "HDrezka Studio", premium = false)
+        val directorCut = Translator(id = 111, name = "HDrezka Studio", premium = false, directorCut = true)
+        val film = movieDetails.copy(
+            translators = listOf(theatrical, directorCut, theatrical),
+        )
+        val core = RecordingPlaybackCore { type, payload ->
+            if (type == "movie_stream") {
+                val tr = payload["translator"] as JsonObject
+                val isDirector = (tr["is_director_cut"] as? JsonPrimitive)?.content == "true"
+                val url = if (isDirector) "https://cdn.example/director/1080.mp4" else "https://cdn.example/theatrical/1080.mp4"
+                """{"data":{"id":20,"translator_id":111,"streams":[{"quality":"1080p","is_premium":false,"urls":["$url"]}],"subtitles":[]}}"""
+            } else {
+                null
+            }
+        }
+        val model = seedModel(core, film)
+        render(model, AppSettings(askQuality = true, saveQuality = false), isTv = true)
+
+        compose.onNodeWithText("HDrezka Studio").assertIsDisplayed()
+        compose.onNodeWithText("HDrezka Studio · Director's cut").assertIsDisplayed()
+
+        // Prepare theatrical variant first, then switch to Director's cut (same translator id = 111).
+        compose.onNodeWithText("Play").performClick()
+        waitFor { model.state.value.preparedStream != null }
+        assertEquals(
+            "https://cdn.example/theatrical/1080.mp4",
+            model.state.value.preparedStream?.streams?.firstOrNull()?.urls?.firstOrNull(),
+        )
+        compose.runOnUiThread {
+            (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
+        }
+        waitFor { model.state.value.preparedStream == null }
+
+        compose.onNodeWithText("HDrezka Studio · Director's cut").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Play").performClick()
+        waitFor { model.state.value.preparedStream != null }
+        assertEquals(
+            "https://cdn.example/director/1080.mp4",
+            model.state.value.preparedStream?.streams?.firstOrNull()?.urls?.firstOrNull(),
+        )
+        compose.onNodeWithText("Start watching").assertIsEnabled().performClick()
+        waitFor { model.state.value.stream != null }
+        assertEquals(
+            "https://cdn.example/director/1080.mp4",
+            model.state.value.stream?.streams?.firstOrNull()?.urls?.firstOrNull(),
+        )
+    }
+
+    @Test
+    fun seriesWithDuplicateTranslatorSeasonEpisodeAndQualityKeysRendersWithoutCrashing() {
+        val standard = Translator(id = 111, name = "HDrezka Studio", premium = false)
+        val premium = Translator(id = 111, name = "HDrezka Studio", premium = true)
+        val duplicatedSeries = seriesDetails.copy(
+            translators = listOf(standard, premium, standard),
+            seasons = listOf(
+                Season(
+                    id = 1,
+                    title = "Season 1",
+                    episodes = listOf(
+                        Episode(id = 1, seasonId = 1, title = "Episode 1"),
+                        Episode(id = 1, seasonId = 1, title = "Episode 1 duplicate"),
+                    ),
+                ),
+                Season(
+                    id = 1,
+                    title = "Season 1 duplicate",
+                    episodes = emptyList(),
+                ),
+                Season(
+                    id = 2,
+                    title = "Season 2",
+                    episodes = listOf(Episode(id = 1, seasonId = 2, title = "Episode 1")),
+                ),
+            ),
+        )
+        val core = RecordingPlaybackCore { type, _ ->
+            if (type == "episode_stream") {
+                """{"data":{"id":10,"translator_id":111,"season":1,"episode":1,"streams":[
+                    {"quality":"1080p","is_premium":false,"urls":["https://cdn.example/std1.mp4"]},
+                    {"quality":"1080p","is_premium":false,"urls":["https://cdn.example/std2.mp4"]},
+                    {"quality":"1080p","is_premium":true,"urls":["https://cdn.example/prem.mp4"]}
+                ],"subtitles":[]}}"""
+            } else {
+                null
+            }
+        }
+        val model = seedModel(core, duplicatedSeries, episodesTranslatorId = 111L)
+        render(model, AppSettings(askQuality = true, saveQuality = false), isTv = true)
+
+        compose.onNodeWithText("HDrezka Studio · Premium").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Episode 1").performClick()
+        waitFor { model.state.value.preparedStream != null }
+
+        compose.onNodeWithText("1080p").assertIsDisplayed()
+        compose.onNodeWithText("1080p · Premium").assertIsDisplayed()
+    }
 }

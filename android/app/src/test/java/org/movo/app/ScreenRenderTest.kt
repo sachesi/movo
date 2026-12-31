@@ -10,6 +10,8 @@ import org.movo.app.core.CoreTransport
 import org.movo.app.core.Country
 import org.movo.app.core.CountryName
 import org.movo.app.core.Episode
+import org.movo.app.core.FavoriteGroup
+import org.movo.app.core.HistoryEntry
 import org.movo.app.core.HomeSection
 import org.movo.app.core.MediaItem
 import org.movo.app.core.ProgressSnapshot
@@ -254,6 +256,34 @@ class ScreenRenderTest {
                     onInstall = { _, _ -> },
                     onDismiss = {},
                 )
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun duplicateHistoryAndFavoriteGroupKeysRenderWithoutCrashing() {
+        val m = model()
+        val duplicateHistory = listOf(
+            HistoryEntry(id = "dup-1", title = "Film A", url = "/films/a", watched = false),
+            HistoryEntry(id = "dup-1", title = "Film A copy", url = "/films/a", watched = false),
+        )
+        val duplicateGroups = listOf(
+            FavoriteGroup(id = 7L, name = "Watch later", url = "/favorites/7/", count = 2),
+            FavoriteGroup(id = 7L, name = "Watch later", url = "/favorites/7/", count = 2),
+        )
+        val dupHomeState = state.copy(
+            tab = Tab.Catalog,
+            catalogView = CatalogView.Home,
+            homeSections = listOf(
+                HomeSection("hot", listOf(MediaItem(id = 1, title = "Dune", url = "/films/dune"))),
+            ),
+            history = duplicateHistory,
+            favoriteGroups = duplicateGroups,
+        )
+        compose.setContent {
+            MaterialTheme {
+                HomeFlow(dupHomeState, isTv = true, useRail = true, compactHeight = false, model = m, settings = AppSettings())
             }
         }
         compose.waitForIdle()

@@ -489,6 +489,11 @@ private fun CatalogFilterControls(
     }
 }
 
+private fun uniqueHomeSections(sections: List<HomeSection>): List<HomeSection> = sections
+    .distinctBy { it.id }
+    .map { section -> section.copy(items = section.items.distinctBy { it.url }) }
+    .filter { it.items.isNotEmpty() }
+
 @Composable
 private fun PhoneHomeFeed(
     sections: List<HomeSection>,
@@ -496,7 +501,8 @@ private fun PhoneHomeFeed(
     historyProgress: Map<Long, ProgressSnapshot>,
     open: (String) -> Unit,
 ) {
-    val shown = sections.filter { it.items.isNotEmpty() }
+    val shown = remember(sections) { uniqueHomeSections(sections) }
+    val distinctHistory = remember(history) { history.distinctBy { it.id } }
     val listState = rememberLazyListState()
     val reducedMotion = LocalReducedMotion.current
     ScrollToTopOnReselect(Tab.Catalog) {
@@ -508,7 +514,7 @@ private fun PhoneHomeFeed(
         contentPadding = PaddingValues(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        if (history.isNotEmpty()) {
+        if (distinctHistory.isNotEmpty()) {
             item("continue-watching") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -520,7 +526,7 @@ private fun PhoneHomeFeed(
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(history, key = { it.id }) { entry ->
+                        items(distinctHistory, key = { it.id }) { entry ->
                             ContinueWatchingCard(
                                 entry = entry,
                                 progress = extractMediaId(entry.url)?.let { historyProgress[it] },
@@ -579,14 +585,15 @@ internal fun TvHomeScreen(
     historyProgress: Map<Long, ProgressSnapshot> = emptyMap(),
     open: (String, String) -> Unit,
 ) {
-    val shown = sections.filter { it.items.isNotEmpty() }
-    val hasContinue = history.isNotEmpty()
-    val (railIndex, cardIndex) = remember(shown, focusedUrl, hasContinue) {
+    val shown = remember(sections) { uniqueHomeSections(sections) }
+    val distinctHistory = remember(history) { history.distinctBy { it.id } }
+    val hasContinue = distinctHistory.isNotEmpty()
+    val (railIndex, cardIndex) = remember(shown, focusedUrl, hasContinue, distinctHistory) {
         when {
             focusedUrl == null -> 0 to 0
             hasContinue && focusedUrl.startsWith("continue:") -> {
                 val url = focusedUrl.removePrefix("continue:")
-                0 to history.indexOfFirst { it.url == url }.coerceAtLeast(0)
+                0 to distinctHistory.indexOfFirst { it.url == url }.coerceAtLeast(0)
             }
             else -> {
                 val (rail, card) = homeStartPosition(shown, focusedUrl)
@@ -619,7 +626,7 @@ internal fun TvHomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                             modifier = Modifier.fillMaxWidth().focusRestorer().focusGroup(),
                         ) {
-                            items(history, key = { it.id }) { entry ->
+                            items(distinctHistory, key = { it.id }) { entry ->
                                 val key = "continue:${entry.url}"
                                 TvContinueWatchingCard(
                                     entry = entry,
@@ -845,13 +852,14 @@ internal fun CollectionsScreen(state: AppState, isTv: Boolean, model: MovoViewMo
         BackHandler { model.closeCollection() }
         return
     }
-    if (state.collections.isEmpty()) {
+    val collections = remember(state.collections) { state.collections.distinctBy { it.url } }
+    if (collections.isEmpty()) {
         if (state.loading) CollectionGridSkeleton(isTv)
         else Empty(stringResource(R.string.collections_empty), icon = Icons.Default.CollectionsBookmark)
         return
     }
-    val initialIndex = remember(state.collections, state.focusedUrl) {
-        state.collections.indexOfFirst { it.url == state.focusedUrl }.coerceAtLeast(0)
+    val initialIndex = remember(collections, state.focusedUrl) {
+        collections.indexOfFirst { it.url == state.focusedUrl }.coerceAtLeast(0)
     }
     val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = initialIndex)
     val reducedMotion = LocalReducedMotion.current
@@ -860,7 +868,7 @@ internal fun CollectionsScreen(state: AppState, isTv: Boolean, model: MovoViewMo
         if (reducedMotion) gridState.scrollToItem(0) else gridState.animateScrollToItem(0)
     }
     if (state.hasMoreCollections) {
-        LoadMoreOnScroll(gridState, state.collections.size, state.collections.first().url, state.loading) {
+        LoadMoreOnScroll(gridState, collections.size, collections.first().url, state.loading) {
             model.loadCollections(true)
         }
     }
@@ -876,7 +884,7 @@ internal fun CollectionsScreen(state: AppState, isTv: Boolean, model: MovoViewMo
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = if (isTv) Modifier.focusRestorer().focusGroup() else Modifier.focusGroup(),
         ) {
-            items(state.collections, key = { it.url }) { collection ->
+            items(collections, key = { it.url }) { collection ->
                 val modifier = if (isTv) Modifier.tvFocusMemory(collection.url) else Modifier
                 if (isTv) {
                     TvCard(onClick = { model.openCollection(collection) }, modifier = modifier) {
@@ -978,7 +986,8 @@ internal fun MediaGrid(
     header: (@Composable () -> Unit)? = null,
     loadMore: (() -> Unit)? = null,
 ) {
-    if (items.isEmpty()) {
+    val distinctItems = remember(items) { items.distinctBy { it.url } }
+    if (distinctItems.isEmpty()) {
         Column(Modifier.fillMaxSize()) {
             if (header != null) {
                 Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { header() }
@@ -988,7 +997,7 @@ internal fun MediaGrid(
         }
         return
     }
-    val initialIndex = remember(items, focusedUrl) { items.indexOfFirst { it.url == focusedUrl }.coerceAtLeast(0) }
+    val initialIndex = remember(distinctItems, focusedUrl) { distinctItems.indexOfFirst { it.url == focusedUrl }.coerceAtLeast(0) }
     val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = initialIndex)
     val reducedMotion = LocalReducedMotion.current
     val scope = rememberCoroutineScope()
@@ -996,7 +1005,7 @@ internal fun MediaGrid(
         if (reducedMotion) gridState.scrollToItem(0) else gridState.animateScrollToItem(0)
     }
     if (loadMore != null && hasMore) {
-        LoadMoreOnScroll(gridState, items.size, items.first().url, loading, loadMore)
+        LoadMoreOnScroll(gridState, distinctItems.size, distinctItems.first().url, loading, loadMore)
     }
     val showScrollTop by remember(gridState, isTv) {
         derivedStateOf { !isTv && gridState.firstVisibleItemIndex >= 6 }
@@ -1030,10 +1039,10 @@ internal fun MediaGrid(
                 if (header != null) {
                     item(key = "grid-header", span = { GridItemSpan(maxLineSpan) }) { header() }
                 }
-                items(items, key = { it.url }) { item ->
+                items(distinctItems, key = { it.url }) { item ->
                     MediaCard(item, isTv) { open(item.url) }
                 }
-                if (loading && items.isNotEmpty()) {
+                if (loading && distinctItems.isNotEmpty()) {
                     item(key = "grid-footer-loading", span = { GridItemSpan(maxLineSpan) }) {
                         Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)

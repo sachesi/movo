@@ -609,10 +609,13 @@ private fun AboutSection() {
 @Composable
 internal fun FavoritesScreen(state: AppState, isTv: Boolean, model: MovoViewModel) {
     val gridFocusRequester = remember { FocusRequester() }
+    val distinctGroups = remember(state.favoriteGroups) {
+        state.favoriteGroups.distinctBy { it.id ?: it.name }
+    }
     Column(Modifier.fillMaxSize()) {
         if (isTv) {
             TvFavoriteFilters(
-                state.favoriteGroups,
+                distinctGroups,
                 state.favoriteGroup,
                 gridFocusRequester,
                 model::loadFavorites,
@@ -622,7 +625,7 @@ internal fun FavoritesScreen(state: AppState, isTv: Boolean, model: MovoViewMode
                 contentPadding = PaddingValues(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(state.favoriteGroups, key = { it.id ?: it.name }) { group ->
+                items(distinctGroups, key = { it.id ?: it.name }) { group ->
                     MovoChoiceChip(
                         selected = state.favoriteGroup == group.id,
                         onClick = { model.loadFavorites(group.id) },
@@ -658,6 +661,7 @@ internal fun TvFavoriteFilters(
     gridFocusRequester: FocusRequester,
     select: (Long?) -> Unit,
 ) {
+    val distinctGroups = remember(groups) { groups.distinctBy { it.id ?: it.name } }
     LazyRow(
         contentPadding = PaddingValues(
             start = TV_OVERSCAN_HORIZONTAL,
@@ -671,7 +675,7 @@ internal fun TvFavoriteFilters(
             .focusRestorer()
             .focusGroup(),
     ) {
-        items(groups, key = { it.id ?: it.name }) { group ->
+        items(distinctGroups, key = { it.id ?: it.name }) { group ->
             TvFilterChip(
                 selected = selectedGroup == group.id,
                 onClick = { select(group.id) },
@@ -688,13 +692,14 @@ internal fun TvFavoriteFilters(
 
 @Composable
 internal fun HistoryScreen(state: AppState, isTv: Boolean, model: MovoViewModel) {
-    if (state.history.isEmpty()) {
+    val distinctHistory = remember(state.history) { state.history.distinctBy { it.id } }
+    if (distinctHistory.isEmpty()) {
         if (state.loading) ListSkeleton(isTv)
         else Empty(stringResource(R.string.history_empty), icon = Icons.Default.History)
         return
     }
-    val initialIndex = remember(state.history, state.focusedUrl) {
-        state.history.indexOfFirst { state.focusedUrl?.startsWith(it.id) == true }.coerceAtLeast(0)
+    val initialIndex = remember(distinctHistory, state.focusedUrl) {
+        distinctHistory.indexOfFirst { state.focusedUrl?.startsWith(it.id) == true }.coerceAtLeast(0)
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
     val reducedMotion = LocalReducedMotion.current
@@ -713,7 +718,7 @@ internal fun HistoryScreen(state: AppState, isTv: Boolean, model: MovoViewModel)
                     .align(if (isTv) Alignment.TopStart else Alignment.TopCenter)
                     .then(if (isTv) Modifier.focusRestorer().focusGroup() else Modifier.focusGroup()),
             ) {
-                items(state.history, key = { it.id }) { entry ->
+                items(distinctHistory, key = { it.id }) { entry ->
                     val progress = extractMediaId(entry.url)?.let { state.historyProgress[it] }
                     HistoryCard(entry, progress, isTv, model)
                 }

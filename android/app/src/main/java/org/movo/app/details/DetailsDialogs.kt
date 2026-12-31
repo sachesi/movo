@@ -386,6 +386,7 @@ internal fun FavoriteFoldersSheet(
     dismiss: () -> Unit,
     toggle: (Long, Boolean) -> Unit,
 ) {
+    val distinctGroups = remember(groups) { groups.distinctBy { it.id ?: it.name } }
     AdaptiveModal(isTv, dismiss, fillHeight = false) {
         Column(Modifier.fillMaxWidth()) {
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -397,7 +398,7 @@ internal fun FavoriteFoldersSheet(
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
                 )
             }
-            if (groups.isEmpty()) {
+            if (distinctGroups.isEmpty()) {
                 Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
                     if (loading) CircularProgressIndicator()
                     else Empty(stringResource(R.string.favorite_folders_empty), icon = Icons.Default.FavoriteBorder)
@@ -411,7 +412,7 @@ internal fun FavoriteFoldersSheet(
                             modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).sectionHeading(),
                         )
                     }
-                    items(groups, key = { it.id ?: it.name }) { group ->
+                    items(distinctGroups, key = { it.id ?: it.name }) { group ->
                         group.id?.let { id ->
                             val selected = id in selectedIds
                             if (isTv) {
@@ -457,7 +458,12 @@ internal fun PlaybackSheet(
     chooseQuality: (StreamEntry) -> Unit,
     play: () -> Unit,
 ) {
-    val qualities = preparedStream?.streams?.filter { it.urls.isNotEmpty() }.orEmpty()
+    val qualities = remember(preparedStream) {
+        preparedStream?.streams
+            ?.filter { it.urls.isNotEmpty() }
+            ?.distinctBy { "${it.quality}:${it.premium}" }
+            .orEmpty()
+    }
     val ready = canPlay && selectedQuality != null && !loading
     AdaptiveModal(isTv, dismiss, fillHeight = false) {
         Column(
@@ -522,7 +528,7 @@ private fun PlaybackQualityPicker(
             values = qualities,
             selected = selectedQuality,
             label = { it.label() },
-            itemKey = { it.quality },
+            itemKey = { "${it.quality}:${it.premium}" },
             choose = chooseQuality,
             modifier = Modifier.padding(horizontal = 24.dp),
             isTv = isTv,
