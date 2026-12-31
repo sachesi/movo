@@ -262,6 +262,29 @@ fn build_large_details_html(
 }
 
 #[test]
+fn parse_details_deduplicates_exact_translators_while_keeping_same_id_variants() {
+    let details = parse_details_html(
+        r#"
+            <div id="user-favorites-holder" data-post_id="42"></div>
+            <div class="b-post__title"><h1>Movie</h1></div>
+            <ul id="translators-list">
+              <li class="b-translator__item" data-translator_id="111" data-camrip="0" data-ad="0" data-director="0">HDrezka Studio</li>
+              <li class="b-translator__item b-translator__item" data-translator_id="111" data-camrip="0" data-ad="0" data-director="1">HDrezka Studio</li>
+              <li class="b-translator__item" data-translator_id="111" data-camrip="0" data-ad="0" data-director="0">HDrezka Studio</li>
+            </ul>
+        "#,
+        "https://example.test/films/42-movie.html",
+    )
+    .unwrap();
+
+    assert_eq!(details.translators.len(), 2);
+    assert_eq!(details.translators[0].id, 111);
+    assert!(!details.translators[0].is_director_cut);
+    assert_eq!(details.translators[1].id, 111);
+    assert!(details.translators[1].is_director_cut);
+}
+
+#[test]
 fn parse_details_large_html_fixture_throughput() {
     use std::time::{Duration, Instant};
 

@@ -100,7 +100,7 @@ pub fn parse_country_list(text: &str) -> Vec<String> {
         .collect()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Translator {
     pub id: i64,
     pub name: String,

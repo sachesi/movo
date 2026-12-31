@@ -3,7 +3,7 @@ use super::super::session::RezkaSession;
 use crate::error::{ClientError, ErrorKind};
 use scraper::{Html, Selector};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 static SEASON_ITEM_SEL: LazyLock<Selector> =
@@ -96,19 +96,23 @@ pub(super) fn parse_episodes_html(seasons_html: &str, episodes_html: &str) -> Ve
             .attr("data-season_id")
             .and_then(|id| id.parse::<i64>().ok())
             .unwrap_or(1);
-        by_season
-            .entry(ep_season_id)
-            .or_default()
-            .push(parse_episode(ep_el, ep_season_id));
+        push_unique_episode(
+            by_season.entry(ep_season_id).or_default(),
+            parse_episode(ep_el, ep_season_id),
+        );
     }
 
     let mut seasons = Vec::new();
+    let mut seen_seasons = HashSet::new();
     for s_el in seasons_doc.select(&SEASON_ITEM_SEL) {
         let season_id = s_el
             .value()
             .attr("data-tab_id")
             .and_then(|id| id.parse::<i64>().ok())
             .unwrap_or(1);
+        if !seen_seasons.insert(season_id) {
+            continue;
+        }
         let season_title = s_el.text().collect::<String>().trim().to_string();
         let episodes = by_season.remove(&season_id).unwrap_or_default();
         seasons.push(Season {
@@ -120,10 +124,10 @@ pub(super) fn parse_episodes_html(seasons_html: &str, episodes_html: &str) -> Ve
 
     // If no separate season tabs, maybe single season
     if seasons.is_empty() {
-        let episodes: Vec<Episode> = episodes_doc
-            .select(&EPISODE_ITEM_SEL)
-            .map(|ep_el| parse_episode(ep_el, 1))
-            .collect();
+        let mut episodes = Vec::new();
+        for ep_el in episodes_doc.select(&EPISODE_ITEM_SEL) {
+            push_unique_episode(&mut episodes, parse_episode(ep_el, 1));
+        }
         if !episodes.is_empty() {
             seasons.push(Season {
                 id: 1,
@@ -134,6 +138,12 @@ pub(super) fn parse_episodes_html(seasons_html: &str, episodes_html: &str) -> Ve
     }
 
     seasons
+}
+
+fn push_unique_episode(episodes: &mut Vec<Episode>, episode: Episode) {
+    if !episodes.iter().any(|existing| existing.id == episode.id) {
+        episodes.push(episode);
+    }
 }
 
 fn parse_episode(ep: scraper::ElementRef<'_>, season_id: i64) -> Episode {
