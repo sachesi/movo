@@ -357,6 +357,8 @@ class ModelsTest {
         assertEquals("Season 1 • Ep 2", nextEpisodeLabel(seasons, 1, 1))
         assertEquals("Season 2 • Ep 1", nextEpisodeLabel(seasons, 1, 2))
         assertEquals(null, nextEpisodeLabel(seasons, 2, 1))
+        assertEquals(null, nextEpisodeLabel(seasons, null, null))
+        assertEquals(null, nextEpisodeLabel(seasons, 99, 1))
 
         assertEquals(true, SubtitleSize.Small.fraction < SubtitleSize.Normal.fraction)
         assertEquals(true, SubtitleSize.Normal.fraction < SubtitleSize.Large.fraction)

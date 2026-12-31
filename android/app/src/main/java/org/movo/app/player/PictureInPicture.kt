@@ -65,7 +65,7 @@ internal class PictureInPicture(private val activity: Activity) {
         if (Build.VERSION.SDK_INT < 26) return
         val params = buildParams(autoEnter, aspect, sourceRect, title, controls)
         latestParams = params
-        activity.setPictureInPictureParams(params)
+        runCatching { activity.setPictureInPictureParams(params) }
     }
 
     fun enter(): Boolean {
@@ -78,7 +78,11 @@ internal class PictureInPicture(private val activity: Activity) {
     fun disarm() {
         latestParams = null
         if (Build.VERSION.SDK_INT >= 31) {
-            activity.setPictureInPictureParams(PictureInPictureParams.Builder().setAutoEnterEnabled(false).build())
+            runCatching {
+                activity.setPictureInPictureParams(
+                    PictureInPictureParams.Builder().setAutoEnterEnabled(false).build(),
+                )
+            }
         }
     }
 
@@ -92,7 +96,7 @@ internal class PictureInPicture(private val activity: Activity) {
     ): PictureInPictureParams {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(aspect.first, aspect.second))
-            .setActions(controls.take(activity.maxNumPictureInPictureActions).map(::action))
+            .setActions(controls.take(activity.maxNumPictureInPictureActions.coerceAtLeast(0)).map(::action))
         if (sourceRect != null) builder.setSourceRectHint(sourceRect)
         if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(autoEnter)
         if (Build.VERSION.SDK_INT >= 33) builder.setTitle(title)

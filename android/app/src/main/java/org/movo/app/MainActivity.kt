@@ -639,44 +639,56 @@ private fun TrailerRoute(model: MovoViewModel, isTv: Boolean) {
     // black; the spinner says the trailer is on its way.
     var loading by remember(url) { mutableStateOf(true) }
     val webView = remember(url) {
-        WebView(context).apply {
-            settings.javaScriptEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            settings.allowFileAccess = false
-            settings.allowContentAccess = false
-            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            webChromeClient = WebChromeClient()
-            // The embed comes from the provider, so it is scripted content this app does not
-            // control. Pin it to the host it was loaded from: a trailer never needs to navigate
-            // anywhere else, and without this the page picks where the user goes next.
-            webViewClient = SameHostWebViewClient(url.toUri().host) { loading = false }
-            loadUrl(url)
-        }
+        runCatching {
+            WebView(context).apply {
+                settings.javaScriptEnabled = true
+                settings.mediaPlaybackRequiresUserGesture = false
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                webChromeClient = WebChromeClient()
+                // The embed comes from the provider, so it is scripted content this app does not
+                // control. Pin it to the host it was loaded from: a trailer never needs to navigate
+                // anywhere else, and without this the page picks where the user goes next.
+                webViewClient = SameHostWebViewClient(url.toUri().host) { loading = false }
+                loadUrl(url)
+            }
+        }.getOrNull()
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     // Leaving the app does not leave the composition, so without this the trailer keeps playing
     // its audio over whatever the user switched to.
-    DisposableEffect(lifecycleOwner, webView) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE -> webView.onPause()
-                Lifecycle.Event.ON_RESUME -> webView.onResume()
-                else -> Unit
+    if (webView != null) {
+        DisposableEffect(lifecycleOwner, webView) {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_PAUSE -> webView.onPause()
+                    Lifecycle.Event.ON_RESUME -> webView.onResume()
+                    else -> Unit
+                }
             }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     BackHandler { model.clearTrailer() }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        // destroy() has to run after the view has left the composition's hierarchy, which
-        // onRelease guarantees and DisposableEffect's onDispose does not.
-        AndroidView(
-            factory = { webView },
-            onRelease = { it.stopLoading(); it.destroy() },
-            modifier = Modifier.fillMaxSize(),
-        )
-        if (loading) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+        if (webView != null) {
+            // destroy() has to run after the view has left the composition's hierarchy, which
+            // onRelease guarantees and DisposableEffect's onDispose does not.
+            AndroidView(
+                factory = { webView },
+                onRelease = { it.stopLoading(); it.destroy() },
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (loading) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+        } else {
+            Text(
+                stringResource(R.string.operation_failed),
+                color = Color.White,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
         val backModifier = Modifier
             .align(Alignment.TopStart)
             // Edge to edge, so without the insets the button sat under the status bar.

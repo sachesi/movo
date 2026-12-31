@@ -619,6 +619,7 @@ internal fun FavoritesScreen(state: AppState, isTv: Boolean, model: MovoViewMode
                 state.favoriteGroup,
                 gridFocusRequester,
                 model::loadFavorites,
+                hasItems = state.items.isNotEmpty(),
             )
         } else {
             LazyRow(
@@ -660,6 +661,7 @@ internal fun TvFavoriteFilters(
     selectedGroup: Long?,
     gridFocusRequester: FocusRequester,
     select: (Long?) -> Unit,
+    hasItems: Boolean = true,
 ) {
     val distinctGroups = remember(groups) { groups.distinctBy { it.id ?: it.name } }
     LazyRow(
@@ -671,7 +673,7 @@ internal fun TvFavoriteFilters(
         ),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
-            .focusProperties { down = gridFocusRequester }
+            .focusProperties { if (hasItems) down = gridFocusRequester }
             .focusRestorer()
             .focusGroup(),
     ) {

@@ -50,9 +50,10 @@ internal fun observeOnlineState(context: Context): Flow<Boolean> = callbackFlow 
     awaitClose { runCatching { cm.unregisterNetworkCallback(callback) } }
 }.distinctUntilChanged()
 
-private fun hasInternetCapability(cm: ConnectivityManager, excluding: Network? = null): Boolean {
-    val active = cm.activeNetwork ?: return false
-    if (active == excluding) return false
-    val capabilities = cm.getNetworkCapabilities(active) ?: return false
-    return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-}
+private fun hasInternetCapability(cm: ConnectivityManager, excluding: Network? = null): Boolean =
+    runCatching {
+        val active = cm.activeNetwork ?: return false
+        if (active == excluding) return false
+        val capabilities = cm.getNetworkCapabilities(active) ?: return false
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(true)
