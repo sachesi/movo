@@ -3,10 +3,35 @@ use movo_core::client::countries::CountryEntry;
 use std::sync::OnceLock;
 
 const EN_US: &str = include_str!("../locale/en-US/movo.ftl");
+const DE: &str = include_str!("../locale/de/movo.ftl");
+const ES: &str = include_str!("../locale/es/movo.ftl");
+const FR: &str = include_str!("../locale/fr/movo.ftl");
+const IT: &str = include_str!("../locale/it/movo.ftl");
+const JA: &str = include_str!("../locale/ja/movo.ftl");
+const KO: &str = include_str!("../locale/ko/movo.ftl");
+const PL: &str = include_str!("../locale/pl/movo.ftl");
+const PT_BR: &str = include_str!("../locale/pt-BR/movo.ftl");
 const RU: &str = include_str!("../locale/ru/movo.ftl");
 const UK: &str = include_str!("../locale/uk/movo.ftl");
+const ZH_CN: &str = include_str!("../locale/zh-CN/movo.ftl");
 
-pub static CATALOG: Catalog = Catalog::with_builtins("movo", EN_US, &[("ru", RU), ("uk", UK)]);
+pub static CATALOG: Catalog = Catalog::with_builtins(
+    "movo",
+    EN_US,
+    &[
+        ("de", DE),
+        ("es", ES),
+        ("fr", FR),
+        ("it", IT),
+        ("ja", JA),
+        ("ko", KO),
+        ("pl", PL),
+        ("pt-BR", PT_BR),
+        ("ru", RU),
+        ("uk", UK),
+        ("zh-CN", ZH_CN),
+    ],
+);
 
 macro_rules! tr {
     ($id:expr $(,)?) => {
