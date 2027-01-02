@@ -2,8 +2,17 @@
 Type=Application
 Name=Movo
 Comment=Watch movies and series
+Comment[de]=Filme und Serien ansehen
+Comment[es]=Ver películas y series
+Comment[fr]=Regarder des films et des séries
+Comment[it]=Guarda film e serie
+Comment[ja]=映画やシリーズを視聴
+Comment[ko]=영화 및 시리즈 시청
+Comment[pl]=Oglądaj filmy i seriale
+Comment[pt_BR]=Assista a filmes e séries
 Comment[ru]=Фильмы и сериалы
 Comment[uk]=Фільми та серіали
+Comment[zh_CN]=观看电影和剧集
 Exec=movo
 Icon=io.github.sachesi.Movo
 Terminal=false
